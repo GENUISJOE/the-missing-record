@@ -651,6 +651,40 @@ export class ArchiveScene {
 
   private buildStatueCourt(): void {
     const a = this.makeStatue()
+    // Load the museum-quality Seated Statue of Amenhotep III GLB model
+    this.gltfLoader.load(
+        `${import.meta.env.BASE_URL}models/amenhotep-iii/scene.gltf`,
+        (gltf) => {
+            const statueModel = gltf.scene;
+
+            // Statue A: at (-12.2, 0, 1.4), rotation.y = 0.28
+            const a = statueModel.clone();
+            a.position.set(-12.2, 0, 1.4);
+            a.rotation.y = 0.28;
+            a.traverse((mesh) => {
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+            });
+            this.scene.add(a);
+
+            // Statue B: at (-12.2, 0, -7.2), rotation.y = -0.15, scale 0.92
+            const b = statueModel.clone();
+            b.position.set(-12.2, 0, -7.2);
+            b.rotation.y = -0.15;
+            b.scale.setScalar(0.92);
+            b.traverse((mesh) => {
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+            });
+            this.scene.add(b);
+        },
+        (_xhr) => {
+            // Progress handling optional
+        },
+        (error) => {
+            console.error('GLTFLoader error loading Amenhotep III statue:', error);
+        }
+    );
     a.position.set(-12.2, 0, 1.4)
     a.rotation.y = 0.28
     this.scene.add(a)
