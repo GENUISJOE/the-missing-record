@@ -20,29 +20,29 @@ export type EvidenceRecord = {
 export const EVIDENCE: EvidenceRecord[] = [
   {
     id: 'record-fragment',
-    title: 'The incomplete record',
-    location: 'Central evidence pedestal',
-    description: 'A split basalt tablet sits beneath a sealed gold cartouche. Its final line has been deliberately removed, leaving a fictional archive entry without an ending.',
-    clue: 'The missing line references three destinations: land, economy, and kingdom.',
-    fictionalNote: 'Fictional investigation prop — not an authentic historical discovery.',
+    title: 'السجل الناقص',
+    location: 'منصة الأدلة المركزية',
+    description: 'يستقر لوح من البازلت المشقوق أسفل خرطوش ذهبي مختوم. وقد أُزيل سطره الأخير عمدًا، ليترك مدخلًا أرشيفيًا متخيّلًا دون خاتمة.',
+    clue: 'يشير السطر المفقود إلى ثلاث وجهات: الأرض، والاقتصاد، والمملكة.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — وليست اكتشافًا تاريخيًا حقيقيًا.',
     position: new THREE.Vector3(0, 3.35, -1.2),
   },
   {
     id: 'royal-seal',
-    title: 'The displaced royal seal',
-    location: 'Statue court',
-    description: 'A lapis-and-bronze seal has been placed face-down beside the seated figures. The reverse carries the same broken cartouche pattern as the pedestal tablet.',
-    clue: 'The seal was catalogued for a royal procession that never reached the archive entrance.',
-    fictionalNote: 'Fictional investigation prop — its history belongs only to this game.',
+    title: 'الختم الملكي المنقول',
+    location: 'ساحة التماثيل',
+    description: 'وُضع ختم من اللازورد والبرونز مقلوبًا على وجهه بجانب التمثالين الجالسين. ويحمل ظهره نمط الخرطوش المكسور نفسه الموجود على لوح المنصة.',
+    clue: 'فُهرس الختم لموكب ملكي لم يصل قط إلى مدخل الأرشيف.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — تاريخها ينتمي إلى هذه اللعبة وحدها.',
     position: new THREE.Vector3(-10.9, 1.55, 1.2),
   },
   {
     id: 'missing-cartouche',
-    title: 'The missing cartouche',
-    location: 'Hieroglyph relief gallery',
-    description: 'One shallow recess interrupts an otherwise continuous relief band. The surrounding glyphs describe an absent name without identifying a real historical person.',
-    clue: 'The empty recess aligns with the three sealed gateways at the far end of the hall.',
-    fictionalNote: 'Fictional investigation prop — not a translation of an authentic inscription.',
+    title: 'الخرطوش المفقود',
+    location: 'قاعة النقوش الهيروغليفية',
+    description: 'يقطع تجويف ضحل شريطًا متواصلًا من النقوش البارزة. وتصف الرموز المحيطة اسمًا غائبًا دون أن تشير إلى شخصية تاريخية حقيقية.',
+    clue: 'يحاذي التجويف الفارغ البوابات الثلاث المختومة في أقصى القاعة.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — وليست ترجمة لنقش أثري حقيقي.',
     position: new THREE.Vector3(20.9, 5.1, -2.4),
   },
 ]
@@ -62,6 +62,69 @@ type ArchiveOptions = {
 
 type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
 
+export type BoxCollider = {
+  x: number
+  z: number
+  hx: number
+  hz: number
+  cos: number
+  sin: number
+}
+
+export const PLAYER_COLLISION_RADIUS = 0.38
+export const ARCHIVE_ROOM_BOUNDS = { minX: -21.3, maxX: 21.3, minZ: -12.6, maxZ: 13.1 } as const
+
+export function resolveCircleBoxCollisions(
+  pos: { x: number; z: number },
+  radius: number,
+  colliders: readonly BoxCollider[],
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number } = ARCHIVE_ROOM_BOUNDS,
+): void {
+  for (let pass = 0; pass < 4; pass += 1) {
+    let moved = false
+    for (const box of colliders) {
+      const dx = pos.x - box.x
+      const dz = pos.z - box.z
+      const lx = dx * box.cos - dz * box.sin
+      const lz = dx * box.sin + dz * box.cos
+      const clx = THREE.MathUtils.clamp(lx, -box.hx, box.hx)
+      const clz = THREE.MathUtils.clamp(lz, -box.hz, box.hz)
+      const ox = lx - clx
+      const oz = lz - clz
+      const distSq = ox * ox + oz * oz
+      if (distSq >= radius * radius) continue
+
+      let pushLocalX = 0
+      let pushLocalZ = 0
+      if (distSq > 1e-10) {
+        const dist = Math.sqrt(distSq)
+        const push = radius - dist
+        pushLocalX = (ox / dist) * push
+        pushLocalZ = (oz / dist) * push
+      } else {
+        const penX = box.hx - Math.abs(lx)
+        const penZ = box.hz - Math.abs(lz)
+        if (penX < penZ) pushLocalX = (lx >= 0 ? 1 : -1) * (penX + radius)
+        else pushLocalZ = (lz >= 0 ? 1 : -1) * (penZ + radius)
+      }
+
+      pos.x += pushLocalX * box.cos + pushLocalZ * box.sin
+      pos.z += -pushLocalX * box.sin + pushLocalZ * box.cos
+      moved = true
+    }
+
+    const clampedX = THREE.MathUtils.clamp(pos.x, bounds.minX, bounds.maxX)
+    const clampedZ = THREE.MathUtils.clamp(pos.z, bounds.minZ, bounds.maxZ)
+    if (clampedX !== pos.x || clampedZ !== pos.z) {
+      pos.x = clampedX
+      pos.z = clampedZ
+      moved = true
+    }
+
+    if (!moved) break
+  }
+}
+
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 180)
@@ -74,13 +137,13 @@ export class ArchiveScene {
   private readonly gold: THREE.MeshStandardMaterial
   private readonly torchFlames: THREE.Mesh[] = []
   private readonly torches: THREE.PointLight[] = []
-  private readonly dust: THREE.Points
   private readonly player = new THREE.Group()
   private readonly playerVisual = new THREE.Group()
   private readonly playerShadow: THREE.Mesh
   private readonly evidenceMarkers = new Map<EvidenceId, THREE.Group>()
   private readonly collected = new Set<EvidenceId>()
   private readonly interactableById = new Map<EvidenceId, EvidenceRecord>()
+  private readonly colliders: BoxCollider[] = []
   private readonly tempForward = new THREE.Vector3()
   private readonly tempRight = new THREE.Vector3()
   private readonly tempMove = new THREE.Vector3()
@@ -149,8 +212,6 @@ export class ArchiveScene {
     this.buildArtifacts()
     this.buildFutureGateways()
     this.buildTorches()
-    this.dust = this.buildDust()
-    this.scene.add(this.dust)
 
     this.player.position.set(0, 0, 11.2)
     this.player.name = 'Explorer logical root'
@@ -166,7 +227,7 @@ export class ArchiveScene {
     void this.loadExplorer()
   }
 
-  get cameraModeLabel(): string { return this.cameraMode === 'first' ? 'First-person' : 'Third-person' }
+  get cameraModeLabel(): string { return this.cameraMode === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث' }
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
@@ -185,10 +246,10 @@ export class ArchiveScene {
   }
 
   getObjective(): string {
-    if (this.progressComplete) return 'The fictional record is reconstructed. Three sealed gateways await future chapters.'
-    if (!this.collected.has('record-fragment')) return 'Enter the archive and find the incomplete record at the central pedestal.'
-    if (!this.collected.has('royal-seal')) return 'Investigate the statue court for the displaced royal seal.'
-    return 'Read the hieroglyph wall and recover the missing cartouche clue.'
+    if (this.progressComplete) return 'اكتملت إعادة بناء السجل المتخيّل. ثلاث بوابات مختومة بانتظار الفصول القادمة.'
+    if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
+    if (!this.collected.has('royal-seal')) return 'تفقّد ساحة التماثيل بحثًا عن الختم الملكي المنقول.'
+    return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
   }
 
   getNearbyEvidence(): EvidenceRecord | undefined {
@@ -264,11 +325,9 @@ export class ArchiveScene {
     this.tempMove.set(0, 0, 0)
     this.tempMove.addScaledVector(this.tempForward, this.input.move.y * speed * dt)
     this.tempMove.addScaledVector(this.tempRight, this.input.move.x * speed * dt)
-    const nextX = THREE.MathUtils.clamp(this.player.position.x + this.tempMove.x, -21.3, 21.3)
-    const nextZ = THREE.MathUtils.clamp(this.player.position.z + this.tempMove.z, -12.6, 13.1)
-    this.player.position.x = nextX
-    this.player.position.z = nextZ
-    this.resolvePedestalCollision()
+    this.player.position.x += this.tempMove.x
+    this.player.position.z += this.tempMove.z
+    this.resolveCollisions()
 
     if (this.input.consume('jump') && this.grounded) {
       this.verticalVelocity = 6.3
@@ -293,13 +352,19 @@ export class ArchiveScene {
     this.player.userData.sprinting = sprinting
   }
 
-  private resolvePedestalCollision(): void {
-    const inside = Math.abs(this.player.position.x) < 3.25 && this.player.position.z > -4.35 && this.player.position.z < 1.65
-    if (!inside) return
-    const dx = this.player.position.x / 3.25
-    const dz = (this.player.position.z + 1.35) / 3
-    if (Math.abs(dx) > Math.abs(dz)) this.player.position.x = Math.sign(dx || 1) * 3.3
-    else this.player.position.z = -1.35 + Math.sign(dz || 1) * 3.05
+  private resolveCollisions(): void {
+    resolveCircleBoxCollisions(this.player.position, PLAYER_COLLISION_RADIUS, this.colliders, ARCHIVE_ROOM_BOUNDS)
+  }
+
+  private addCollider(x: number, z: number, hx: number, hz: number, rotationY = 0): void {
+    this.colliders.push({
+      x,
+      z,
+      hx,
+      hz,
+      cos: Math.cos(rotationY),
+      sin: Math.sin(rotationY),
+    })
   }
 
   private updateCamera(dt: number): void {
@@ -345,13 +410,6 @@ export class ArchiveScene {
       light.intensity = 1.45 * flicker
       this.torchFlames[i].scale.y = 0.92 + flicker * 0.11
     })
-    const positions = this.dust.geometry.attributes.position as THREE.BufferAttribute
-    for (let i = 0; i < positions.count; i += 1) {
-      const y = positions.getY(i) + dt * (0.012 + (i % 5) * 0.003)
-      positions.setY(i, y > 10.8 ? 1.0 : y)
-      positions.setX(i, positions.getX(i) + Math.sin(this.elapsed * 0.2 + i) * dt * 0.012)
-    }
-    positions.needsUpdate = true
     for (const [id, marker] of this.evidenceMarkers) {
       if (this.collected.has(id)) continue
       marker.rotation.y += dt * 1.2
@@ -380,7 +438,7 @@ export class ArchiveScene {
   private async loadExplorer(): Promise<void> {
     const url = Object.entries(modelModules).find(([key]) => key.endsWith('/archive-explorer.glb'))?.[1]
     if (!url) {
-      this.options.onCharacterStatus?.('Procedural explorer fallback · GLB deferred')
+      this.options.onCharacterStatus?.('مستكشف إجرائي بديل · النموذج ثلاثي الأبعاد مؤجل')
       return
     }
     await new Promise<void>(resolve => {
@@ -417,10 +475,10 @@ export class ArchiveScene {
           }
           this.explorerActions.idle?.play()
         }
-        this.options.onCharacterStatus?.('Explorer asset loaded')
+        this.options.onCharacterStatus?.('تم تحميل نموذج المستكشف')
         resolve()
       }, undefined, () => {
-        this.options.onCharacterStatus?.('Procedural explorer fallback · model unavailable')
+        this.options.onCharacterStatus?.('مستكشف إجرائي بديل · النموذج غير متوفر')
         resolve()
       })
     })
@@ -485,9 +543,8 @@ export class ArchiveScene {
     room.add(this.box(48, 0.7, 1.35, 0, 11.6, -14.05, this.sandstoneLight, true, true))
     room.add(this.box(1.35, 0.7, 30, -22.85, 11.6, 0, this.sandstoneLight, true, true))
     room.add(this.box(1.35, 0.7, 30, 22.85, 11.6, 0, this.sandstoneLight, true, true))
-    for (let x = -20; x <= 20; x += 4) room.add(this.box(0.035, 0.018, 27, x, 0.01, 0, this.sandstone, false, false))
-    for (let z = -12; z <= 12; z += 4) room.add(this.box(45, 0.018, 0.035, 0, 0.012, z, this.sandstone, false, false))
-    for (const x of [-16, 0, 16]) room.add(this.box(0.12, 0.7, 26, x, 12.0, 0, this.sandstoneDark, false, false))
+    for (let x = -20; x <= 20; x += 4) room.add(this.box(0.035, 0.018, 27, x, -0.049, 0, this.sandstone, false, false))
+    for (let z = -12; z <= 12; z += 4) room.add(this.box(45, 0.018, 0.035, 0, -0.047, z, this.sandstone, false, false))
     return room
   }
 
@@ -498,6 +555,7 @@ export class ArchiveScene {
     for (const x of [-7.1, 7.1]) {
       entrance.add(this.rounded(1.65, 8.8, 1.45, 0.12, this.sandstoneLight).translateX(x).translateY(4.2))
       entrance.add(this.box(1.9, 0.18, 1.7, x, 8.85, 0, this.gold, false, false))
+      this.addCollider(x, 13.45, 0.825, 0.725)
     }
     entrance.add(this.box(16.2, 1.4, 1.6, 0, 8.45, 0, this.sandstone, true, true))
     entrance.add(this.box(17.6, 0.25, 1.9, 0, 9.2, 0, this.sandstoneLight, true, true))
@@ -551,6 +609,7 @@ export class ArchiveScene {
     }
     group.add(this.rounded(2.55 * scale, 0.38, 2.55 * scale, 0.08, this.sandstoneLight).translateY(9.52 * scale))
     this.scene.add(group)
+    this.addCollider(x, z, 0.725 * scale, 0.725 * scale)
   }
 
   private buildPedestal(): void {
@@ -565,12 +624,12 @@ export class ArchiveScene {
     group.add(this.rounded(4.18, 0.22, 3.48, 0.08, this.basalt).translateY(2.65))
     for (const x of [-1.82, 1.82]) for (const z of [-1.48, 1.48]) group.add(this.rounded(0.28, 1.8, 0.28, 0.07, this.gold).translateX(x).translateY(1.58).translateZ(z))
     const wing = new THREE.Group()
-    wing.position.y = 2.06
-    wing.add(this.box(0.24, 0.18, 2.3, 0, 0, 0, this.gold, false, false))
+    wing.position.set(0, 1.92, 1.75)
+    wing.add(this.box(2.5, 0.16, 0.16, 0, 0, 0, this.gold, false, false))
     for (const side of [-1, 1]) for (let i = 0; i < 6; i += 1) {
-      const feather = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.72 - i * 0.06, 3, 8), this.gold)
-      feather.position.set(side * (0.6 + i * 0.33), 0.04 + i * 0.03, 0)
-      feather.rotation.z = side * (0.52 - i * 0.045)
+      const feather = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.56 - i * 0.05, 3, 8), this.gold)
+      feather.position.set(side * (0.3 + i * 0.21), 0.04 + i * 0.03, 0)
+      feather.rotation.z = -side * (0.52 - i * 0.045)
       wing.add(feather)
     }
     group.add(wing)
@@ -587,6 +646,7 @@ export class ArchiveScene {
     group.add(seal)
     group.add(this.rounded(2.2, 0.3, 2.0, 0.08, this.sandstoneLight).translateY(3.0))
     this.scene.add(group)
+    this.addCollider(0, -1.2, 3.08, 2.75)
   }
 
   private buildStatueCourt(): void {
@@ -594,17 +654,25 @@ export class ArchiveScene {
     a.position.set(-12.2, 0, 1.4)
     a.rotation.y = 0.28
     this.scene.add(a)
+    this.addCollider(-12.2, 1.4, 1.9, 1.3, 0.28)
+    this.addCollider(-12.2 - 1.05 * Math.sin(0.28), 1.4 - 1.05 * Math.cos(0.28), 0.78, 0.575, 0.28)
     const b = this.makeStatue()
     b.position.set(-12.2, 0, -7.2)
     b.rotation.y = -0.15
     b.scale.setScalar(0.92)
     this.scene.add(b)
-    this.scene.add(this.box(8.8, 0.28, 0.22, -12.2, 0.74, 5.7, this.gold, false, false))
-    this.scene.add(this.box(8.8, 0.28, 0.22, -12.2, 0.74, -10.6, this.gold, false, false))
+    this.addCollider(-12.2, -7.2, 1.9 * 0.92, 1.3 * 0.92, -0.15)
+    this.addCollider(-12.2 - 1.05 * 0.92 * Math.sin(-0.15), -7.2 - 1.05 * 0.92 * Math.cos(-0.15), 0.78 * 0.92, 0.575 * 0.92, -0.15)
+    const sealPlinth = new THREE.Group()
+    sealPlinth.position.set(-10.9, 0, 1.2)
+    sealPlinth.add(this.rounded(0.92, 0.18, 0.66, 0.04, this.sandstoneDark).translateY(0.03))
+    sealPlinth.add(this.box(0.66, 0.96, 0.42, 0, 0.58, 0, this.sandstone, true, true))
+    sealPlinth.add(this.rounded(0.82, 0.16, 0.54, 0.04, this.sandstoneLight).translateY(1.12))
+    this.scene.add(sealPlinth)
     const seal = new THREE.Group()
     seal.position.set(-10.9, 1.25, 1.2)
     seal.add(this.rounded(0.78, 0.12, 0.5, 0.06, this.lapis))
-    seal.add(this.box(0.06, 0.5, 0.06, 0, 0.27, 0, this.gold, false, false))
+    seal.add(this.box(0.14, 0.07, 0.14, 0, 0.08, 0, this.gold, false, false))
     this.scene.add(seal)
   }
 
@@ -648,37 +716,39 @@ export class ArchiveScene {
   }
 
   private buildReliefGallery(): void {
-    this.scene.add(this.makeReliefPanel(0, 5.9, -14.18, 0))
-    const left = this.makeReliefPanel(-23.02, 6.3, -2.4, Math.PI / 2)
-    left.scale.set(0.84, 1, 1)
-    this.scene.add(left)
-    const right = this.makeReliefPanel(23.02, 6.3, -2.4, -Math.PI / 2)
-    right.scale.set(0.84, 1, 1)
-    this.scene.add(right)
+    this.scene.add(this.makeReliefPanel(-7.65, 5.9, -14.18, 0, 6.1))
+    this.scene.add(this.makeReliefPanel(7.65, 5.9, -14.18, 0, 6.1))
+    this.scene.add(this.makeReliefPanel(-23.02, 6.3, -2.4, Math.PI / 2, 13.0))
+    this.scene.add(this.makeReliefPanel(23.02, 6.3, -2.4, -Math.PI / 2, 13.0))
   }
 
-  private makeReliefPanel(x: number, y: number, z: number, rotationY: number): THREE.Group {
+  private makeReliefPanel(x: number, y: number, z: number, rotationY: number, width = 15.5): THREE.Group {
     const panel = new THREE.Group()
     panel.name = 'Deep-carved hieroglyphic relief'
     panel.position.set(x, y, z)
     panel.rotation.y = rotationY
-    panel.add(this.rounded(0.28, 6.4, 15.5, 0.06, this.sandstoneDark))
-    panel.add(this.rounded(0.16, 5.55, 14.5, 0.04, this.sandstoneLight).translateZ(0.23))
-    for (const yy of [-2.15, -0.72, 0.72, 2.15]) panel.add(this.box(0.08, 0.055, 13.5, 0, yy, 0.38, this.sandstoneDark, false, false))
-    for (const zz of [-6.7, 6.7]) panel.add(this.box(0.08, 5.75, 0.16, 0, 0, zz, this.sandstoneDark, false, false))
-    for (let row = 0; row < 4; row += 1) for (let col = 0; col < 10; col += 1) {
+    const innerWidth = width - 1.0
+    const dividerWidth = width - 2.0
+    const borderX = width / 2 - 1.05
+    panel.add(this.rounded(width, 6.4, 0.28, 0.06, this.sandstoneDark))
+    panel.add(this.rounded(innerWidth, 5.55, 0.16, 0.04, this.sandstoneLight).translateZ(0.14))
+    for (const yy of [-2.15, -0.72, 0.72, 2.15]) panel.add(this.box(dividerWidth, 0.055, 0.08, 0, yy, 0.22, this.sandstoneDark, false, false))
+    for (const xx of [-borderX, borderX]) panel.add(this.box(0.16, 5.75, 0.08, xx, 0, 0.22, this.sandstoneDark, false, false))
+    const cols = Math.max(3, Math.floor((width - 2.3) / 1.3))
+    const colSpacing = Math.min(1.28, (width - 2.6) / Math.max(1, cols - 1))
+    for (let row = 0; row < 4; row += 1) for (let col = 0; col < cols; col += 1) {
       const glyph = this.makeGlyph(glyphs[(row * 3 + col) % glyphs.length])
-      glyph.position.set(0.16, -2.1 + row * 1.42, -5.9 + col * 1.32)
-      glyph.rotation.y = Math.PI / 2
+      const colX = (col - (cols - 1) / 2) * colSpacing
+      glyph.position.set(colX, -2.1 + row * 1.42, 0.22)
       panel.add(glyph)
     }
     const sunDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 18), this.gold)
-    sunDisk.rotation.z = Math.PI / 2
-    sunDisk.position.set(0.2, 2.83, 0)
+    sunDisk.rotation.x = Math.PI / 2
+    sunDisk.position.set(0, 2.83, 0.16)
     panel.add(sunDisk)
     for (const side of [-1, 1]) for (let i = 0; i < 6; i += 1) {
-      const feather = this.box(0.08, 0.18, 0.65 - i * 0.08, 0.24, 2.82 - i * 0.1, side * (0.7 + i * 0.42), this.gold, false, false)
-      feather.rotation.x = side * (0.18 + i * 0.04)
+      const feather = this.box(0.65 - i * 0.08, 0.18, 0.1, side * (0.7 + i * 0.42), 2.82 - i * 0.1, 0.14, this.gold, false, false)
+      feather.rotation.z = -side * (0.18 + i * 0.04)
       panel.add(feather)
     }
     return panel
@@ -690,30 +760,35 @@ export class ArchiveScene {
     if (kind === 'eye') {
       const eye = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.06, 6, 12), m)
       eye.scale.y = 0.65
-      g.add(eye, this.box(0.06, 0.05, 0.45, 0, -0.2, 0, m, false, false))
-    } else if (kind === 'reed') g.add(this.box(0.07, 0.52, 0.08, 0, 0, 0, m, false, false), this.box(0.07, 0.08, 0.28, 0, 0.1, 0, m, false, false))
+      g.add(eye, this.box(0.45, 0.05, 0.06, 0, -0.2, 0, m, false, false))
+    } else if (kind === 'reed') g.add(this.box(0.08, 0.52, 0.07, 0, 0, 0, m, false, false), this.box(0.28, 0.08, 0.07, 0, 0.1, 0, m, false, false))
     else if (kind === 'ankh') {
       const loop = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.05, 6, 12), m)
       loop.position.y = 0.18
-      g.add(loop, this.box(0.06, 0.5, 0.08, 0, -0.05, 0, m, false, false), this.box(0.06, 0.08, 0.44, 0, 0.02, 0, m, false, false))
+      g.add(loop, this.box(0.08, 0.5, 0.06, 0, -0.05, 0, m, false, false), this.box(0.44, 0.08, 0.06, 0, 0.02, 0, m, false, false))
     } else if (kind === 'bird') {
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), m), this.box(0.07, 0.26, 0.1, 0, -0.18, 0, m, false, false))
-      const wing = this.box(0.05, 0.14, 0.34, 0, 0.02, 0.18, m, false, false)
-      wing.rotation.x = -0.5
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), m), this.box(0.1, 0.26, 0.07, 0, -0.18, 0, m, false, false))
+      const wing = this.box(0.34, 0.14, 0.05, 0.18, 0.02, 0, m, false, false)
+      wing.rotation.z = 0.5
       g.add(wing)
     } else if (kind === 'lotus') {
       for (const side of [-1, 0, 1]) {
         const petal = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.46, 5), m)
         petal.position.set(side * 0.17, 0.08 - Math.abs(side) * 0.03, 0)
-        petal.rotation.z = side * 0.42
+        petal.rotation.z = -side * 0.42
         g.add(petal)
       }
       g.add(this.box(0.06, 0.24, 0.06, 0, -0.25, 0, m, false, false))
     } else {
       const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 10), m)
-      sun.rotation.z = Math.PI / 2
+      sun.rotation.x = Math.PI / 2
       g.add(sun)
-      for (let i = 0; i < 4; i += 1) g.add(this.box(0.04, 0.16, 0.04, 0, Math.sin(i * Math.PI / 2) * 0.32, Math.cos(i * Math.PI / 2) * 0.32, m, false, false))
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2
+        const ray = this.box(0.04, 0.16, 0.04, Math.sin(a) * 0.22, Math.cos(a) * 0.22, 0, m, false, false)
+        ray.rotation.z = -a
+        g.add(ray)
+      }
     }
     return g
   }
@@ -733,6 +808,7 @@ export class ArchiveScene {
       lapisArtifact.scale.setScalar(0.62)
       stand.add(lapisArtifact)
       this.scene.add(stand)
+      this.addCollider(x, -2.5, 1.4, 1.4)
     }
     const table = new THREE.Group()
     table.position.set(12.2, 0, 6.8)
@@ -743,14 +819,15 @@ export class ArchiveScene {
       table.add(this.lathedArtifact(x, 2.42, 0, this.gold))
     }
     this.scene.add(table)
+    this.addCollider(12.2, 6.8, 2.5, 1.1)
   }
 
   private buildFutureGateways(): void {
-    const labels = ['THE LAND', 'THE ECONOMY', 'THE KINGDOM']
+    const labels = ['الأرض', 'الاقتصاد', 'المملكة']
     const xs = [-15.3, 0, 15.3]
     for (let i = 0; i < labels.length; i += 1) {
       const gate = new THREE.Group()
-      gate.name = `Sealed future gateway: ${labels[i]}`
+      gate.name = `بوابة مستقبلية مختومة: ${labels[i]}`
       gate.position.set(xs[i], 0, -13.65)
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(-2.8).translateY(3.25))
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(2.8).translateY(3.25))
@@ -762,6 +839,7 @@ export class ArchiveScene {
       seal.position.set(0, 3.4, -0.75)
       gate.add(seal)
       this.scene.add(gate)
+      this.addCollider(xs[i], -13.65, 3.9, 0.55)
     }
   }
 
@@ -791,20 +869,8 @@ export class ArchiveScene {
       this.torches.push(light)
       this.torchFlames.push(flame)
       this.scene.add(group, light)
+      this.addCollider(x, z, 0.37, 0.37)
     }
-  }
-
-  private buildDust(): THREE.Points {
-    const geometry = new THREE.BufferGeometry()
-    const positions = new Float32Array(180 * 3)
-    for (let i = 0; i < 180; i += 1) {
-      positions[i * 3] = ((i * 37) % 430) / 10 - 21.5
-      positions[i * 3 + 1] = 1 + ((i * 19) % 95) / 10
-      positions[i * 3 + 2] = ((i * 53) % 260) / 10 - 13
-    }
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const material = new THREE.PointsMaterial({ color: '#f4d5a5', size: 0.045, transparent: true, opacity: 0.23, depthWrite: false })
-    return new THREE.Points(geometry, material)
   }
 
   private box(width: number, height: number, depth: number, x: number, y: number, z: number, material: THREE.Material, castShadow: boolean, receiveShadow: boolean): THREE.Mesh {

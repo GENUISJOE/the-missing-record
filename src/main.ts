@@ -137,5 +137,5 @@ async function boot(): Promise<void> {
 boot().catch(error => {
   console.error(error)
   const el = document.getElementById('ui')
-  if (el) el.innerHTML = `<div class="fatal">Archive boot failed: ${String((error as Error)?.message ?? error).replace(/[<>&]/g, '')}</div>`
+  if (el) el.innerHTML = `<div class="fatal">تعذّر تشغيل قاعة الأرشيف: ${String((error as Error)?.message ?? error).replace(/[<>&]/g, '')}</div>`
 })

@@ -11,8 +11,10 @@ export default defineConfig(({ mode }) => {
     base: './',
     plugins: [manusGameTuning()],
     server: {
-      host: env.HOST ?? '127.0.0.1', port, strictPort: true,
-      allowedHosts: ['.manuspre.computer', '.manus.computer', '.manus-asia.computer', '.manuscomputer.ai', '.manusvm.computer', 'localhost', '127.0.0.1'],
+      host: env.HOST ?? '0.0.0.0',
+      port,
+      strictPort: true,
+      allowedHosts: true,
     },
     build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 4600, sourcemap: false },
     test: { environment: 'node', include: ['tests/**/*.test.{ts,mjs}'] },

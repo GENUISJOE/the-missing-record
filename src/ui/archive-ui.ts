@@ -53,7 +53,7 @@ export class ArchiveUi {
     this.notebook = this.root.querySelector('.notebook-drawer')!
     this.objectiveEl = this.root.querySelector('.objective-copy')!
     this.promptEl = this.root.querySelector('.interaction-prompt')!
-    this.progressEl = this.root.querySelector('.evidence-progress')!
+    this.progressEl = this.root.querySelector('.evidence-progress-copy')!
     this.progressBar = this.root.querySelector('.evidence-progress i')!
     this.modeEl = this.root.querySelector('.mode-label')!
     this.mapPlayer = this.root.querySelector('.map-player')!
@@ -81,7 +81,7 @@ export class ArchiveUi {
   }
 
   setCameraMode(mode: CameraMode): void {
-    this.modeEl.textContent = mode === 'first' ? 'FIRST PERSON' : 'THIRD PERSON'
+    this.modeEl.textContent = mode === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث'
     this.root.querySelector('.camera-chip')?.classList.toggle('is-third', mode === 'third')
   }
 
@@ -90,7 +90,7 @@ export class ArchiveUi {
   }
 
   setProgress(progress: number, total: number): void {
-    this.progressEl.textContent = `${progress} / ${total} EVIDENCE RECOVERED`
+    this.progressEl.innerHTML = `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
@@ -103,13 +103,13 @@ export class ArchiveUi {
     this.setCameraMode(state.map.cameraMode)
     this.promptEl.classList.toggle('is-visible', Boolean(state.nearby))
     this.promptEl.innerHTML = state.nearby
-      ? `<span class="prompt-key">E</span><span>Inspect <b>${this.escape(state.nearby.title)}</b></span>`
-      : '<span class="prompt-muted">Explore the archive · N opens the notebook</span>'
+      ? `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
+      : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
     for (const record of EVIDENCE) {
       const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
       row?.classList.toggle('is-collected', state.collected.includes(record.id))
       const stateEl = row?.querySelector('.evidence-row-state')
-      if (stateEl) stateEl.textContent = state.collected.includes(record.id) ? 'ARCHIVED' : 'UNFOUND'
+      if (stateEl) stateEl.textContent = state.collected.includes(record.id) ? 'مؤرشف' : 'غير مكتشف'
     }
   }
 
@@ -119,14 +119,14 @@ export class ArchiveUi {
     this.inspectionOpen = true
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
-    this.inspection.querySelector('.inspection-kicker')!.textContent = record.location.toUpperCase()
+    this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
     this.inspection.querySelector('.inspection-description')!.textContent = record.description
     this.inspection.querySelector('.inspection-clue')!.textContent = record.clue
     this.inspection.querySelector('.inspection-fiction')!.textContent = record.fictionalNote
     const collect = this.inspection.querySelector<HTMLButtonElement>('[data-action="collect-evidence"]')!
     collect.disabled = collected
-    collect.textContent = collected ? 'Evidence archived' : 'Archive this evidence'
+    collect.textContent = collected ? 'تمت أرشفة الدليل' : 'أرشفة هذا الدليل'
   }
 
   closeInspection(): void {
@@ -171,74 +171,74 @@ export class ArchiveUi {
   private template(): string {
     const evidenceRows = EVIDENCE.map(record => `
       <div class="evidence-row" data-notebook-evidence="${record.id}">
-        <span class="evidence-row-index">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
+        <span class="evidence-row-index" dir="ltr">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
         <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
-        <span class="evidence-row-state">UNFOUND</span>
+        <span class="evidence-row-state">غير مكتشف</span>
       </div>`).join('')
     return `
       <section class="archive-boot">
         <div class="boot-seal"><span>𓂀</span></div>
-        <div class="boot-kicker">ARCHIVE HUB / FIELD ENTRY 01</div>
-        <h1>THE MISSING RECORD</h1>
+        <div class="boot-kicker">قاعة الأرشيف / المدخل الميداني <span dir="ltr">01</span></div>
+        <h1>السجل المفقود</h1>
         <div class="boot-progress"><i></i></div>
-        <p>Preparing the investigation</p>
+        <p>جارٍ تجهيز ملف التحقيق</p>
       </section>
       <section class="archive-intro">
         <div class="intro-card">
-          <div class="eyebrow">THE MISSING RECORD / ARCHIVE HUB</div>
-          <h2>Every absence<br>leaves a <em>trace.</em></h2>
-          <p>Enter a fictional royal archive, recover an incomplete record, and follow the clues hidden across the hall. This is an original game mystery — not an authentic historical discovery.</p>
-          <button class="enter-button" data-action="enter">Enter the archive <span>→</span></button>
-          <div class="intro-controls">WASD / arrows move · mouse look · C camera · Shift sprint · Space jump · E inspect · N notebook</div>
+          <div class="eyebrow">السجل المفقود / قاعة الأرشيف</div>
+          <h2>كل غياب<br>يترك <em>أثرًا.</em></h2>
+          <p>ادخل أرشيفًا ملكيًا متخيّلًا، واستعد سجلًا ناقصًا، وتتبّع القرائن المخفية في أرجاء القاعة. هذا لغز أصيل ضمن اللعبة — وليس اكتشافًا تاريخيًا حقيقيًا.</p>
+          <button class="enter-button" data-action="enter">دخول قاعة الأرشيف <span aria-hidden="true">←</span></button>
+          <div class="intro-controls"><span dir="ltr">WASD</span> / الأسهم للحركة · الفأرة للنظر · <span dir="ltr">C</span> الكاميرا · <span dir="ltr">Shift</span> للجري · <span dir="ltr">Space</span> للقفز · <span dir="ltr">E</span> للفحص · <span dir="ltr">N</span> دفتر التحقيق</div>
         </div>
       </section>
       <div class="archive-shell" aria-hidden="true">
         <header class="archive-header">
-          <div class="brand-lockup"><span class="brand-mark">𓂀</span><div><strong>THE MISSING RECORD</strong><small>ARCHIVE HUB / INVESTIGATION LEVEL 01</small></div></div>
+          <div class="brand-lockup"><span class="brand-mark">𓂀</span><div><strong>السجل المفقود</strong><small>قاعة الأرشيف / مرحلة التحقيق <span dir="ltr">01</span></small></div></div>
           <div class="header-actions">
-            <button class="hud-button" data-action="notebook">Notebook <span>N</span></button>
-            <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">FIRST PERSON</span><span>C</span></button>
+            <button class="hud-button" data-action="notebook">دفتر التحقيق <span dir="ltr">N</span></button>
+            <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">منظور الشخص الأول</span><span dir="ltr">C</span></button>
           </div>
         </header>
         <section class="objective-card">
-          <div class="eyebrow">CURRENT OBJECTIVE</div>
-          <p class="objective-copy">Enter the archive and find the incomplete record at the central pedestal.</p>
-          <div class="evidence-progress">0 / 3 EVIDENCE RECOVERED<i></i></div>
+          <div class="eyebrow">الهدف الحالي</div>
+          <p class="objective-copy">ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.</p>
+          <div class="evidence-progress"><span class="evidence-progress-copy">تم استرجاع <span dir="ltr">0 / 3</span> من الأدلة</span><i></i></div>
         </section>
-        <section class="archive-map" aria-label="Archive minimap">
-          <div class="map-label"><span class="status-dot"></span> ARCHIVE MAP</div>
-          <div class="map-viewport">
+        <section class="archive-map" aria-label="خريطة الأرشيف المصغرة">
+          <div class="map-label"><span class="status-dot"></span> خريطة الأرشيف</div>
+          <div class="map-viewport" dir="ltr">
             <span class="map-grid map-grid-a"></span><span class="map-grid map-grid-b"></span>
-            <span class="map-section map-entrance">ENTRANCE</span>
-            <span class="map-section map-hall">CENTRAL HALL</span>
-            <span class="map-section map-statue">STATUE COURT</span>
-            <span class="map-section map-relief">RELIEF GALLERY</span>
-            <span class="map-gateway map-gateway-land">LAND</span><span class="map-gateway map-gateway-economy">ECONOMY</span><span class="map-gateway map-gateway-kingdom">KINGDOM</span>
-            <i class="map-player" aria-label="Player position"></i>
+            <span class="map-section map-entrance" dir="rtl">المدخل</span>
+            <span class="map-section map-hall" dir="rtl">القاعة المركزية</span>
+            <span class="map-section map-statue" dir="rtl">ساحة التماثيل</span>
+            <span class="map-section map-relief" dir="rtl">قاعة النقوش</span>
+            <span class="map-gateway map-gateway-land" dir="rtl">الأرض</span><span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span>
+            <i class="map-player" aria-label="موقع اللاعب"></i>
           </div>
-          <div class="map-foot"><span>● YOU ARE HERE</span><span>SEALED DESTINATIONS</span></div>
+          <div class="map-foot"><span>● موقعك الحالي</span><span>وجهات مختومة</span></div>
         </section>
-        <div class="archive-status"><span class="status-dot"></span><div><small>FICTIONAL FIELD STATUS</small><b class="character-status">Procedural explorer fallback · GLB deferred</b></div></div>
-        <div class="interaction-prompt"><span class="prompt-muted">Explore the archive · N opens the notebook</span></div>
-        <div class="archive-controls"><span class="control-key">W</span><span class="control-key">A</span><span class="control-key">S</span><span class="control-key">D</span><span>move</span><span class="control-divider"></span><span class="control-key wide">MOUSE</span><span>look</span><span class="control-divider"></span><span class="control-key">E</span><span>inspect</span></div>
-        <div class="touch" aria-hidden="true"><div class="touch-stick"><i></i></div><button data-touch="jump">JUMP</button><button data-touch="dash">INSPECT</button></div>
+        <div class="archive-status"><span class="status-dot"></span><div><small>حالة الميدان المتخيّلة</small><b class="character-status">مستكشف إجرائي بديل · النموذج ثلاثي الأبعاد مؤجل</b></div></div>
+        <div class="interaction-prompt"><span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span></div>
+        <div class="archive-controls"><span class="control-key-group" dir="ltr"><span class="control-key">W</span><span class="control-key">A</span><span class="control-key">S</span><span class="control-key">D</span></span><span>للحركة</span><span class="control-divider"></span><span class="control-key wide">الفأرة</span><span>للنظر</span><span class="control-divider"></span><span class="control-key" dir="ltr">E</span><span>للفحص</span></div>
+        <div class="touch" aria-hidden="true"><div class="touch-stick"><i></i></div><button data-touch="jump">قفز</button><button data-touch="dash">فحص</button></div>
       </div>
       <section class="inspection-modal" aria-hidden="true">
         <div class="inspection-panel">
-          <button class="overlay-close" data-action="close-inspection" aria-label="Close inspection">×</button>
-          <div class="inspection-kicker">CENTRAL EVIDENCE PEDESTAL</div>
-          <h2 class="inspection-title">The incomplete record</h2>
+          <button class="overlay-close" data-action="close-inspection" aria-label="إغلاق الفحص">×</button>
+          <div class="inspection-kicker">منصة الأدلة المركزية</div>
+          <h2 class="inspection-title">السجل الناقص</h2>
           <p class="inspection-description"></p>
-          <div class="clue-card"><span>FIELD NOTE</span><p class="inspection-clue"></p></div>
+          <div class="clue-card"><span>ملاحظة ميدانية</span><p class="inspection-clue"></p></div>
           <p class="inspection-fiction"></p>
-          <div class="inspection-actions"><button class="collect-button" data-action="collect-evidence">Archive this evidence</button><button class="quiet-button" data-action="close-inspection">Return to hall <span>Esc</span></button></div>
+          <div class="inspection-actions"><button class="collect-button" data-action="collect-evidence">أرشفة هذا الدليل</button><button class="quiet-button" data-action="close-inspection">العودة إلى القاعة <span dir="ltr">Esc</span></button></div>
         </div>
       </section>
       <aside class="notebook-drawer" aria-hidden="true">
-        <div class="notebook-head"><div><div class="eyebrow">INVESTIGATION NOTEBOOK</div><h2>Archive entry 01</h2></div><button class="overlay-close" data-action="close-notebook" aria-label="Close notebook">×</button></div>
-        <p class="notebook-lede">A fictional working record. Three clues may explain why the final line of the archive tablet was removed.</p>
+        <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>مدخل الأرشيف <span dir="ltr">01</span></h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
+        <p class="notebook-lede">سجل عمل متخيّل. قد تفسّر القرائن الثلاث سبب إزالة السطر الأخير من لوح الأرشيف.</p>
         <div class="notebook-list">${evidenceRows}</div>
-        <div class="notebook-footer"><b>Future chapters</b><span>THE LAND · THE ECONOMY · THE KINGDOM</span><small>The sealed gateways remain locked in this first level.</small></div>
+        <div class="notebook-footer"><b>الفصول القادمة</b><span>الأرض · الاقتصاد · المملكة</span><small>تبقى البوابات المختومة مقفلة في هذه المرحلة الأولى.</small></div>
       </aside>`
   }
 }
