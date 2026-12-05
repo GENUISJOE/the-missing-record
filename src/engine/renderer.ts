@@ -5,51 +5,147 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import type { Quality } from './save'
 
-type Preset = { pixelRatio: number; shadows: boolean; shadowMap: number; bloom: boolean; antialias: boolean }
-export const QUALITY_PRESETS: Record<Quality, Preset> = {
-  low: { pixelRatio: 1, shadows: false, shadowMap: 512, bloom: false, antialias: false },
-  medium: { pixelRatio: 1.5, shadows: true, shadowMap: 1024, bloom: false, antialias: true },
-  high: { pixelRatio: 2, shadows: true, shadowMap: 2048, bloom: true, antialias: true },
+const QUALITY_STORAGE_KEY = 'missing-record.quality.v1'
+
+type Preset = {
+  pixelRatio: number
+  shadows: boolean
+  shadowMap: number
+  bloom: boolean
+  antialias: boolean
+  statueTextureSize: 1024 | 2048
 }
 
-/** Pick a starting quality from device hints; the player can override it in Settings. */
+export const QUALITY_PRESETS: Record<Quality, Preset> = {
+  low: { pixelRatio: 1, shadows: false, shadowMap: 512, bloom: false, antialias: false, statueTextureSize: 1024 },
+  medium: { pixelRatio: 1.25, shadows: true, shadowMap: 1024, bloom: false, antialias: true, statueTextureSize: 1024 },
+  high: { pixelRatio: 1.75, shadows: true, shadowMap: 2048, bloom: true, antialias: true, statueTextureSize: 2048 },
+}
+
+type ProbeInfo = {
+  rendererString: string
+  maxTextureSize: number
+  maxRenderbufferSize: number
+}
+
+function probeWebGLCapabilities(): ProbeInfo | undefined {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return undefined
+  const canvas = document.createElement('canvas')
+  if (!canvas || typeof canvas.getContext !== 'function') return undefined
+  try {
+    const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null
+    if (!gl) return undefined
+    const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096
+    const maxRenderbufferSize = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || 4096
+    let rendererString = ''
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info')
+    if (debugInfo) {
+      rendererString = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? '')
+    }
+    if (!rendererString) {
+      rendererString = String(gl.getParameter(gl.RENDERER) ?? '')
+    }
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return { rendererString, maxTextureSize, maxRenderbufferSize }
+  } catch {
+    return undefined
+  }
+}
+
+/** Pick a starting quality from GPU/memory/pointer capability signals; Chromebooks default to medium. */
 export function suggestQuality(): Quality {
-  const coarse = matchMedia('(pointer: coarse)').matches
-  const cores = navigator.hardwareConcurrency ?? 4
-  if (coarse || cores <= 4) return 'medium'
+  const coarse = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)').matches : false
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined
+  const cores = nav?.hardwareConcurrency ?? 4
+  const deviceMemory = nav?.deviceMemory ?? 4
+  const probe = probeWebGLCapabilities()
+  const gpu = probe?.rendererString ?? ''
+
+  if (
+    /swiftshader|llvmpipe|softpipe|mesa offscreen|microsoft basic render/i.test(gpu) ||
+    (probe && (probe.maxTextureSize <= 4096 || probe.maxRenderbufferSize <= 4096)) ||
+    deviceMemory <= 2
+  ) {
+    return 'low'
+  }
+
+  const isDedicatedGpu =
+    /nvidia|geforce|rtx|gtx|radeon rx|radeon pro|apple m[1-9]|intel arc/i.test(gpu) &&
+    !/intel.*(uhd|iris|hd graphics)/i.test(gpu)
+
+  if (coarse || cores <= 4 || deviceMemory <= 6 || !isDedicatedGpu) {
+    return 'medium'
+  }
+
   return 'high'
 }
 
+export function loadInitialQuality(): Quality {
+  try {
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(QUALITY_STORAGE_KEY) : null
+    if (stored === 'low' || stored === 'medium' || stored === 'high') return stored
+  } catch {
+    // Ignore blocked storage contexts.
+  }
+  return suggestQuality()
+}
+
+export function saveQuality(quality: Quality): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(QUALITY_STORAGE_KEY, quality)
+  } catch {
+    // Ignore blocked storage contexts.
+  }
+}
+
 /**
- * Owns the WebGL renderer, the optional post-processing chain and resize handling.
- * Scenes call `render(scene, camera)`; they never touch the composer directly.
+ * Owns the WebGL renderer, static shadow caching, optional post-processing chain, and resize handling.
+ * Scenes call `render(scene, camera)` and `invalidateShadows()` instead of touching EffectComposer directly.
  */
 export class Renderer {
   readonly gl: THREE.WebGLRenderer
   private composer?: EffectComposer
   private bloom?: UnrealBloomPass
   private preset: Preset
+  private currentQuality: Quality
   private scene?: THREE.Scene
   private camera?: THREE.PerspectiveCamera
+  private readonly onResize = () => this.resize()
 
   constructor(readonly canvas: HTMLCanvasElement, quality: Quality) {
+    this.currentQuality = quality
     this.preset = QUALITY_PRESETS[quality]
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: this.preset.antialias, powerPreference: 'high-performance' })
     this.gl.outputColorSpace = THREE.SRGBColorSpace
     this.gl.toneMapping = THREE.ACESFilmicToneMapping
     this.gl.toneMappingExposure = 1
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap
+    this.gl.shadowMap.type = THREE.PCFShadowMap
+    this.gl.shadowMap.autoUpdate = false
     this.applyQuality(quality)
-    window.addEventListener('resize', () => this.resize())
+    window.addEventListener('resize', this.onResize)
+  }
+
+  get quality(): Quality {
+    return this.currentQuality
   }
 
   get shadowMapSize(): number {
     return this.preset.shadowMap
   }
 
+  get statueTextureSize(): 1024 | 2048 {
+    return this.preset.statueTextureSize
+  }
+
+  invalidateShadows(): void {
+    this.gl.shadowMap.needsUpdate = true
+  }
+
   applyQuality(quality: Quality): void {
+    this.currentQuality = quality
     this.preset = QUALITY_PRESETS[quality]
     this.gl.shadowMap.enabled = this.preset.shadows
+    this.gl.shadowMap.needsUpdate = true
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.preset.pixelRatio))
     this.bloom?.dispose()
     this.composer?.dispose()
@@ -94,5 +190,14 @@ export class Renderer {
     const composer = this.ensureComposer(scene, camera)
     if (composer) composer.render()
     else this.gl.render(scene, camera)
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.onResize)
+    this.bloom?.dispose()
+    this.composer?.dispose()
+    this.composer = undefined
+    this.bloom = undefined
+    this.gl.dispose()
   }
 }

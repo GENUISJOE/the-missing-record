@@ -60,6 +60,8 @@ export class TouchControls {
       if (e.pointerId === this.stickId) {
         this.stickId = null
         this.knob.style.transform = ''
+        this.stick.style.left = ''
+        this.stick.style.top = ''
         this.stick.classList.remove('is-active')
         this.input.setTouchMove(0, 0)
       }

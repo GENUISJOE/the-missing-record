@@ -1,24 +1,41 @@
 import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord } from '../game/archive'
+import type { Quality } from '../engine/save'
+
+export type ArchiveMapPin = {
+  id: EvidenceId
+  x: number
+  z: number
+  collected: boolean
+}
 
 export type ArchiveMapState = {
   x: number
   z: number
+  yaw?: number
   cameraMode: CameraMode
   progress: number
   total: number
+  evidencePins?: ArchiveMapPin[]
 }
 
 export type ArchiveUiActions = {
   enter(): void
   toggleCamera(): void
   toggleNotebook(): void
+  toggleQuality?(): void
+  toggleMute?(): void
   closeInspection(): void
+  closeNotebook?(): void
   collectEvidence(id: EvidenceId): void
+  inspectCollected?(id: EvidenceId): void
+  resetProgress?(): void
 }
 
 export type ArchiveUiState = {
   objective: string
   nearby?: EvidenceRecord
+  nearbyGateway?: string
+  zone?: string
   progress: number
   total: number
   map: ArchiveMapState
@@ -37,11 +54,23 @@ export class ArchiveUi {
   private readonly progressEl: HTMLElement
   private readonly progressBar: HTMLElement
   private readonly modeEl: HTMLElement
+  private readonly qualityLabelEl: HTMLElement
+  private readonly muteLabelEl: HTMLElement
   private readonly mapPlayer: HTMLElement
   private readonly characterStatusEl: HTMLElement
   private activeEvidenceId?: EvidenceId
   private inspectionOpen = false
   private notebookOpen = false
+
+  private lastObjective = ''
+  private lastProgressKey = ''
+  private lastMapPosKey = ''
+  private lastMapYawDeg = Number.NaN
+  private lastMapPinsKey = ''
+  private lastMode?: CameraMode
+  private lastPromptKey = ''
+  private lastZone = ''
+  private lastCollectedKey = ''
 
   constructor(private readonly actions: ArchiveUiActions) {
     this.root = document.getElementById('ui')!
@@ -56,13 +85,21 @@ export class ArchiveUi {
     this.progressEl = this.root.querySelector('.evidence-progress-copy')!
     this.progressBar = this.root.querySelector('.evidence-progress i')!
     this.modeEl = this.root.querySelector('.mode-label')!
+    this.qualityLabelEl = this.root.querySelector('.quality-label')!
+    this.muteLabelEl = this.root.querySelector('.mute-label')!
     this.mapPlayer = this.root.querySelector('.map-player')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
+    this.setInert(this.inspection, true)
+    this.setInert(this.notebook, true)
     this.root.addEventListener('click', event => this.onClick(event))
     this.root.addEventListener('pointerdown', event => event.stopPropagation())
   }
 
   get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen }
+
+  private setInert(el: HTMLElement, value: boolean): void {
+    if ('inert' in el) (el as HTMLElement & { inert: boolean }).inert = value
+  }
 
   setBootProgress(value: number): void {
     const bar = this.root.querySelector<HTMLElement>('.boot-progress i')
@@ -81,35 +118,107 @@ export class ArchiveUi {
   }
 
   setCameraMode(mode: CameraMode): void {
+    if (this.lastMode === mode) return
+    this.lastMode = mode
     this.modeEl.textContent = mode === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث'
     this.root.querySelector('.camera-chip')?.classList.toggle('is-third', mode === 'third')
   }
 
+  setQuality(quality: Quality): void {
+    const label = quality === 'low' ? 'منخفضة' : quality === 'medium' ? 'متوسطة' : 'عالية'
+    this.qualityLabelEl.textContent = `الدقة: ${label}`
+  }
+
+  setMuted(muted: boolean): void {
+    this.muteLabelEl.textContent = muted ? 'الصوت: مكتوم' : 'الصوت: مفعل'
+    this.root.querySelector('.mute-chip')?.classList.toggle('is-muted', muted)
+  }
+
   setCharacterStatus(status: string): void {
-    this.characterStatusEl.textContent = status
+    if (!this.lastZone) this.characterStatusEl.textContent = status
   }
 
   setProgress(progress: number, total: number): void {
+    const key = `${progress}/${total}`
+    if (this.lastProgressKey === key) return
+    this.lastProgressKey = key
     this.progressEl.innerHTML = `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
   sync(state: ArchiveUiState): void {
     if (this.isBlockingInput) return
-    this.objectiveEl.textContent = state.objective
+
+    if (this.lastObjective !== state.objective) {
+      this.lastObjective = state.objective
+      this.objectiveEl.textContent = state.objective
+    }
+
     this.setProgress(state.progress, state.total)
-    this.mapPlayer.style.left = `${state.map.x * 100}%`
-    this.mapPlayer.style.top = `${state.map.z * 100}%`
+
+    const mapPosKey = `${state.map.x.toFixed(3)},${state.map.z.toFixed(3)}`
+    if (this.lastMapPosKey !== mapPosKey) {
+      this.lastMapPosKey = mapPosKey
+      this.mapPlayer.style.left = `${state.map.x * 100}%`
+      this.mapPlayer.style.top = `${state.map.z * 100}%`
+    }
+
+    const yaw = state.map.yaw ?? Math.PI
+    const deg = Math.round((Math.atan2(Math.sin(yaw), -Math.cos(yaw)) * 180) / Math.PI)
+    if (this.lastMapYawDeg !== deg) {
+      this.lastMapYawDeg = deg
+      this.mapPlayer.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`
+    }
+
+    if (state.map.evidencePins) {
+      const pinsKey = state.map.evidencePins.map(p => `${p.id}:${p.collected ? 1 : 0}`).join('|')
+      if (this.lastMapPinsKey !== pinsKey) {
+        this.lastMapPinsKey = pinsKey
+        for (const pin of state.map.evidencePins) {
+          const pinEl = this.root.querySelector<HTMLElement>(`[data-map-pin="${pin.id}"]`)
+          if (pinEl) {
+            pinEl.style.left = `${pin.x * 100}%`
+            pinEl.style.top = `${pin.z * 100}%`
+            pinEl.classList.toggle('is-collected', pin.collected)
+          }
+        }
+      }
+    }
+
     this.setCameraMode(state.map.cameraMode)
-    this.promptEl.classList.toggle('is-visible', Boolean(state.nearby))
-    this.promptEl.innerHTML = state.nearby
-      ? `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
-      : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
-    for (const record of EVIDENCE) {
-      const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
-      row?.classList.toggle('is-collected', state.collected.includes(record.id))
-      const stateEl = row?.querySelector('.evidence-row-state')
-      if (stateEl) stateEl.textContent = state.collected.includes(record.id) ? 'مؤرشف' : 'غير مكتشف'
+
+    if (state.zone && this.lastZone !== state.zone) {
+      this.lastZone = state.zone
+      this.characterStatusEl.textContent = state.zone
+    }
+
+    const promptKey = state.nearby
+      ? `ev:${state.nearby.id}`
+      : state.nearbyGateway
+        ? `gw:${state.nearbyGateway}`
+        : 'idle'
+    if (this.lastPromptKey !== promptKey) {
+      this.lastPromptKey = promptKey
+      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyGateway))
+      if (state.nearby) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
+      } else if (state.nearbyGateway) {
+        this.promptEl.innerHTML = `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
+      } else {
+        this.promptEl.innerHTML = '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+      }
+    }
+
+    const collectedKey = state.collected.slice().sort().join(',')
+    if (this.lastCollectedKey !== collectedKey) {
+      this.lastCollectedKey = collectedKey
+      for (const record of EVIDENCE) {
+        const has = state.collected.includes(record.id)
+        const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
+        row?.classList.toggle('is-collected', has)
+        const stateEl = row?.querySelector('.evidence-row-state')
+        if (stateEl) stateEl.textContent = has ? 'مؤرشف' : 'غير مكتشف'
+      }
     }
   }
 
@@ -117,6 +226,7 @@ export class ArchiveUi {
     if (!record) return
     this.activeEvidenceId = record.id
     this.inspectionOpen = true
+    this.setInert(this.inspection, false)
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
@@ -134,11 +244,13 @@ export class ArchiveUi {
     this.activeEvidenceId = undefined
     this.inspection.classList.remove('is-open')
     this.inspection.setAttribute('aria-hidden', 'true')
+    this.setInert(this.inspection, true)
   }
 
   toggleNotebook(): boolean {
     if (this.inspectionOpen) this.closeInspection()
     this.notebookOpen = !this.notebookOpen
+    this.setInert(this.notebook, !this.notebookOpen)
     this.notebook.classList.toggle('is-open', this.notebookOpen)
     this.notebook.setAttribute('aria-hidden', String(!this.notebookOpen))
     this.root.querySelector('[data-action="notebook"]')?.classList.toggle('is-active', this.notebookOpen)
@@ -149,6 +261,7 @@ export class ArchiveUi {
     this.notebookOpen = false
     this.notebook.classList.remove('is-open')
     this.notebook.setAttribute('aria-hidden', 'true')
+    this.setInert(this.notebook, true)
     this.root.querySelector('[data-action="notebook"]')?.classList.remove('is-active')
   }
 
@@ -159,9 +272,23 @@ export class ArchiveUi {
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()
     if (action === 'notebook') this.actions.toggleNotebook()
-    if (action === 'close-notebook') this.closeNotebook()
+    if (action === 'quality') this.actions.toggleQuality?.()
+    if (action === 'mute') this.actions.toggleMute?.()
+    if (action === 'close-notebook') {
+      if (this.actions.closeNotebook) this.actions.closeNotebook()
+      else this.actions.closeInspection()
+    }
     if (action === 'close-inspection') this.actions.closeInspection()
     if (action === 'collect-evidence' && this.activeEvidenceId) this.actions.collectEvidence(this.activeEvidenceId)
+    if (action === 'inspect-collected') {
+      const id = target.dataset.evidenceId as EvidenceId | undefined
+      if (id && target.classList.contains('is-collected')) {
+        this.actions.inspectCollected?.(id)
+      }
+    }
+    if (action === 'reset-progress') {
+      this.actions.resetProgress?.()
+    }
   }
 
   private escape(value: string): string {
@@ -170,11 +297,12 @@ export class ArchiveUi {
 
   private template(): string {
     const evidenceRows = EVIDENCE.map(record => `
-      <div class="evidence-row" data-notebook-evidence="${record.id}">
+      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}">
         <span class="evidence-row-index" dir="ltr">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
         <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
         <span class="evidence-row-state">غير مكتشف</span>
-      </div>`).join('')
+      </button>`).join('')
+    const mapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     return `
       <section class="archive-boot">
         <div class="boot-seal"><span>𓂀</span></div>
@@ -198,6 +326,8 @@ export class ArchiveUi {
           <div class="header-actions">
             <button class="hud-button" data-action="notebook">دفتر التحقيق <span dir="ltr">N</span></button>
             <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">منظور الشخص الأول</span><span dir="ltr">C</span></button>
+            <button class="hud-button quality-chip" data-action="quality"><span class="quality-label">الدقة: متوسطة</span></button>
+            <button class="hud-button mute-chip" data-action="mute"><span class="mute-label">الصوت: مفعل</span></button>
           </div>
         </header>
         <section class="objective-card">
@@ -214,11 +344,12 @@ export class ArchiveUi {
             <span class="map-section map-statue" dir="rtl">ساحة التماثيل</span>
             <span class="map-section map-relief" dir="rtl">قاعة النقوش</span>
             <span class="map-gateway map-gateway-land" dir="rtl">الأرض</span><span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span>
+            ${mapPins}
             <i class="map-player" aria-label="موقع اللاعب"></i>
           </div>
           <div class="map-foot"><span>● موقعك الحالي</span><span>وجهات مختومة</span></div>
         </section>
-        <div class="archive-status"><span class="status-dot"></span><div><small>حالة الميدان المتخيّلة</small><b class="character-status">مستكشف إجرائي بديل · النموذج ثلاثي الأبعاد مؤجل</b></div></div>
+        <div class="archive-status"><span class="status-dot"></span><div><small>الموقع الحالي</small><b class="character-status">المدخل الملكي للأرشيف</b></div></div>
         <div class="interaction-prompt"><span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span></div>
         <div class="archive-controls"><span class="control-key-group" dir="ltr"><span class="control-key">W</span><span class="control-key">A</span><span class="control-key">S</span><span class="control-key">D</span></span><span>للحركة</span><span class="control-divider"></span><span class="control-key wide">الفأرة</span><span>للنظر</span><span class="control-divider"></span><span class="control-key" dir="ltr">E</span><span>للفحص</span></div>
         <div class="touch" aria-hidden="true"><div class="touch-stick"><i></i></div><button data-touch="jump">قفز</button><button data-touch="dash">فحص</button></div>
@@ -238,7 +369,7 @@ export class ArchiveUi {
         <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>مدخل الأرشيف <span dir="ltr">01</span></h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
         <p class="notebook-lede">سجل عمل متخيّل. قد تفسّر القرائن الثلاث سبب إزالة السطر الأخير من لوح الأرشيف.</p>
         <div class="notebook-list">${evidenceRows}</div>
-        <div class="notebook-footer"><b>الفصول القادمة</b><span>الأرض · الاقتصاد · المملكة</span><small>تبقى البوابات المختومة مقفلة في هذه المرحلة الأولى.</small></div>
+        <div class="notebook-footer"><b>الفصول القادمة</b><span>الأرض · الاقتصاد · المملكة</span><small>تبقى البوابات المختومة مقفلة في هذه المرحلة الأولى.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة بدء التحقيق</button></div>
       </aside>`
   }
 }

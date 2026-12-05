@@ -1,12 +1,15 @@
 import './styles/main.css'
+import { Audio } from './engine/audio'
 import { Input } from './engine/input'
 import { GameLoop } from './engine/loop'
-import { Renderer, suggestQuality } from './engine/renderer'
+import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
+import type { Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord } from './game/archive'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
+const MUTE_KEY = 'missing-record.muted.v1'
 
 type SaveData = { collected: EvidenceId[] }
 
@@ -31,18 +34,72 @@ function saveProgress(collected: EvidenceId[]): void {
   }
 }
 
+function loadMuted(): boolean {
+  try {
+    return localStorage.getItem(MUTE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveMuted(muted: boolean): void {
+  try {
+    localStorage.setItem(MUTE_KEY, muted ? '1' : '0')
+  } catch {
+    // Ignore blocked storage contexts.
+  }
+}
+
 async function boot(): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!
   const input = new Input(canvas)
+  let audio: Audio | undefined
+  try {
+    audio = new Audio()
+  } catch {
+    audio = undefined
+  }
+  let muted = loadMuted()
+  let renderer: Renderer | undefined
   let scene: ArchiveScene | undefined
   let ui: ArchiveUi | undefined
   let live = false
+  let manualQualityOverride = false
+
+  const applyQualitySetting = (next: Quality, persist = true) => {
+    if (!renderer || !scene || !ui) return
+    renderer.applyQuality(next)
+    scene.refreshQualitySettings()
+    ui.setQuality(next)
+    if (persist) saveQuality(next)
+  }
+
+  const toggleQuality = () => {
+    if (!renderer) return
+    manualQualityOverride = true
+    const order: Quality[] = ['low', 'medium', 'high']
+    const next = order[(order.indexOf(renderer.quality) + 1) % order.length]
+    applyQualitySetting(next, true)
+    audio?.play('ui')
+  }
+
+  const toggleMute = () => {
+    muted = !muted
+    saveMuted(muted)
+    audio?.setVolumes(0.42, 0.7, muted)
+    ui?.setMuted(muted)
+    if (!muted) {
+      audio?.unlock()
+      audio?.play('ui')
+    }
+  }
 
   const openInspection = (record: EvidenceRecord) => {
     if (!ui || !scene) return
     input.unlockPointer()
     scene.setInputLocked(true)
     ui.showInspection(record, scene.isEvidenceCollected(record.id))
+    audio?.play('ui')
   }
 
   const closeOverlay = () => {
@@ -55,11 +112,16 @@ async function boot(): Promise<void> {
     if (!scene || !ui) return
     live = true
     ui.enter()
+    audio?.unlock()
+    audio?.setVolumes(0.42, 0.7, muted)
+    audio?.startMusic()
+    audio?.play('ui')
   }
 
   const toggleCamera = () => {
     if (!live || !scene || !ui || ui.isBlockingInput) return
     ui.setCameraMode(scene.toggleCameraMode())
+    audio?.play('ui')
   }
 
   const toggleNotebook = () => {
@@ -67,6 +129,7 @@ async function boot(): Promise<void> {
     input.unlockPointer()
     const open = ui.toggleNotebook()
     scene?.setInputLocked(open)
+    audio?.play('ui')
   }
 
   const collectEvidence = (id: EvidenceId) => {
@@ -74,23 +137,72 @@ async function boot(): Promise<void> {
     if (scene.collectEvidence(id)) {
       saveProgress(scene.collectedIds)
       ui.showInspection(scene.getEvidence(id) ?? undefined, true)
+      audio?.play(scene.progressComplete ? 'win' : 'pickup')
     }
     ui.setProgress(scene.progressCount, scene.getMapState().total)
   }
 
-  ui = new ArchiveUi({ enter, toggleCamera, toggleNotebook, closeInspection: closeOverlay, collectEvidence })
+  const inspectCollected = (id: EvidenceId) => {
+    if (!scene || !ui || !scene.isEvidenceCollected(id)) return
+    ui.closeNotebook()
+    const record = scene.getEvidence(id)
+    if (record) openInspection(record)
+  }
+
+  const resetProgress = () => {
+    if (!scene || !ui) return
+    scene.resetProgress()
+    saveProgress([])
+    closeOverlay()
+    ui.sync({
+      objective: scene.getObjective(),
+      nearby: scene.getNearbyEvidence(),
+      nearbyGateway: scene.getNearbyGateway(),
+      zone: scene.getZoneLabel(),
+      progress: scene.progressCount,
+      total: scene.getMapState().total,
+      map: scene.getMapState(),
+      collected: scene.collectedIds,
+    })
+    audio?.play('ui')
+  }
+
+  ui = new ArchiveUi({
+    enter,
+    toggleCamera,
+    toggleNotebook,
+    toggleQuality,
+    toggleMute,
+    closeInspection: closeOverlay,
+    closeNotebook: closeOverlay,
+    collectEvidence,
+    inspectCollected,
+    resetProgress,
+  })
+  ui.setMuted(muted)
   ui.setBootProgress(0.12)
   await document.fonts.ready
-  ui.setBootProgress(0.38)
-  const renderer = new Renderer(canvas, suggestQuality())
-  ui.setBootProgress(0.62)
+  ui.setBootProgress(0.34)
+  const initialQuality = loadInitialQuality()
+  renderer = new Renderer(canvas, initialQuality)
+  ui.setQuality(initialQuality)
+  ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: loadProgress(),
     onCharacterStatus: status => ui?.setCharacterStatus(status),
+    onAudioEvent: event => audio?.play(event),
   })
+  ui.setBootProgress(0.78)
+  await scene.ready
   ui.setBootProgress(1)
   new TouchControls(document.getElementById('ui')!, input, () => live && !Boolean(ui?.isBlockingInput))
-  window.setTimeout(() => ui?.showReady(), 360)
+  ui.showReady()
+
+  let idleRenderTimer = 0
+  let lastBlocking = false
+  let lastLive = false
+  let activeFrames = 0
+  let activeFrameTimeSum = 0
 
   const loop = new GameLoop({
     beforeFrame: seconds => input.update(seconds),
@@ -102,17 +214,40 @@ async function boot(): Promise<void> {
         if (record) openInspection(record)
       }
       const nearby = ui.isBlockingInput ? undefined : scene.getNearbyEvidence()
+      const nearbyGateway = !ui.isBlockingInput && !nearby ? scene.getNearbyGateway() : undefined
       ui.sync({
         objective: scene.getObjective(),
         nearby,
+        nearbyGateway,
+        zone: scene.getZoneLabel(),
         progress: scene.progressCount,
         total: scene.getMapState().total,
         map: scene.getMapState(),
         collected: scene.collectedIds,
       })
     },
-    render: () => {
-      scene?.render()
+    render: (_alpha, frameSeconds) => {
+      const blocking = !live || Boolean(ui?.isBlockingInput)
+      const stateChanged = blocking !== lastBlocking || live !== lastLive
+      lastBlocking = blocking
+      lastLive = live
+      idleRenderTimer += frameSeconds
+      if (!blocking || stateChanged || idleRenderTimer >= 0.25) {
+        idleRenderTimer = 0
+        scene?.render()
+        if (!blocking && renderer?.quality === 'high' && !manualQualityOverride) {
+          activeFrames += 1
+          activeFrameTimeSum += frameSeconds
+          if (activeFrames >= 90) {
+            const avg = activeFrameTimeSum / activeFrames
+            activeFrames = 0
+            activeFrameTimeSum = 0
+            if (avg > 0.038) {
+              applyQualitySetting('medium', true)
+            }
+          }
+        }
+      }
       input.endFrame()
     },
   })
@@ -131,7 +266,7 @@ async function boot(): Promise<void> {
     if (live && !ui?.isBlockingInput) input.lockPointer()
   })
 
-  ;(window as unknown as { __game: unknown }).__game = { scene, ui, input }
+  ;(window as unknown as { __game: unknown }).__game = { scene, ui, input, renderer }
 }
 
 boot().catch(error => {

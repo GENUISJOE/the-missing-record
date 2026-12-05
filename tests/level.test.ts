@@ -1,6 +1,8 @@
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
-import { ArchiveScene, PLAYER_COLLISION_RADIUS, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
+import { AMENHOTEP_STATUE_HEIGHT, ArchiveScene, PLAYER_COLLISION_RADIUS, STATUE_COURT_YAW, normalizeStatueTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ISLANDS, planStones, rng } from '../src/game/world'
@@ -140,12 +142,12 @@ describe('ArchiveScene solid environment collisions', () => {
     walkSteps(1, 0, 90, { sprint: true, jump: true })
     expect(player.position.x).toBeLessThanOrEqual(12.7 - 0.725 - PLAYER_COLLISION_RADIUS + 0.01)
 
-    // 3. Statue A (-12.2, 1.4, rot 0.28)
+    // 3. Statue A (-12.2, 1.4, parallel facing +X central hall)
     player.position.x = -9.0; player.position.z = 1.4
     walkSteps(-1, 0, 90)
-    expect(player.position.x).toBeGreaterThan(-10.5)
+    expect(player.position.x).toBeGreaterThanOrEqual(-12.2 + 1.32 + PLAYER_COLLISION_RADIUS - 0.001)
 
-    // 4. Statue B (-12.2, -7.2, rot -0.15)
+    // 4. Statue B (-12.2, -7.2, parallel facing +X central hall)
     player.position.x = -9.0; player.position.z = -7.2
     walkSteps(-1, 0, 90)
     expect(player.position.x).toBeGreaterThan(-10.7)
@@ -172,10 +174,10 @@ describe('ArchiveScene solid environment collisions', () => {
     walkSteps(0, 1, 90)
     expect(player.position.z).toBeGreaterThanOrEqual(6.8 + 1.1 + PLAYER_COLLISION_RADIUS - 0.01)
 
-    // 8. Torch stand (20.6, 8.1)
+    // 8. Torch stand (20.6, 8.1) with expanded stepped sandstone base (half-extent 0.48)
     player.position.x = 19.0; player.position.z = 8.1
     walkSteps(1, 0, 90)
-    expect(player.position.x).toBeLessThanOrEqual(20.6 - 0.37 - PLAYER_COLLISION_RADIUS + 0.01)
+    expect(player.position.x).toBeLessThanOrEqual(20.6 - 0.48 - PLAYER_COLLISION_RADIUS + 0.01)
 
     // 9. Entrance pillar (7.1, 13.45)
     player.position.x = 7.1; player.position.z = 11.5
@@ -208,9 +210,207 @@ describe('ArchiveScene solid environment collisions', () => {
     player.position.x = 20.9; player.position.z = -2.4
     expect(scene.getNearbyEvidence()?.id).toBe('missing-cartouche')
 
-    // Camera switching remains intact
+    // Camera switching remains intact and third-person stays inside walls & below roof
     expect(scene.toggleCameraMode()).toBe('third')
+    player.position.x = 0; player.position.z = 11.2
+    for (let i = 0; i < 60; i += 1) scene.step(1 / 60)
+    expect(scene.camera.position.z).toBeLessThan(14.8)
+    expect(scene.camera.position.y).toBeLessThan(11.3)
     expect(scene.toggleCameraMode()).toBe('first')
+  })
+
+  it('encloses the ceiling with a high temple roof and closes behind the player with a colliding south wall', () => {
+    const { scene, player, walkSteps } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+
+    const roof = scene.scene.getObjectByName('Temple roof')
+    expect(roof).toBeDefined()
+    const roofBounds = new THREE.Box3().setFromObject(roof!)
+    expect(roofBounds.min.y).toBeGreaterThanOrEqual(11.3)
+    expect(roofBounds.min.x).toBeLessThanOrEqual(-24)
+    expect(roofBounds.max.x).toBeGreaterThanOrEqual(24)
+    expect(roofBounds.min.z).toBeLessThanOrEqual(-15)
+    expect(roofBounds.max.z).toBeGreaterThanOrEqual(16)
+
+    const southWall = scene.scene.getObjectByName('South temple wall')
+    expect(southWall).toBeDefined()
+    const southBounds = new THREE.Box3().setFromObject(southWall!)
+    expect(southBounds.min.x).toBeLessThanOrEqual(-23.9)
+    expect(southBounds.max.x).toBeGreaterThanOrEqual(23.9)
+    expect(southBounds.max.y).toBeGreaterThanOrEqual(12.4)
+    expect(southBounds.min.z).toBeGreaterThan(13.3)
+
+    // Walking backwards (+Z) from start stops cleanly before the south wall / threshold
+    player.position.x = 0; player.position.z = 11.2
+    walkSteps(0, -1, 120, { sprint: true })
+    expect(player.position.z).toBeLessThanOrEqual(13.101)
+
+    // Wing sections of the south wall also keep the player inside the hall
+    player.position.x = -16.0; player.position.z = 11.2
+    walkSteps(0, -1, 120, { sprint: true })
+    expect(player.position.z).toBeLessThanOrEqual(13.101)
+  })
+
+  it('grounds distinct bronze, gold, and lapis Egyptian vessels flush on both East Gallery basalt pedestals without handle overlap', () => {
+    const { scene } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+
+    const basaltTopY = 1.55
+    let totalTrianglesAllSix = 0
+
+    for (const standX of [10.6, 15.5]) {
+      const stand = scene.scene.getObjectByName(`East gallery artifact stand ${standX}`)
+      expect(stand).toBeDefined()
+
+      const bronze = stand!.getObjectByName('Bronze amphora vessel')
+      const gold = stand!.getObjectByName('Gold unguent jar')
+      const lapis = stand!.getObjectByName('Lapis stone vessel')
+      expect(bronze).toBeDefined()
+      expect(gold).toBeDefined()
+      expect(lapis).toBeDefined()
+
+      const vesselBounds = [bronze!, gold!, lapis!].map((v) => {
+        const box = new THREE.Box3().setFromObject(v)
+        expect(box.min.y).toBeCloseTo(basaltTopY, 4)
+        expect(box.min.x).toBeGreaterThanOrEqual(standX - 0.7)
+        expect(box.max.x).toBeLessThanOrEqual(standX + 0.7)
+        expect(box.min.z).toBeGreaterThanOrEqual(-2.5 - 0.45)
+        expect(box.max.z).toBeLessThanOrEqual(-2.5 + 0.45)
+        return box
+      })
+
+      // Distinct silhouettes and heights (bronze amphora > gold unguent jar > lapis stone jar)
+      const heights = vesselBounds.map((b) => b.max.y - b.min.y)
+      expect(heights[0]).toBeGreaterThan(heights[1] + 0.25)
+      expect(heights[1]).toBeGreaterThan(heights[2])
+
+      // Verify bronze amphora handles and vessel bodies have zero triangle overlap and real 3D clearance
+      for (const [a, b] of [
+        [bronze!, gold!],
+        [bronze!, lapis!],
+        [gold!, lapis!],
+      ] as const) {
+        const clearance = measureMinTriangleClearance(a, b)
+        expect(clearance.overlappingTriBoxes).toBe(0)
+        expect(clearance.minDistance).toBeGreaterThan(0.05)
+      }
+
+      const countStats = (root: THREE.Object3D) => {
+        let verts = 0
+        let tris = 0
+        root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh
+          if (!mesh.isMesh) return
+          const pos = mesh.geometry.attributes.position
+          verts += pos.count
+          tris += (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
+        })
+        return { verts, tris }
+      }
+
+      const bStats = countStats(bronze!)
+      const gStats = countStats(gold!)
+      const lStats = countStats(lapis!)
+      expect(new Set([bStats.verts, gStats.verts, lStats.verts]).size).toBe(3)
+      totalTrianglesAllSix += bStats.tris + gStats.tris + lStats.tris
+    }
+
+    expect(totalTrianglesAllSix).toBeLessThan(20000)
+  })
+
+  it('builds four grounded Egyptian standing torches with bronze braziers, multi-tongue curved fire, updated colliders, and flicker animation', () => {
+    const { scene, player, walkSteps } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+
+    const torches = scene.scene.children.filter((obj) => obj.name === 'Ancient Egyptian standing torch')
+    expect(torches.length).toBe(4)
+
+    const expectedCoords = new Set(['-20.6,-8.6', '20.6,-8.6', '-20.6,8.1', '20.6,8.1'])
+    let totalTorchTriangles = 0
+    let totalGlowHalos = 0
+    let totalEmberClouds = 0
+    const sampleFlameMeshes: THREE.Mesh[] = []
+
+    for (const torch of torches) {
+      expect(expectedCoords.delete(`${torch.position.x},${torch.position.z}`)).toBe(true)
+
+      const bounds = new THREE.Box3().setFromObject(torch)
+      expect(bounds.min.y).toBeCloseTo(-0.05, 4)
+
+      let flameCount = 0
+      torch.traverse((obj) => {
+        if ((obj as THREE.Points).isPoints) {
+          const pts = obj as THREE.Points
+          expect(pts.geometry.attributes.position.count).toBe(6)
+          expect((pts.material as THREE.ShaderMaterial).uniforms.uTime).toBeDefined()
+          totalEmberClouds += 1
+          return
+        }
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh) return
+        expect(mesh.geometry.type).not.toBe('SphereGeometry')
+        const pos = mesh.geometry.attributes.position
+        const tris = (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
+        totalTorchTriangles += tris
+
+        if (mesh.userData.isTorchGlow) {
+          totalGlowHalos += 1
+          return
+        }
+
+        if (mesh.userData.isTorchFlame) {
+          flameCount += 1
+          sampleFlameMeshes.push(mesh)
+          const flameBox = new THREE.Box3().setFromObject(mesh)
+          expect(flameBox.min.y).toBeGreaterThanOrEqual(2.13)
+          expect(flameBox.max.y).toBeLessThanOrEqual(3.25)
+          expect((mesh.material as THREE.ShaderMaterial).uniforms.uTime).toBeDefined()
+        }
+      })
+
+      expect(flameCount).toBe(7)
+    }
+
+    expect(expectedCoords.size).toBe(0)
+    expect(totalGlowHalos).toBe(4)
+    expect(totalEmberClouds).toBe(4)
+    expect(totalTorchTriangles).toBeLessThan(20000)
+
+    const torchLights = scene.scene.children.filter(
+      (obj): obj is THREE.PointLight =>
+        (obj as THREE.PointLight).isPointLight && Math.abs(obj.position.x) === 20.6 && obj.position.y === 2.7,
+    )
+    expect(torchLights.length).toBe(4)
+
+    const initialScaleY = sampleFlameMeshes[0].scale.y
+    const initialRotZ = sampleFlameMeshes[0].rotation.z
+    const initialShaderTime = (sampleFlameMeshes[0].material as THREE.ShaderMaterial).uniforms.uTime.value
+    const initialLightIntensity = torchLights[0].intensity
+    scene.step(0.18)
+    expect((sampleFlameMeshes[0].material as THREE.ShaderMaterial).uniforms.uTime.value).toBeGreaterThan(initialShaderTime)
+    expect(sampleFlameMeshes[0].scale.y).not.toBe(initialScaleY)
+    expect(sampleFlameMeshes[0].rotation.z).not.toBe(initialRotZ)
+    expect(torchLights[0].intensity).not.toBe(initialLightIntensity)
+    expect(Math.abs(torchLights[0].intensity - initialLightIntensity)).toBeLessThan(0.25)
+
+    // Verify collision radius covers the wider 0.96x0.96 stepped sandstone base at all four corners
+    for (const [tx, tz] of [
+      [-20.6, -8.6],
+      [20.6, -8.6],
+      [-20.6, 8.1],
+      [20.6, 8.1],
+    ] as const) {
+      const dirX = tx > 0 ? 1 : -1
+      player.position.x = tx - dirX * 1.5
+      player.position.y = 0
+      player.position.z = tz
+      walkSteps(dirX, 0, 90)
+      if (dirX > 0) {
+        expect(player.position.x).toBeLessThanOrEqual(tx - 0.48 - PLAYER_COLLISION_RADIUS + 0.01)
+      } else {
+        expect(player.position.x).toBeGreaterThanOrEqual(tx + 0.48 + PLAYER_COLLISION_RADIUS - 0.01)
+      }
+    }
   })
 })
 
@@ -275,5 +475,413 @@ describe('Arabic localization & RTL audit', () => {
       .replace(/\b(WASD|Shift|Space|Esc|W|A|S|D|E|N|C)\b/g, '')
       .replace(/\d+/g, '')
     expect(visibleText).not.toMatch(/[A-Za-z]/)
+  })
+})
+
+type Rect2D = { minX: number; maxX: number; minZ: number; maxZ: number }
+type Point2D = readonly [number, number]
+
+async function buildTextureStrippedGlb(gltfUrl: URL, binUrl: URL): Promise<ArrayBuffer> {
+  const fsModuleId: string = 'node:fs'
+  const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+    readFileSync(fileUrl: URL, encoding?: 'utf8'): string | Uint8Array
+  }
+  const gltfJson = JSON.parse(fs.readFileSync(gltfUrl, 'utf8') as string) as {
+    images?: unknown
+    textures?: unknown
+    samplers?: unknown
+    materials?: Array<{
+      normalTexture?: unknown
+      occlusionTexture?: unknown
+      emissiveTexture?: unknown
+      pbrMetallicRoughness?: {
+        baseColorTexture?: unknown
+        metallicRoughnessTexture?: unknown
+      }
+    }>
+    buffers: Array<{ uri?: string }>
+  }
+  const binRaw = fs.readFileSync(binUrl) as Uint8Array
+
+  const stripped = structuredClone(gltfJson)
+  delete stripped.images
+  delete stripped.textures
+  delete stripped.samplers
+  for (const mat of stripped.materials ?? []) {
+    delete mat.normalTexture
+    delete mat.occlusionTexture
+    delete mat.emissiveTexture
+    if (mat.pbrMetallicRoughness) {
+      delete mat.pbrMetallicRoughness.baseColorTexture
+      delete mat.pbrMetallicRoughness.metallicRoughnessTexture
+    }
+  }
+  delete stripped.buffers[0].uri
+
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(stripped))
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4
+  const jsonChunk = new Uint8Array(jsonBytes.length + jsonPad)
+  jsonChunk.fill(0x20)
+  jsonChunk.set(jsonBytes, 0)
+
+  const binPad = (4 - (binRaw.byteLength % 4)) % 4
+  const binChunk = new Uint8Array(binRaw.byteLength + binPad)
+  binChunk.set(binRaw, 0)
+
+  const totalLength = 12 + 8 + jsonChunk.length + 8 + binChunk.length
+  const glb = new Uint8Array(totalLength)
+  const view = new DataView(glb.buffer)
+  view.setUint32(0, 0x46546c67, true)
+  view.setUint32(4, 2, true)
+  view.setUint32(8, totalLength, true)
+  view.setUint32(12, jsonChunk.length, true)
+  view.setUint32(16, 0x4e4f534a, true)
+  glb.set(jsonChunk, 20)
+  const binOffset = 20 + jsonChunk.length
+  view.setUint32(binOffset, binChunk.length, true)
+  view.setUint32(binOffset + 4, 0x004e4942, true)
+  glb.set(binChunk, binOffset + 8)
+
+  return glb.buffer
+}
+
+function collectWorldTriangles(root: THREE.Object3D): THREE.Triangle[] {
+  root.updateMatrixWorld(true)
+  const triangles: THREE.Triangle[] = []
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    const pos = mesh.geometry.attributes.position
+    const idx = mesh.geometry.index
+    const count = idx ? idx.count : pos.count
+    for (let i = 0; i < count; i += 3) {
+      a.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(mesh.matrixWorld)
+      b.fromBufferAttribute(pos, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(mesh.matrixWorld)
+      c.fromBufferAttribute(pos, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(mesh.matrixWorld)
+      triangles.push(new THREE.Triangle(a.clone(), b.clone(), c.clone()))
+    }
+  })
+  return triangles
+}
+
+function measureMinTriangleClearance(a: THREE.Object3D, b: THREE.Object3D) {
+  const trisA = collectWorldTriangles(a).filter((t) => t.getArea() > 1e-12)
+  const trisB = collectWorldTriangles(b).filter((t) => t.getArea() > 1e-12)
+  const boxA = new THREE.Box3()
+  const boxesB = trisB.map((t) => new THREE.Box3().setFromPoints([t.a, t.b, t.c]))
+  const p = new THREE.Vector3()
+  let minDistSq = trisA[0].a.distanceToSquared(trisB[0].a)
+  let overlappingTriBoxes = 0
+
+  for (const ta of trisA) {
+    boxA.setFromPoints([ta.a, ta.b, ta.c])
+    for (let j = 0; j < trisB.length; j += 1) {
+      const tb = trisB[j]
+      const bb = boxesB[j]
+      if (boxA.intersectsBox(bb)) overlappingTriBoxes += 1
+      const dx = Math.max(0, boxA.min.x - bb.max.x, bb.min.x - boxA.max.x)
+      const dy = Math.max(0, boxA.min.y - bb.max.y, bb.min.y - boxA.max.y)
+      const dz = Math.max(0, boxA.min.z - bb.max.z, bb.min.z - boxA.max.z)
+      const boxDistSq = dx * dx + dy * dy + dz * dz
+      if (boxDistSq >= minDistSq) continue
+      for (const va of [ta.a, ta.b, ta.c]) {
+        tb.closestPointToPoint(va, p)
+        if (Number.isFinite(p.x)) minDistSq = Math.min(minDistSq, va.distanceToSquared(p))
+      }
+      for (const vb of [tb.a, tb.b, tb.c]) {
+        ta.closestPointToPoint(vb, p)
+        if (Number.isFinite(p.x)) minDistSq = Math.min(minDistSq, vb.distanceToSquared(p))
+      }
+    }
+  }
+
+  return {
+    overlappingTriBoxes,
+    minDistance: Math.sqrt(minDistSq),
+  }
+}
+
+function clipPolyHalfPlane(pts: Point2D[], nx: number, nz: number, rhs: number): Point2D[] {
+  const out: Point2D[] = []
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i]
+    const q = pts[(i + 1) % pts.length]
+    const dp = nx * p[0] + nz * p[1] - rhs
+    const dq = nx * q[0] + nz * q[1] - rhs
+    if (dp <= 0) {
+      out.push(p)
+      if (dq > 0) {
+        const t = dp / (dp - dq)
+        out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])])
+      }
+    } else if (dq <= 0) {
+      const t = dp / (dp - dq)
+      out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])])
+    }
+  }
+  return out
+}
+
+function clipPolyRect(pts: Point2D[], rect: Rect2D): Point2D[] {
+  let clipped = clipPolyHalfPlane(pts, -1, 0, -rect.minX)
+  if (!clipped.length) return []
+  clipped = clipPolyHalfPlane(clipped, 1, 0, rect.maxX)
+  if (!clipped.length) return []
+  clipped = clipPolyHalfPlane(clipped, 0, -1, -rect.minZ)
+  if (!clipped.length) return []
+  return clipPolyHalfPlane(clipped, 0, 1, rect.maxZ)
+}
+
+function polygonArea2D(pts: Point2D[]): number {
+  let area = 0
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i]
+    const q = pts[(i + 1) % pts.length]
+    area += p[0] * q[1] - q[0] * p[1]
+  }
+  return Math.abs(area) * 0.5
+}
+
+function clipSegmentRect(p: Point2D, q: Point2D, rect: Rect2D): [number, number] | null {
+  let t0 = 0
+  let t1 = 1
+  const dx = q[0] - p[0]
+  const dz = q[1] - p[1]
+  const tests: Array<[number, number]> = [
+    [-dx, p[0] - rect.minX],
+    [dx, rect.maxX - p[0]],
+    [-dz, p[1] - rect.minZ],
+    [dz, rect.maxZ - p[1]],
+  ]
+  for (const [edgeP, edgeQ] of tests) {
+    if (Math.abs(edgeP) < 1e-15) {
+      if (edgeQ < -1e-12) return null
+    } else {
+      const ratio = edgeQ / edgeP
+      if (edgeP < 0) {
+        if (ratio > t1) return null
+        if (ratio > t0) t0 = ratio
+      } else {
+        if (ratio < t0) return null
+        if (ratio < t1) t1 = ratio
+      }
+    }
+  }
+  return [t0, t1]
+}
+
+function countTriangleObbContainmentFailures(
+  triangles: readonly THREE.Triangle[],
+  cx: number,
+  cz: number,
+  rotY: number,
+  hx: number,
+  hz: number,
+): { areaFailures: number; edgeFailures: number; maxOutsideArea: number } {
+  const cos = Math.cos(rotY)
+  const sin = Math.sin(rotY)
+  const toLocal = (p: { x: number; z: number }): Point2D => {
+    const dx = p.x - cx
+    const dz = p.z - cz
+    return [dx * cos - dz * sin, dx * sin + dz * cos]
+  }
+
+  const rect: Rect2D = { minX: -hx, maxX: hx, minZ: -hz, maxZ: hz }
+
+  let areaFailures = 0
+  let edgeFailures = 0
+  let maxOutsideArea = 0
+
+  for (const tri of triangles) {
+    const tri2: Point2D[] = [toLocal(tri.a), toLocal(tri.b), toLocal(tri.c)]
+    const areaTotal = polygonArea2D(tri2)
+    const areaCovered = polygonArea2D(clipPolyRect(tri2, rect))
+    const outside = Math.max(0, areaTotal - areaCovered)
+    if (outside > maxOutsideArea) maxOutsideArea = outside
+    if (outside > 1e-10) areaFailures += 1
+
+    for (let i = 0; i < 3; i += 1) {
+      const p = tri2[i]
+      const q = tri2[(i + 1) % 3]
+      const seg = clipSegmentRect(p, q, rect)
+      if (!seg || seg[0] > 1e-10 || seg[1] < 1 - 1e-10) edgeFailures += 1
+    }
+  }
+
+  return { areaFailures, edgeFailures, maxOutsideArea }
+}
+
+function minChebyshevBoxClearance(triangles: readonly THREE.Triangle[], box: THREE.Box3): number {
+  if (triangles.some((t) => box.intersectsTriangle(t))) return 0
+  let lo = 0
+  let hi = 2
+  for (let i = 0; i < 36; i += 1) {
+    const mid = (lo + hi) * 0.5
+    const expanded = box.clone().expandByScalar(mid)
+    if (triangles.some((t) => expanded.intersectsTriangle(t))) hi = mid
+    else lo = mid
+  }
+  return hi
+}
+
+describe('Amenhotep III GLTF statue integration', () => {
+  const prevDocument = globalThis.document
+
+  beforeAll(() => {
+    ;(globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 128,
+        height: 128,
+        getContext: () => ({
+          createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          putImageData: () => {},
+        }),
+      }),
+    }
+  })
+
+  afterAll(() => {
+    ;(globalThis as unknown as { document: unknown }).document = prevDocument
+  })
+
+  it('normalizes real GLTF geometry, rests flush at y = -0.05 without hitting paving strips, and fits completely within OBB unions and seal clearance', async () => {
+    const glbBuffer = await buildTextureStrippedGlb(
+      new URL('../public/models/amenhotep-iii/scene.gltf', import.meta.url),
+      new URL('../public/models/amenhotep-iii/scene.bin', import.meta.url),
+    )
+
+    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+      new GLTFLoader().parse(glbBuffer, '', resolve, reject)
+    })
+
+    let meshCount = 0
+    let vertexCount = 0
+    let triangleCount = 0
+    gltf.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      meshCount += 1
+      const pos = mesh.geometry.attributes.position
+      vertexCount += pos.count
+      triangleCount += (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
+    })
+    expect(meshCount).toBe(2)
+    expect(vertexCount).toBe(13023)
+    expect(triangleCount).toBe(23698)
+
+    const template = normalizeStatueTemplate(gltf.scene, AMENHOTEP_STATUE_HEIGHT)
+    const localBounds = new THREE.Box3().setFromObject(template)
+    const localSize = localBounds.getSize(new THREE.Vector3())
+    const localCenter = localBounds.getCenter(new THREE.Vector3())
+    expect(localSize.y).toBeCloseTo(AMENHOTEP_STATUE_HEIGHT, 4)
+    expect(localBounds.min.y).toBeCloseTo(0, 5)
+    expect(localCenter.x).toBeCloseTo(0, 5)
+    expect(localCenter.z).toBeCloseTo(0, 5)
+
+    // Verify face normals in the upper head band (72%..92% height) face -Z after Math.PI pivot rotation.
+    let faceNegZ = 0
+    let facePosZ = 0
+    const v = new THREE.Vector3()
+    const n = new THREE.Vector3()
+    const normalMatrix = new THREE.Matrix3()
+    template.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry.attributes.normal) return
+      const pos = mesh.geometry.attributes.position
+      const nrm = mesh.geometry.attributes.normal
+      normalMatrix.getNormalMatrix(mesh.matrixWorld)
+      for (let i = 0; i < pos.count; i += 1) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (v.y < AMENHOTEP_STATUE_HEIGHT * 0.72 || v.y > AMENHOTEP_STATUE_HEIGHT * 0.92) continue
+        n.fromBufferAttribute(nrm, i).applyMatrix3(normalMatrix).normalize()
+        if (n.z < -0.5) faceNegZ += 1
+        else if (n.z > 0.5) facePosZ += 1
+      }
+    })
+    expect(faceNegZ).toBeGreaterThan(facePosZ)
+
+    const statueA = template.clone()
+    statueA.position.set(-12.2, -0.05, 1.4)
+    statueA.rotation.y = STATUE_COURT_YAW
+
+    const statueB = template.clone()
+    statueB.position.set(-12.2, -0.05, -7.2)
+    statueB.rotation.y = STATUE_COURT_YAW
+    statueB.scale.setScalar(0.92)
+
+    const boundsA = new THREE.Box3().setFromObject(statueA)
+    const boundsB = new THREE.Box3().setFromObject(statueB)
+    expect(boundsA.min.y).toBeCloseTo(-0.05, 5)
+    expect(boundsB.min.y).toBeCloseTo(-0.05, 5)
+
+    // Verify both statues share the exact same world-space yaw and face parallel (+X) into the central hall.
+    expect(statueA.rotation.y).toBe(statueB.rotation.y)
+    const forwardA = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), statueA.rotation.y)
+    const forwardB = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), statueB.rotation.y)
+    expect(forwardA.x).toBeCloseTo(1, 5)
+    expect(forwardA.z).toBeCloseTo(0, 5)
+    expect(forwardB.x).toBeCloseTo(1, 5)
+    expect(forwardB.z).toBeCloseTo(0, 5)
+
+    const trisA = collectWorldTriangles(statueA)
+    const trisB = collectWorldTriangles(statueB)
+    expect(trisA.length).toBe(23698)
+    expect(trisB.length).toBe(23698)
+
+    // Verify against actual ArchiveScene floor paving strips and statue group setup.
+    const input = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: () => false,
+      takeLook: () => ({ x: 0, y: 0 }),
+    } as unknown as Input
+    const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
+    const archiveScene = new ArchiveScene(renderer, input, { initialCollected: [] })
+
+    const statueGroup = archiveScene.scene.getObjectByName('Amenhotep III statues')
+    expect(statueGroup).toBeDefined()
+    expect(statueGroup?.children.length).toBe(0)
+
+    const pavingGroup = archiveScene.scene.getObjectByName('Floor paving strips')
+    expect(pavingGroup).toBeDefined()
+    archiveScene.scene.updateMatrixWorld(true)
+
+    const stripBoxes: THREE.Box3[] = []
+    pavingGroup?.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) stripBoxes.push(new THREE.Box3().setFromObject(mesh))
+    })
+    expect(stripBoxes.length).toBe(21)
+
+    for (const stripBox of stripBoxes) {
+      expect(trisA.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
+      expect(trisB.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
+    }
+
+    // Complete analytical triangle-vs-OBB containment (interior + edges) matching buildStatueCourt() colliders.
+    const containA = countTriangleObbContainmentFailures(trisA, -12.2, 1.4, STATUE_COURT_YAW, 0.95, 1.32)
+    const containB = countTriangleObbContainmentFailures(trisB, -12.2, -7.2, STATUE_COURT_YAW, 0.95 * 0.92, 1.32 * 0.92)
+    expect(containA.areaFailures).toBe(0)
+    expect(containA.edgeFailures).toBe(0)
+    expect(containB.areaFailures).toBe(0)
+    expect(containB.edgeFailures).toBe(0)
+
+    // Triangle-vs-Box3 clearance for royal seal plinth & seal at (-10.8, 0..1.25, -0.45).
+    const sealParts = [
+      new THREE.Box3(new THREE.Vector3(-11.26, -0.06, -0.78), new THREE.Vector3(-10.34, 0.12, -0.12)),
+      new THREE.Box3(new THREE.Vector3(-11.13, 0.1, -0.66), new THREE.Vector3(-10.47, 1.06, -0.24)),
+      new THREE.Box3(new THREE.Vector3(-11.21, 1.04, -0.72), new THREE.Vector3(-10.39, 1.2, -0.18)),
+      new THREE.Box3(new THREE.Vector3(-11.19, 1.19, -0.7), new THREE.Vector3(-10.41, 1.31, -0.2)),
+      new THREE.Box3(new THREE.Vector3(-10.87, 1.295, -0.52), new THREE.Vector3(-10.73, 1.365, -0.38)),
+    ]
+    for (const part of sealParts) {
+      expect(trisA.some((t) => part.intersectsTriangle(t))).toBe(false)
+      expect(trisB.some((t) => part.intersectsTriangle(t))).toBe(false)
+      expect(minChebyshevBoxClearance(trisA, part)).toBeGreaterThan(0.5)
+    }
   })
 })
