@@ -4,49 +4,56 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Input } from '../engine/input'
 import type { Renderer } from '../engine/renderer'
+import type { ArchiveMaterials } from './archive/materials'
+import {
+  buildNarmerPalettePlinth,
+  buildStatueDisplayPlinth,
+  loadGalleryModels,
+  normalizeModelTemplate,
+  type LoadedGalleryReport,
+} from './archive/statues'
 
-export type CameraMode = 'first' | 'third'
-export type EvidenceId = 'record-fragment' | 'royal-seal' | 'missing-cartouche'
+import {
+  EVIDENCE,
+  NARMER_PALETTE_DISPLAY,
+  STATUE_INFOS,
+  STATUE_PLACEMENTS,
+  VESSEL_STAND_POSITIONS,
+  type CameraMode,
+  type EvidenceArchiveContent,
+  type EvidenceDiscoveryContent,
+  type EvidenceId,
+  type EvidenceRecord,
+  type EvidenceTerm,
+  type StatueId,
+  type StatueInfo,
+  type StatuePlacement,
+  type StatueSide,
+} from './archive/types'
 
-export type EvidenceRecord = {
-  id: EvidenceId
-  title: string
-  location: string
-  description: string
-  clue: string
-  fictionalNote: string
-  position: THREE.Vector3
+export {
+  EVIDENCE,
+  NARMER_PALETTE_DISPLAY,
+  STATUE_INFOS,
+  STATUE_PLACEMENTS,
+  VESSEL_STAND_POSITIONS,
+  normalizeModelTemplate,
+  type CameraMode,
+  type EvidenceArchiveContent,
+  type EvidenceDiscoveryContent,
+  type EvidenceId,
+  type EvidenceRecord,
+  type EvidenceTerm,
+  type LoadedGalleryReport,
+  type StatueId,
+  type StatueInfo,
+  type StatuePlacement,
+  type StatueSide,
 }
 
-export const EVIDENCE: EvidenceRecord[] = [
-  {
-    id: 'record-fragment',
-    title: 'السجل الناقص',
-    location: 'منصة الأدلة المركزية',
-    description: 'يستقر لوح من البازلت المشقوق أسفل خرطوش ذهبي مختوم. وقد أُزيل سطره الأخير عمدًا، ليترك مدخلًا أرشيفيًا متخيّلًا دون خاتمة.',
-    clue: 'يشير السطر المفقود إلى ثلاث وجهات: الأرض، والاقتصاد، والمملكة.',
-    fictionalNote: 'قطعة تحقيق متخيّلة — وليست اكتشافًا تاريخيًا حقيقيًا.',
-    position: new THREE.Vector3(0, 3.55, -1.2),
-  },
-  {
-    id: 'royal-seal',
-    title: 'الختم الملكي المنقول',
-    location: 'ساحة التماثيل',
-    description: 'وُضع ختم من اللازورد والبرونز مقلوبًا على وجهه بجانب التمثالين الجالسين. ويحمل ظهره نمط الخرطوش المكسور نفسه الموجود على لوح المنصة.',
-    clue: 'فُهرس الختم لموكب ملكي لم يصل قط إلى مدخل الأرشيف.',
-    fictionalNote: 'قطعة تحقيق متخيّلة — تاريخها ينتمي إلى هذه اللعبة وحدها.',
-    position: new THREE.Vector3(-10.8, 1.55, -0.45),
-  },
-  {
-    id: 'missing-cartouche',
-    title: 'الخرطوش المفقود',
-    location: 'قاعة النقوش الهيروغليفية',
-    description: 'يقطع تجويف ضحل شريطًا متواصلًا من النقوش البارزة. وتصف الرموز المحيطة اسمًا غائبًا دون أن تشير إلى شخصية تاريخية حقيقية.',
-    clue: 'يحاذي التجويف الفارغ البوابات الثلاث المختومة في أقصى القاعة.',
-    fictionalNote: 'قطعة تحقيق متخيّلة — وليست ترجمة لنقش أثري حقيقي.',
-    position: new THREE.Vector3(20.9, 5.1, -2.4),
-  },
-]
+export type InteractionTarget =
+  | { kind: 'evidence'; record: EvidenceRecord }
+  | { kind: 'statue'; statue: StatueInfo }
 
 const modelModules = import.meta.glob('/assets/models/*.glb', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 
@@ -189,47 +196,6 @@ export function computeCameraArmFraction(
   return THREE.MathUtils.clamp(t, 0.22, 1)
 }
 
-export const AMENHOTEP_STATUE_HEIGHT = 4.8
-// Local forward after normalizeStatueTemplate() is -Z, which maps to (-sin(yaw), 0, -cos(yaw)).
-// Both statues stand parallel along x = -12.2 and face straight East (+X) into the central hall.
-export const STATUE_COURT_YAW = -Math.PI / 2
-
-export function normalizeStatueTemplate(
-  model: THREE.Object3D,
-  targetHeight = AMENHOTEP_STATUE_HEIGHT,
-): THREE.Group {
-  const pivot = new THREE.Group()
-  pivot.name = 'Amenhotep III normalized pivot'
-  pivot.add(model)
-  // Raw GLTF model faces +Z; rotate 180 deg around Y so local forward matches the court's -Z axis.
-  pivot.rotation.y = Math.PI
-  pivot.updateMatrixWorld(true)
-
-  const rawBounds = new THREE.Box3().setFromObject(pivot)
-  const rawSize = rawBounds.getSize(new THREE.Vector3())
-  const scale = targetHeight / Math.max(rawSize.y, 0.001)
-  pivot.scale.setScalar(scale)
-  pivot.updateMatrixWorld(true)
-
-  const scaledBounds = new THREE.Box3().setFromObject(pivot)
-  const center = scaledBounds.getCenter(new THREE.Vector3())
-  pivot.position.set(-center.x, -scaledBounds.min.y, -center.z)
-  pivot.updateMatrixWorld(true)
-
-  pivot.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (mesh.isMesh) {
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-    }
-  })
-
-  const template = new THREE.Group()
-  template.name = 'Amenhotep III statue template'
-  template.add(pivot)
-  template.updateMatrixWorld(true)
-  return template
-}
 
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
@@ -247,6 +213,13 @@ export class ArchiveScene {
   private readonly vesselGoldBand: THREE.MeshStandardMaterial
   private readonly vesselLapis: THREE.MeshStandardMaterial
   private readonly vesselCavity: THREE.MeshStandardMaterial
+  private readonly paletteStone: THREE.MeshStandardMaterial
+  private readonly paletteFracture: THREE.MeshStandardMaterial
+  private readonly paletteRelief: THREE.MeshStandardMaterial
+  private readonly cartoucheStone: THREE.MeshStandardMaterial
+  private readonly cartoucheCavity: THREE.MeshStandardMaterial
+  private readonly cartoucheRelief: THREE.MeshStandardMaterial
+  private readonly cartoucheFracture: THREE.MeshStandardMaterial
   private readonly torchFlames: Array<{
     mesh: THREE.Mesh
     baseScaleX: number
@@ -275,8 +248,9 @@ export class ArchiveScene {
   private readonly gltfLoader = new GLTFLoader()
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
   private readonly sun: THREE.DirectionalLight
-  private statueGroup?: THREE.Group
-  private activeStatueTextureSize: 1024 | 2048
+  private galleryGroup?: THREE.Group
+  private statueLoadToken = 0
+  galleryLoadReport?: LoadedGalleryReport
   readonly ready: Promise<void>
   private explorerMixer?: THREE.AnimationMixer
   private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
@@ -300,7 +274,6 @@ export class ArchiveScene {
 
   constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions) {
     this.options = options
-    this.activeStatueTextureSize = renderer.statueTextureSize ?? 1024
     for (const id of options.initialCollected) this.collected.add(id)
 
     const bump = makeNoiseTexture(128, 0.52)
@@ -383,6 +356,69 @@ export class ArchiveScene {
       roughness: 0.94,
       metalness: 0.05,
     })
+    const paletteTextures = makeStonePaletteTextures(128)
+    this.paletteStone = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: paletteTextures.colorMap,
+      roughness: 0.56,
+      metalness: 0.06,
+      roughnessMap: paletteTextures.roughnessMap,
+      bumpMap: paletteTextures.bumpMap,
+      bumpScale: 0.022,
+      envMap: vesselEnv,
+      envMapIntensity: 0.42,
+    })
+    this.paletteFracture = new THREE.MeshStandardMaterial({
+      color: '#636657',
+      roughness: 0.89,
+      metalness: 0.03,
+      bumpMap: paletteTextures.bumpMap,
+      bumpScale: 0.032,
+    })
+    this.paletteRelief = new THREE.MeshStandardMaterial({
+      color: '#5a5f4f',
+      roughness: 0.52,
+      metalness: 0.08,
+      bumpMap: paletteTextures.bumpMap,
+      bumpScale: 0.015,
+      envMap: vesselEnv,
+      envMapIntensity: 0.46,
+    })
+    const cartoucheTextures = makeCartoucheStoneTextures(128)
+    this.cartoucheStone = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: cartoucheTextures.colorMap,
+      roughness: 0.78,
+      metalness: 0.02,
+      roughnessMap: cartoucheTextures.roughnessMap,
+      bumpMap: cartoucheTextures.bumpMap,
+      bumpScale: 0.026,
+      envMap: vesselEnv,
+      envMapIntensity: 0.24,
+    })
+    this.cartoucheCavity = new THREE.MeshStandardMaterial({
+      color: '#6b533b',
+      roughness: 0.92,
+      metalness: 0.02,
+      bumpMap: cartoucheTextures.bumpMap,
+      bumpScale: 0.034,
+    })
+    this.cartoucheRelief = new THREE.MeshStandardMaterial({
+      color: '#d4b787',
+      roughness: 0.7,
+      metalness: 0.04,
+      bumpMap: cartoucheTextures.bumpMap,
+      bumpScale: 0.016,
+      envMap: vesselEnv,
+      envMapIntensity: 0.3,
+    })
+    this.cartoucheFracture = new THREE.MeshStandardMaterial({
+      color: '#8f7250',
+      roughness: 0.92,
+      metalness: 0.02,
+      bumpMap: cartoucheTextures.bumpMap,
+      bumpScale: 0.036,
+    })
 
     this.scene.background = new THREE.Color('#201912')
     this.scene.fog = new THREE.Fog('#30241a', 30, 92)
@@ -461,11 +497,11 @@ export class ArchiveScene {
       this.sun.shadow.map?.dispose()
       this.sun.shadow.map = null
     }
-    const targetTexSize = this.renderer.statueTextureSize ?? 1024
-    if (targetTexSize !== this.activeStatueTextureSize) {
-      this.activeStatueTextureSize = targetTexSize
-      this.swapStatueTextureVariant(targetTexSize)
-    }
+    const enableShadows = this.renderer.quality !== 'low'
+    this.galleryGroup?.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) mesh.castShadow = enableShadows
+    })
     this.renderer.invalidateShadows?.()
   }
 
@@ -477,7 +513,7 @@ export class ArchiveScene {
   getObjective(): string {
     if (this.progressComplete) return 'اكتملت إعادة بناء السجل المتخيّل. ثلاث بوابات مختومة بانتظار الفصول القادمة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
-    if (!this.collected.has('royal-seal')) return 'تفقّد ساحة التماثيل بحثًا عن الختم الملكي المنقول.'
+    if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي بحثًا عن الجزء المفقود من اللوحة الحجرية.'
     return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
   }
 
@@ -495,6 +531,36 @@ export class ArchiveScene {
     return nearest
   }
 
+  private getNearestStatueMatch(): { placement: StatuePlacement; distance: number } | undefined {
+    let nearest: StatuePlacement | undefined
+    let best = 3.45
+    for (const placement of STATUE_PLACEMENTS) {
+      const distance = Math.hypot(this.player.position.x - placement.x, this.player.position.z - placement.z)
+      if (distance < best) {
+        best = distance
+        nearest = placement
+      }
+    }
+    return nearest ? { placement: nearest, distance: best } : undefined
+  }
+
+  getNearbyStatue(): StatueInfo | undefined {
+    const match = this.getNearestStatueMatch()
+    return match ? STATUE_INFOS[match.placement.id] : undefined
+  }
+
+  getNearbyInteractable(): InteractionTarget | undefined {
+    const ev = this.getNearbyEvidence()
+    const statueMatch = this.getNearestStatueMatch()
+    if (!ev && !statueMatch) return undefined
+    if (ev && !statueMatch) return { kind: 'evidence', record: ev }
+    if (!ev && statueMatch) return { kind: 'statue', statue: STATUE_INFOS[statueMatch.placement.id] }
+    const evDist = Math.hypot(this.player.position.x - ev!.position.x, this.player.position.z - ev!.position.z)
+    return evDist <= statueMatch!.distance
+      ? { kind: 'evidence', record: ev! }
+      : { kind: 'statue', statue: STATUE_INFOS[statueMatch!.placement.id] }
+  }
+
   getEvidence(id: EvidenceId): EvidenceRecord | undefined {
     return this.interactableById.get(id)
   }
@@ -502,6 +568,11 @@ export class ArchiveScene {
   consumeInteraction(): EvidenceRecord | undefined {
     if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     return this.getNearbyEvidence()
+  }
+
+  consumeInteractable(): InteractionTarget | undefined {
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
+    return this.getNearbyInteractable()
   }
 
   isEvidenceCollected(id: EvidenceId): boolean { return this.collected.has(id) }
@@ -526,8 +597,8 @@ export class ArchiveScene {
     const z = this.player.position.z
     if (z > 9.2) return 'المدخل الملكي للأرشيف'
     if (z < -10.2) return 'البوابات الثلاث المختومة'
-    if (x < -7.5) return 'ساحة تماثيل أمنحتب الثالث'
-    if (x > 7.5) return 'قاعة النقوش والمقتنيات الشرقية'
+    if (x < -7.5) return 'الجناح الغربي · حتشبسوت وتحتمس الثالث'
+    if (x > 7.5) return 'الجناح الشرقي · سنوسرت وحورمحب وصلاية نعرمر'
     return 'القاعة المركزية ومنصة السجل'
   }
 
@@ -1181,149 +1252,256 @@ export class ArchiveScene {
     this.addCollider(0, -1.2, 3.08, 2.75)
   }
 
-  private buildStatueCourt(): Promise<void> {
-    const statueGroup = new THREE.Group()
-    statueGroup.name = 'Amenhotep III statues'
-    this.statueGroup = statueGroup
-    this.scene.add(statueGroup)
-    const ready = this.loadAmenhotepStatues(statueGroup)
+  private getGalleryMaterials(): ArchiveMaterials {
+    return {
+      sandstone: this.sandstone,
+      sandstoneLight: this.sandstoneLight,
+      sandstoneDark: this.sandstoneDark,
+      basalt: this.basalt,
+      bronze: this.bronze,
+      lapis: this.lapis,
+      gold: this.gold,
+      vesselBronze: this.vesselBronze,
+      vesselBronzeTrim: this.vesselBronzeTrim,
+      vesselGold: this.vesselGold,
+      vesselGoldBand: this.vesselGoldBand,
+      vesselLapis: this.vesselLapis,
+      vesselCavity: this.vesselCavity,
+    }
+  }
 
-    this.addCollider(-12.2, 1.4, 0.95, 1.32, STATUE_COURT_YAW)
-    this.addCollider(-12.2, -7.2, 0.95 * 0.92, 1.32 * 0.92, STATUE_COURT_YAW)
-    const sealPlinth = new THREE.Group()
-    sealPlinth.position.set(-10.8, 0, -0.45)
-    sealPlinth.add(this.rounded(0.92, 0.18, 0.66, 0.04, this.sandstoneDark).translateY(0.03))
-    sealPlinth.add(this.box(0.66, 0.96, 0.42, 0, 0.58, 0, this.sandstone, true, true))
-    sealPlinth.add(this.rounded(0.82, 0.16, 0.54, 0.04, this.sandstoneLight).translateY(1.12))
-    this.scene.add(mergeStaticGroup(sealPlinth))
-    this.addCollider(-10.8, -0.45, 0.46, 0.33)
-    const seal = new THREE.Group()
-    seal.position.set(-10.8, 1.25, -0.45)
-    seal.add(this.rounded(0.78, 0.12, 0.5, 0.06, this.lapis))
-    seal.add(this.box(0.14, 0.07, 0.14, 0, 0.08, 0, this.gold, false, false))
-    this.scene.add(mergeStaticGroup(seal))
+  private buildStatueCourt(): Promise<void> {
+    const mats = this.getGalleryMaterials()
+    for (const placement of STATUE_PLACEMENTS) {
+      const { group: plinth } = buildStatueDisplayPlinth(placement, mats)
+      this.scene.add(mergeStaticGroup(plinth))
+      this.addCollider(
+        placement.x,
+        placement.z,
+        placement.plinthWidth * 0.5,
+        placement.plinthDepth * 0.5,
+        placement.yaw,
+      )
+    }
+
+    const { group: narmerPlinth } = buildNarmerPalettePlinth(mats)
+    this.scene.add(mergeStaticGroup(narmerPlinth))
+    this.addCollider(
+      NARMER_PALETTE_DISPLAY.x,
+      NARMER_PALETTE_DISPLAY.z,
+      NARMER_PALETTE_DISPLAY.plinthWidth * 0.5,
+      NARMER_PALETTE_DISPLAY.plinthDepth * 0.5,
+      NARMER_PALETTE_DISPLAY.yaw,
+    )
+
+    const galleryGroup = new THREE.Group()
+    galleryGroup.name = 'Central Hall royal gallery'
+    this.galleryGroup = galleryGroup
+    this.scene.add(galleryGroup)
+
+    const loadToken = ++this.statueLoadToken
+    const maxTexSize = this.renderer.maxModelTextureSize ?? 1024
+    const enableShadows = this.renderer.quality !== 'low'
+    const ready = loadGalleryModels(
+      galleryGroup,
+      maxTexSize,
+      enableShadows,
+      () => loadToken !== this.statueLoadToken,
+      () => this.renderer.invalidateShadows?.(),
+    ).then((report) => {
+      if (loadToken === this.statueLoadToken) this.galleryLoadReport = report
+    })
+
+    this.buildStonePaletteDisplay()
     return ready
   }
 
-  private async loadAmenhotepStatues(statueGroup: THREE.Group): Promise<void> {
-    const origin = typeof window !== 'undefined' ? window.location?.href : undefined
-    if (!origin || !/^https?:/.test(origin)) return
+  private buildStonePaletteDisplay(): void {
+    const plinth = new THREE.Group()
+    plinth.name = 'Stone palette fragment plinth'
+    plinth.position.set(-10.8, 0, -0.45)
+    plinth.add(this.rounded(0.92, 0.18, 0.66, 0.04, this.sandstoneDark).translateY(0.03))
+    plinth.add(this.box(0.66, 0.96, 0.42, 0, 0.58, 0, this.sandstone, true, true))
+    plinth.add(this.rounded(0.82, 0.16, 0.54, 0.04, this.sandstoneLight).translateY(1.12))
+    this.scene.add(mergeStaticGroup(plinth))
+    this.addCollider(-10.8, -0.45, 0.46, 0.33)
 
-    const baseUrl = new URL(import.meta.env.BASE_URL, origin)
-    const modelUrl = new URL('models/amenhotep-iii/scene.gltf', baseUrl).href
-    const texVariant = `Texture_0_baseColor_${this.activeStatueTextureSize}.jpeg`
-    const manager = new THREE.LoadingManager()
-    manager.setURLModifier(url => url.replace(/Texture_0_baseColor(?:_\d+)?\.jpeg$/i, texVariant))
-    const loader = new GLTFLoader(manager)
+    const display = new THREE.Group()
+    display.name = 'Stone palette fragment display'
+    display.position.set(-10.8, 1.2, -0.45)
 
-    await new Promise<void>(resolve => {
-      loader.load(
-        modelUrl,
-        (gltf) => {
-          const template = normalizeStatueTemplate(gltf.scene, AMENHOTEP_STATUE_HEIGHT)
+    // Basalt plinth tray and bronze museum cradle seated flush on sandstone cap (y = 1.20).
+    display.add(this.rounded(0.66, 0.06, 0.44, 0.02, this.basalt).translateY(0.025))
 
-          const statueA = template.clone()
-          statueA.name = 'Amenhotep III statue A'
-          statueA.position.set(-12.2, -0.05, 1.4)
-          statueA.rotation.y = STATUE_COURT_YAW
+    const cradle = new THREE.Group()
+    cradle.position.set(0, 0.055, 0)
+    cradle.rotation.y = Math.PI * 0.42
 
-          const statueB = template.clone()
-          statueB.name = 'Amenhotep III statue B'
-          statueB.position.set(-12.2, -0.05, -7.2)
-          statueB.rotation.y = STATUE_COURT_YAW
-          statueB.scale.setScalar(0.92)
-
-          statueGroup.clear()
-          statueGroup.add(statueA, statueB)
-          this.renderer.invalidateShadows?.()
-          resolve()
-        },
-        undefined,
-        (error) => {
-          console.error('GLTFLoader error loading Amenhotep III statue:', error)
-          const fallbackA = this.makeStatue()
-          fallbackA.position.set(-12.2, 0, 1.4)
-          fallbackA.rotation.y = STATUE_COURT_YAW
-
-          const fallbackB = this.makeStatue()
-          fallbackB.position.set(-12.2, 0, -7.2)
-          fallbackB.rotation.y = STATUE_COURT_YAW
-          fallbackB.scale.setScalar(0.92)
-
-          statueGroup.clear()
-          statueGroup.add(fallbackA, fallbackB)
-          this.renderer.invalidateShadows?.()
-          resolve()
-        },
-      )
-    })
-  }
-
-  private swapStatueTextureVariant(targetSize: 1024 | 2048): void {
-    if (!this.statueGroup) return
-    const origin = typeof window !== 'undefined' ? window.location?.href : undefined
-    if (!origin || !/^https?:/.test(origin)) return
-    const texUrl = new URL(`models/amenhotep-iii/textures/Texture_0_baseColor_${targetSize}.jpeg`, new URL(import.meta.env.BASE_URL, origin)).href
-    const loader = new THREE.TextureLoader()
-    loader.load(texUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace
-      tex.flipY = false
-      const oldMaps = new Set<THREE.Texture>()
-      this.statueGroup?.traverse((obj) => {
-        const mesh = obj as THREE.Mesh
-        if (!mesh.isMesh) return
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        for (const mat of mats) {
-          const std = mat as THREE.MeshStandardMaterial
-          if (std && std.map && std.map !== tex) {
-            oldMaps.add(std.map)
-            std.map = tex
-            std.needsUpdate = true
-          }
-        }
-      })
-      for (const old of oldMaps) old.dispose()
-    })
-  }
-
-  private makeStatue(): THREE.Group {
-    const group = new THREE.Group()
-    group.name = 'Seated royal statue'
-    group.add(this.rounded(2.56, 0.34, 1.84, 0.08, this.sandstoneDark).translateY(0.18))
-    group.add(this.rounded(2.35, 2.7, 1.65, 0.13, this.sandstoneLight).translateY(1.65).translateZ(0.08))
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.94, 2.05, 16), this.sandstone)
-    torso.position.set(0, 3.15, -0.12)
-    torso.castShadow = true
-    group.add(torso)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.64, 18, 12), this.sandstoneLight)
-    head.scale.set(0.9, 1.18, 0.9)
-    head.position.set(0, 4.55, -0.12)
-    head.castShadow = true
-    group.add(head)
-    const nemes = new THREE.Mesh(new THREE.ConeGeometry(1.12, 1.75, 4), this.sandstoneLight)
-    nemes.scale.set(0.98, 1, 0.72)
-    nemes.position.set(0, 4.55, 0.04)
-    nemes.rotation.y = Math.PI / 4
-    group.add(nemes)
-    for (let i = 0; i < 5; i += 1) group.add(this.box(1.44 - i * 0.12, 0.065, 0.04, 0, 4.0 + i * 0.23, -0.82 + i * 0.03, this.lapis, false, false))
-    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.52, 6), this.bronze)
-    beard.position.set(0, 4.0, -0.68)
-    beard.rotation.x = -Math.PI / 2
-    group.add(beard)
-    for (const side of [-1, 1]) {
-      const arm = this.rounded(0.35, 1.65, 0.38, 0.1, this.sandstone)
-      arm.position.set(side * 0.92, 2.95, -0.25)
-      arm.rotation.z = side * -0.1
-      group.add(arm)
-      group.add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), this.sandstoneLight)).position.set(side * 0.91, 2.27, -0.9)
-      const leg = this.rounded(0.62, 1.4, 0.68, 0.11, this.sandstoneLight)
-      leg.position.set(side * 0.42, 1.5, -0.86)
-      group.add(leg)
-      group.add(this.rounded(0.72, 0.22, 1.15, 0.06, this.sandstone).translateX(side * 0.42).translateY(0.76).translateZ(-1.05))
-      group.add(this.box(0.16, 1.1, 0.08, side * 1.37, 2.4, 0.18, this.lapis, false, false))
+    for (const bx of [-0.1, 0.1]) {
+      cradle.add(this.box(0.036, 0.02, 0.22, bx, 0.01, -0.01, this.vesselBronze, true, true))
+      cradle.add(this.box(0.038, 0.048, 0.026, bx, 0.028, 0.088, this.vesselBronzeTrim, true, true))
+      const strut = this.box(0.03, 0.25, 0.026, bx, 0.125, -0.056, this.vesselBronze, true, true)
+      strut.rotation.x = -0.48
+      cradle.add(strut)
     }
-    return group
+
+    // Broken ceremonial stone palette fragment tilted to face the central hall (+X / +Z).
+    const fragmentTilt = new THREE.Group()
+    fragmentTilt.name = 'Stone palette fragment'
+    fragmentTilt.position.set(0, 0.032, 0.052)
+    fragmentTilt.rotation.x = -0.48
+
+    const paletteShape = new THREE.Shape()
+    paletteShape.moveTo(0.04, 0.0)
+    paletteShape.lineTo(0.14, 0.04)
+    paletteShape.quadraticCurveTo(0.22, 0.18, 0.21, 0.34)
+    paletteShape.quadraticCurveTo(0.205, 0.44, 0.185, 0.51)
+    paletteShape.quadraticCurveTo(0.145, 0.545, 0.105, 0.51)
+    paletteShape.quadraticCurveTo(0.055, 0.47, 0.01, 0.495)
+    paletteShape.lineTo(-0.045, 0.445)
+    paletteShape.lineTo(-0.095, 0.455)
+    paletteShape.lineTo(-0.145, 0.375)
+    paletteShape.lineTo(-0.185, 0.325)
+    paletteShape.lineTo(-0.142, 0.245)
+    paletteShape.lineTo(-0.195, 0.175)
+    paletteShape.lineTo(-0.135, 0.095)
+    paletteShape.lineTo(-0.065, 0.045)
+    paletteShape.closePath()
+
+    const slabGeo = new THREE.ExtrudeGeometry(paletteShape, {
+      depth: 0.042,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.009,
+      bevelSegments: 2,
+      curveSegments: 10,
+    })
+    slabGeo.translate(0, 0, -0.021)
+    const slab = new THREE.Mesh(slabGeo, this.paletteStone)
+    slab.castShadow = true
+    slab.receiveShadow = true
+    fragmentTilt.add(slab)
+
+    // Stepped matte stone fracture edge along the broken diagonal cut.
+    const fractureShape = new THREE.Shape()
+    fractureShape.moveTo(0.012, 0.494)
+    fractureShape.lineTo(-0.045, 0.445)
+    fractureShape.lineTo(-0.095, 0.455)
+    fractureShape.lineTo(-0.145, 0.375)
+    fractureShape.lineTo(-0.185, 0.325)
+    fractureShape.lineTo(-0.142, 0.245)
+    fractureShape.lineTo(-0.195, 0.175)
+    fractureShape.lineTo(-0.135, 0.095)
+    fractureShape.lineTo(-0.065, 0.045)
+    fractureShape.lineTo(0.036, 0.002)
+    fractureShape.lineTo(0.018, 0.024)
+    fractureShape.lineTo(-0.052, 0.062)
+    fractureShape.lineTo(-0.115, 0.106)
+    fractureShape.lineTo(-0.168, 0.176)
+    fractureShape.lineTo(-0.12, 0.246)
+    fractureShape.lineTo(-0.16, 0.32)
+    fractureShape.lineTo(-0.124, 0.368)
+    fractureShape.lineTo(-0.082, 0.436)
+    fractureShape.lineTo(-0.036, 0.428)
+    fractureShape.lineTo(0.016, 0.474)
+    fractureShape.closePath()
+
+    const fractureGeo = new THREE.ExtrudeGeometry(fractureShape, {
+      depth: 0.046,
+      bevelEnabled: false,
+      curveSegments: 4,
+    })
+    fractureGeo.translate(-0.004, 0, -0.023)
+    const fracture = new THREE.Mesh(fractureGeo, this.paletteFracture)
+    fracture.castShadow = true
+    fracture.receiveShadow = true
+    fragmentTilt.add(fracture)
+
+    // Intact raised outer rim bead along the preserved right shoulder and Hathor horn.
+    const rimCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.05, 0.012, 0.032),
+      new THREE.Vector3(0.135, 0.046, 0.032),
+      new THREE.Vector3(0.198, 0.18, 0.032),
+      new THREE.Vector3(0.201, 0.34, 0.032),
+      new THREE.Vector3(0.181, 0.495, 0.032),
+      new THREE.Vector3(0.135, 0.528, 0.032),
+      new THREE.Vector3(0.098, 0.498, 0.032),
+    ])
+    const rim = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 24, 0.008, 6, false), this.paletteRelief)
+    rim.castShadow = true
+    fragmentTilt.add(rim)
+
+    // Register divider ribs carved across the intact face.
+    fragmentTilt.add(this.box(0.23, 0.014, 0.01, 0.048, 0.405, 0.033, this.paletteRelief, true, true))
+    fragmentTilt.add(this.box(0.27, 0.014, 0.01, 0.022, 0.145, 0.033, this.paletteRelief, true, true))
+
+    // Broken circular cosmetic mixing saucer arc carved directly into the stone face.
+    const saucerArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.062, 0.01, 6, 18, Math.PI * 1.32),
+      this.paletteRelief,
+    )
+    saucerArc.position.set(0.015, 0.268, 0.034)
+    saucerArc.rotation.z = -Math.PI * 0.66
+    saucerArc.castShadow = true
+    fragmentTilt.add(saucerArc)
+
+    // Top-right serekh palace-facade frame inspired by royal palette crests.
+    fragmentTilt.add(this.box(0.082, 0.01, 0.01, 0.105, 0.478, 0.033, this.paletteRelief, false, true))
+    fragmentTilt.add(this.box(0.082, 0.01, 0.01, 0.105, 0.432, 0.033, this.paletteRelief, false, true))
+    for (const sx of [0.069, 0.093, 0.117, 0.141]) {
+      fragmentTilt.add(this.box(0.009, 0.046, 0.011, sx, 0.455, 0.033, this.paletteRelief, false, true))
+    }
+
+    // Middle register: Horus falcon perched over stylized papyrus stalks.
+    const falconShape = new THREE.Shape()
+    falconShape.moveTo(0.0, 0.0)
+    falconShape.lineTo(0.018, 0.0)
+    falconShape.lineTo(0.032, 0.022)
+    falconShape.lineTo(0.036, 0.054)
+    falconShape.lineTo(0.022, 0.072)
+    falconShape.lineTo(0.006, 0.068)
+    falconShape.lineTo(0.01, 0.052)
+    falconShape.lineTo(-0.012, 0.03)
+    falconShape.lineTo(-0.026, 0.006)
+    falconShape.closePath()
+    const falconGeo = new THREE.ExtrudeGeometry(falconShape, { depth: 0.011, bevelEnabled: false })
+    const falcon = new THREE.Mesh(falconGeo, this.paletteRelief)
+    falcon.position.set(0.132, 0.285, 0.029)
+    falcon.castShadow = true
+    fragmentTilt.add(falcon)
+
+    fragmentTilt.add(this.box(0.068, 0.011, 0.01, 0.135, 0.268, 0.033, this.paletteRelief, false, true))
+    for (const px of [0.112, 0.135, 0.158]) {
+      fragmentTilt.add(this.box(0.008, 0.044, 0.009, px, 0.242, 0.033, this.paletteRelief, false, true))
+      const umbel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.004, 0.016, 6), this.paletteRelief)
+      umbel.position.set(px, 0.262, 0.034)
+      fragmentTilt.add(umbel)
+    }
+
+    // Middle-left register: ceremonial standard pole near the fracture line.
+    fragmentTilt.add(this.box(0.009, 0.105, 0.01, -0.075, 0.292, 0.033, this.paletteRelief, false, true))
+    fragmentTilt.add(this.box(0.034, 0.016, 0.011, -0.075, 0.348, 0.033, this.paletteRelief, false, true))
+
+    // Lower register: striding royal victory figure relief with raised mace arm.
+    fragmentTilt.add(this.box(0.026, 0.042, 0.011, 0.052, 0.084, 0.033, this.paletteRelief, true, true))
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.026, 8), this.paletteRelief)
+    crown.position.set(0.052, 0.118, 0.034)
+    fragmentTilt.add(crown)
+    const legLeft = this.box(0.01, 0.036, 0.01, 0.038, 0.048, 0.033, this.paletteRelief, false, true)
+    legLeft.rotation.z = 0.26
+    const legRight = this.box(0.01, 0.036, 0.01, 0.066, 0.048, 0.033, this.paletteRelief, false, true)
+    legRight.rotation.z = -0.24
+    const maceArm = this.box(0.032, 0.009, 0.01, 0.08, 0.104, 0.033, this.paletteRelief, false, true)
+    maceArm.rotation.z = 0.42
+    const maceHead = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), this.paletteRelief)
+    maceHead.position.set(0.096, 0.116, 0.034)
+    fragmentTilt.add(legLeft, legRight, maceArm, maceHead)
+
+    cradle.add(fragmentTilt)
+    display.add(cradle)
+    this.scene.add(mergeStaticGroup(display))
   }
+
 
   private buildReliefGallery(): void {
     const reliefs = new THREE.Group()
@@ -1333,6 +1511,240 @@ export class ArchiveScene {
     reliefs.add(this.makeReliefPanel(-23.02, 6.3, -2.4, Math.PI / 2, 13.0))
     reliefs.add(this.makeReliefPanel(23.02, 6.3, -2.4, -Math.PI / 2, 13.0))
     this.scene.add(mergeStaticGroup(reliefs))
+    this.buildMissingCartoucheDisplay()
+  }
+
+  private buildMissingCartoucheDisplay(): void {
+    const yaw = -Math.PI * 0.4
+
+    const plinth = new THREE.Group()
+    plinth.name = 'Missing cartouche plinth'
+    plinth.position.set(20.9, 0, -2.4)
+    plinth.rotation.y = yaw
+    plinth.add(this.rounded(0.92, 0.18, 0.66, 0.04, this.sandstoneDark).translateY(0.03))
+    plinth.add(this.box(0.66, 0.96, 0.42, 0, 0.58, 0, this.sandstone, true, true))
+    plinth.add(this.rounded(0.82, 0.16, 0.54, 0.04, this.sandstoneLight).translateY(1.12))
+    this.scene.add(mergeStaticGroup(plinth))
+    this.addCollider(20.9, -2.4, 0.46, 0.33, yaw)
+
+    const display = new THREE.Group()
+    display.name = 'Missing cartouche display'
+    display.position.set(20.9, 1.2, -2.4)
+    display.rotation.y = yaw
+
+    // Basalt tray and bronze museum bracket seated flush on sandstone cap (y = 1.20).
+    display.add(this.rounded(0.66, 0.06, 0.44, 0.02, this.basalt).translateY(0.025))
+
+    const cradle = new THREE.Group()
+    cradle.position.set(0, 0.055, 0)
+    cradle.add(this.box(0.48, 0.018, 0.19, 0, 0.009, 0, this.vesselBronze, true, true))
+    for (const bx of [-0.15, 0.15]) {
+      cradle.add(this.box(0.034, 0.052, 0.028, bx, 0.034, 0.062, this.vesselBronzeTrim, true, true))
+      const rearBrace = this.box(0.03, 0.16, 0.026, bx, 0.088, -0.062, this.vesselBronze, true, true)
+      rearBrace.rotation.x = -0.15
+      cradle.add(rearBrace)
+    }
+
+    // Upright weathered Egyptian stone stele fragment tilted slightly toward overhead light.
+    const tabletTilt = new THREE.Group()
+    tabletTilt.name = 'Missing cartouche tablet'
+    tabletTilt.position.set(0, 0.018, 0.004)
+    tabletTilt.rotation.x = -0.15
+
+    const createTabletShape = () => {
+      const s = new THREE.Shape()
+      s.moveTo(-0.21, 0.0)
+      s.lineTo(0.21, 0.0)
+      s.lineTo(0.23, 0.38)
+      s.quadraticCurveTo(0.23, 0.56, 0.145, 0.625)
+      s.quadraticCurveTo(0.06, 0.665, -0.02, 0.648)
+      // Weathered archaeological corner break along upper-left edge
+      s.lineTo(-0.085, 0.605)
+      s.lineTo(-0.125, 0.618)
+      s.lineTo(-0.178, 0.555)
+      s.lineTo(-0.168, 0.502)
+      s.lineTo(-0.222, 0.455)
+      s.lineTo(-0.228, 0.24)
+      s.closePath()
+      return s
+    }
+
+    // Solid rear/core limestone slab body
+    const backSlabGeo = new THREE.ExtrudeGeometry(createTabletShape(), {
+      depth: 0.062,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+      curveSegments: 12,
+    })
+    backSlabGeo.translate(0, 0, -0.048)
+    const backSlab = new THREE.Mesh(backSlabGeo, this.cartoucheStone)
+    backSlab.castShadow = true
+    backSlab.receiveShadow = true
+    tabletTilt.add(backSlab)
+
+    // Front carved stone face with an elongated oval cartouche recess cut directly into it
+    const cartoucheCx = 0.006
+    const cartoucheRx = 0.096
+    const cartoucheLowY = 0.235
+    const cartoucheHighY = 0.448
+
+    const frontFaceShape = createTabletShape()
+    // Outer shape is CCW; hole winding is CW so ExtrudeGeometry bevels inward cleanly.
+    const holePath = new THREE.Path()
+    holePath.moveTo(cartoucheCx + cartoucheRx, cartoucheLowY)
+    holePath.absarc(cartoucheCx, cartoucheLowY, cartoucheRx, 0, -Math.PI, true)
+    holePath.lineTo(cartoucheCx - cartoucheRx, cartoucheHighY)
+    holePath.absarc(cartoucheCx, cartoucheHighY, cartoucheRx, Math.PI, 0, true)
+    holePath.closePath()
+    frontFaceShape.holes.push(holePath)
+
+    const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, {
+      depth: 0.026,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+      curveSegments: 16,
+    })
+    frontFaceGeo.translate(0, 0, 0.015)
+    const frontFace = new THREE.Mesh(frontFaceGeo, this.cartoucheStone)
+    frontFace.castShadow = true
+    frontFace.receiveShadow = true
+    tabletTilt.add(frontFace)
+
+    // Deep shaded stone cavity floor inside the carved oval cartouche
+    const cavityShape = new THREE.Shape()
+    cavityShape.moveTo(cartoucheCx + cartoucheRx + 0.003, cartoucheLowY)
+    cavityShape.lineTo(cartoucheCx + cartoucheRx + 0.003, cartoucheHighY)
+    cavityShape.absarc(cartoucheCx, cartoucheHighY, cartoucheRx + 0.003, 0, Math.PI, false)
+    cavityShape.lineTo(cartoucheCx - cartoucheRx - 0.003, cartoucheLowY)
+    cavityShape.absarc(cartoucheCx, cartoucheLowY, cartoucheRx + 0.003, Math.PI, Math.PI * 2, false)
+    cavityShape.closePath()
+    const cavityGeo = new THREE.ExtrudeGeometry(cavityShape, {
+      depth: 0.009,
+      bevelEnabled: false,
+      curveSegments: 16,
+    })
+    cavityGeo.translate(0, 0, 0.018)
+    const cavityBed = new THREE.Mesh(cavityGeo, this.cartoucheCavity)
+    cavityBed.receiveShadow = true
+    tabletTilt.add(cavityBed)
+
+    // Matte chipped stone fracture facet along the broken upper-left corner
+    const fractureShape = new THREE.Shape()
+    fractureShape.moveTo(-0.02, 0.648)
+    fractureShape.lineTo(-0.085, 0.605)
+    fractureShape.lineTo(-0.125, 0.618)
+    fractureShape.lineTo(-0.178, 0.555)
+    fractureShape.lineTo(-0.168, 0.502)
+    fractureShape.lineTo(-0.222, 0.455)
+    fractureShape.lineTo(-0.204, 0.448)
+    fractureShape.lineTo(-0.152, 0.494)
+    fractureShape.lineTo(-0.161, 0.545)
+    fractureShape.lineTo(-0.114, 0.602)
+    fractureShape.lineTo(-0.075, 0.588)
+    fractureShape.lineTo(-0.016, 0.63)
+    fractureShape.closePath()
+    const fractureGeo = new THREE.ExtrudeGeometry(fractureShape, {
+      depth: 0.092,
+      bevelEnabled: false,
+      curveSegments: 4,
+    })
+    fractureGeo.translate(-0.003, 0, -0.048)
+    const fracture = new THREE.Mesh(fractureGeo, this.cartoucheFracture)
+    fracture.castShadow = true
+    fracture.receiveShadow = true
+    tabletTilt.add(fracture)
+
+    // Raised carved oval rope-ring perimeter & bottom horizontal shen tie-bar
+    const ropePts: THREE.Vector3[] = []
+    const ropeZ = 0.043
+    const arcSegs = 16
+    for (let i = 0; i <= arcSegs; i += 1) {
+      const a = (i / arcSegs) * Math.PI
+      ropePts.push(new THREE.Vector3(cartoucheCx + Math.cos(a) * cartoucheRx, cartoucheHighY + Math.sin(a) * cartoucheRx, ropeZ))
+    }
+    for (let i = 0; i <= arcSegs; i += 1) {
+      const a = Math.PI + (i / arcSegs) * Math.PI
+      ropePts.push(new THREE.Vector3(cartoucheCx + Math.cos(a) * cartoucheRx, cartoucheLowY + Math.sin(a) * cartoucheRx, ropeZ))
+    }
+    const ropeCurve = new THREE.CatmullRomCurve3(ropePts, true)
+    const ropeRing = new THREE.Mesh(new THREE.TubeGeometry(ropeCurve, 56, 0.013, 8, true), this.cartoucheRelief)
+    ropeRing.castShadow = true
+    ropeRing.receiveShadow = true
+    tabletTilt.add(ropeRing)
+
+    // Horizontal shen tie-bar & central rope binding knot at the base of the oval cartouche
+    const shenBar = this.rounded(0.236, 0.026, 0.022, 0.007, this.cartoucheRelief)
+    shenBar.position.set(cartoucheCx, 0.128, ropeZ)
+    const shenKnot = this.rounded(0.04, 0.034, 0.028, 0.008, this.cartoucheRelief)
+    shenKnot.position.set(cartoucheCx, 0.128, ropeZ + 0.002)
+    tabletTilt.add(shenBar, shenKnot)
+
+    // Incised stone register grooves & flanking inscription frame hints on the tablet face
+    tabletTilt.add(this.box(0.3, 0.011, 0.008, 0.032, 0.585, 0.044, this.cartoucheCavity, false, true))
+    tabletTilt.add(this.box(0.36, 0.011, 0.008, 0.004, 0.088, 0.044, this.cartoucheCavity, false, true))
+    for (const sideX of [-0.155, 0.168]) {
+      tabletTilt.add(this.box(0.011, 0.44, 0.008, sideX, 0.34, 0.044, this.cartoucheCavity, false, true))
+    }
+
+    // Carved 3D Egyptian hieroglyphic symbols inside the recessed oval cavity (sunk relief)
+    const glyphZ = 0.033
+    // 1. Top glyph: Solar Disc (Ra) with central boss
+    const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.014, 20), this.cartoucheRelief)
+    sunDisc.rotation.x = Math.PI / 2
+    sunDisc.position.set(cartoucheCx, 0.478, glyphZ)
+    sunDisc.castShadow = true
+    const sunBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.017, 16), this.cartoucheRelief)
+    sunBoss.rotation.x = Math.PI / 2
+    sunBoss.position.set(cartoucheCx, 0.478, glyphZ + 0.002)
+    tabletTilt.add(sunDisc, sunBoss)
+
+    // 2. Upper-middle glyph: Carved Ankh (Symbol of Life)
+    const ankhLoop = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0065, 6, 16), this.cartoucheRelief)
+    ankhLoop.scale.set(0.84, 1.18, 1.0)
+    ankhLoop.position.set(cartoucheCx, 0.402, glyphZ + 0.001)
+    ankhLoop.castShadow = true
+    const ankhCross = this.box(0.068, 0.012, 0.014, cartoucheCx, 0.372, glyphZ, this.cartoucheRelief, true, true)
+    const ankhStem = this.box(0.013, 0.044, 0.014, cartoucheCx, 0.352, glyphZ, this.cartoucheRelief, true, true)
+    tabletTilt.add(ankhLoop, ankhCross, ankhStem)
+
+    // 3. Lower-middle glyph: Carved Sacred Falcon silhouette
+    const falconShape = new THREE.Shape()
+    falconShape.moveTo(-0.036, 0.0)
+    falconShape.lineTo(0.018, 0.0)
+    falconShape.lineTo(0.038, 0.026)
+    falconShape.lineTo(0.042, 0.064)
+    falconShape.lineTo(0.026, 0.084)
+    falconShape.lineTo(0.004, 0.078)
+    falconShape.lineTo(0.012, 0.058)
+    falconShape.lineTo(-0.016, 0.034)
+    falconShape.lineTo(-0.042, 0.008)
+    falconShape.closePath()
+    const falconGeo = new THREE.ExtrudeGeometry(falconShape, { depth: 0.013, bevelEnabled: false })
+    const falcon = new THREE.Mesh(falconGeo, this.cartoucheRelief)
+    falcon.position.set(cartoucheCx - 0.004, 0.246, 0.027)
+    falcon.castShadow = true
+    tabletTilt.add(falcon)
+
+    // 4. Bottom glyph: Carved Neb basket sitting in the lower oval curve
+    const basketShape = new THREE.Shape()
+    basketShape.moveTo(-0.054, 0.018)
+    basketShape.lineTo(0.054, 0.018)
+    basketShape.quadraticCurveTo(0.044, -0.018, 0.0, -0.02)
+    basketShape.quadraticCurveTo(-0.044, -0.018, -0.054, 0.018)
+    basketShape.closePath()
+    const basketGeo = new THREE.ExtrudeGeometry(basketShape, { depth: 0.013, bevelEnabled: false, curveSegments: 10 })
+    const basket = new THREE.Mesh(basketGeo, this.cartoucheRelief)
+    basket.position.set(cartoucheCx, 0.194, 0.027)
+    basket.castShadow = true
+    tabletTilt.add(basket)
+
+    cradle.add(tabletTilt)
+    display.add(cradle)
+    this.scene.add(mergeStaticGroup(display))
   }
 
   private makeReliefPanel(x: number, y: number, z: number, rotationY: number, width = 15.5): THREE.Group {
@@ -1408,10 +1820,10 @@ export class ArchiveScene {
 
   private buildArtifacts(): void {
     const basaltTopY = 1.55
-    for (const x of [10.6, 15.5]) {
+    for (const { x, z } of VESSEL_STAND_POSITIONS) {
       const stand = new THREE.Group()
       stand.name = `East gallery artifact stand ${x}`
-      stand.position.set(x, 0, -2.5)
+      stand.position.set(x, 0, z)
       stand.add(this.rounded(2.8, 0.24, 2.8, 0.06, this.sandstoneDark).translateY(0.16))
       stand.add(this.rounded(2.25, 0.34, 2.25, 0.06, this.sandstoneLight).translateY(0.46))
       stand.add(this.box(1.4, 1.0, 0.9, 0, 1.05, 0, this.basalt, true, true))
@@ -1437,7 +1849,7 @@ export class ArchiveScene {
             obj.name === 'Lapis stone vessel',
         ),
       )
-      this.addCollider(x, -2.5, 1.4, 1.4)
+      this.addCollider(x, z, 1.4, 1.4)
     }
     const table = new THREE.Group()
     table.name = 'East gallery display table'
@@ -2158,6 +2570,7 @@ export class ArchiveScene {
   }
 
   dispose(): void {
+    this.statueLoadToken += 1
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
     const textures = new Set<THREE.Texture>()
@@ -2451,6 +2864,158 @@ function makeLapisStoneTextures(size: number): { colorMap: THREE.CanvasTexture; 
   bumpMap.anisotropy = 4
 
   return { colorMap, bumpMap }
+}
+
+function makeStonePaletteTextures(size: number): {
+  colorMap: THREE.CanvasTexture
+  bumpMap: THREE.CanvasTexture
+  roughnessMap: THREE.CanvasTexture
+} {
+  const colorCanvas = document.createElement('canvas')
+  colorCanvas.width = size
+  colorCanvas.height = size
+  const colorCtx = colorCanvas.getContext('2d')!
+  const colorImg = colorCtx.createImageData(size, size)
+
+  const bumpCanvas = document.createElement('canvas')
+  bumpCanvas.width = size
+  bumpCanvas.height = size
+  const bumpCtx = bumpCanvas.getContext('2d')!
+  const bumpImg = bumpCtx.createImageData(size, size)
+
+  const roughCanvas = document.createElement('canvas')
+  roughCanvas.width = size
+  roughCanvas.height = size
+  const roughCtx = roughCanvas.getContext('2d')!
+  const roughImg = roughCtx.createImageData(size, size)
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size
+      const idx = (y * size + x) * 4
+      const strata = Math.sin(v * 18 + Math.sin(u * 10) * 1.1) * 0.5 + 0.5
+      const grain = Math.abs((Math.sin(x * 23.17 + y * 67.41) * 43758.5453) % 1)
+      const dust = grain < 0.055 ? 18 : 0
+
+      // Dark olive-charcoal Egyptian greywacke / siltstone with fine mineral flecks.
+      const baseR = 64 + strata * 16 + (grain - 0.5) * 14 + dust
+      const baseG = 68 + strata * 16 + (grain - 0.5) * 14 + dust * 0.85
+      const baseB = 57 + strata * 12 + (grain - 0.5) * 11 + dust * 0.6
+      colorImg.data[idx] = THREE.MathUtils.clamp(Math.round(baseR), 42, 118)
+      colorImg.data[idx + 1] = THREE.MathUtils.clamp(Math.round(baseG), 45, 120)
+      colorImg.data[idx + 2] = THREE.MathUtils.clamp(Math.round(baseB), 38, 104)
+      colorImg.data[idx + 3] = 255
+
+      const bumpVal = Math.round(255 * THREE.MathUtils.clamp(0.48 + strata * 0.2 + (grain - 0.5) * 0.28, 0.1, 0.95))
+      bumpImg.data[idx] = bumpVal
+      bumpImg.data[idx + 1] = bumpVal
+      bumpImg.data[idx + 2] = bumpVal
+      bumpImg.data[idx + 3] = 255
+
+      const roughVal = Math.round(255 * THREE.MathUtils.clamp(0.56 + (1 - strata) * 0.18 + (grain - 0.5) * 0.14, 0.38, 0.9))
+      roughImg.data[idx] = roughVal
+      roughImg.data[idx + 1] = roughVal
+      roughImg.data[idx + 2] = roughVal
+      roughImg.data[idx + 3] = 255
+    }
+  }
+  colorCtx.putImageData(colorImg, 0, 0)
+  bumpCtx.putImageData(bumpImg, 0, 0)
+  roughCtx.putImageData(roughImg, 0, 0)
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas)
+  colorMap.colorSpace = THREE.SRGBColorSpace
+  colorMap.wrapS = colorMap.wrapT = THREE.RepeatWrapping
+  colorMap.anisotropy = 4
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas)
+  bumpMap.colorSpace = THREE.NoColorSpace
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping
+  bumpMap.anisotropy = 4
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas)
+  roughnessMap.colorSpace = THREE.NoColorSpace
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.anisotropy = 4
+
+  return { colorMap, bumpMap, roughnessMap }
+}
+
+function makeCartoucheStoneTextures(size: number): {
+  colorMap: THREE.CanvasTexture
+  bumpMap: THREE.CanvasTexture
+  roughnessMap: THREE.CanvasTexture
+} {
+  const colorCanvas = document.createElement('canvas')
+  colorCanvas.width = size
+  colorCanvas.height = size
+  const colorCtx = colorCanvas.getContext('2d')!
+  const colorImg = colorCtx.createImageData(size, size)
+
+  const bumpCanvas = document.createElement('canvas')
+  bumpCanvas.width = size
+  bumpCanvas.height = size
+  const bumpCtx = bumpCanvas.getContext('2d')!
+  const bumpImg = bumpCtx.createImageData(size, size)
+
+  const roughCanvas = document.createElement('canvas')
+  roughCanvas.width = size
+  roughCanvas.height = size
+  const roughCtx = roughCanvas.getContext('2d')!
+  const roughImg = roughCtx.createImageData(size, size)
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size
+      const idx = (y * size + x) * 4
+      const strata = Math.sin(v * 20 + Math.cos(u * 9) * 0.9) * 0.5 + 0.5
+      const grain = Math.abs((Math.sin(x * 29.71 + y * 83.19) * 43758.5453) % 1)
+      const pit = grain < 0.04 ? -22 : grain > 0.975 ? 16 : 0
+
+      // Aged warm Egyptian desert limestone with fine sedimentary strata and mineral pitting.
+      const baseR = 176 + strata * 22 + (grain - 0.5) * 18 + pit
+      const baseG = 148 + strata * 18 + (grain - 0.5) * 16 + pit * 0.9
+      const baseB = 104 + strata * 14 + (grain - 0.5) * 12 + pit * 0.75
+      colorImg.data[idx] = THREE.MathUtils.clamp(Math.round(baseR), 118, 224)
+      colorImg.data[idx + 1] = THREE.MathUtils.clamp(Math.round(baseG), 96, 194)
+      colorImg.data[idx + 2] = THREE.MathUtils.clamp(Math.round(baseB), 66, 146)
+      colorImg.data[idx + 3] = 255
+
+      const bumpVal = Math.round(255 * THREE.MathUtils.clamp(0.46 + strata * 0.22 + (grain - 0.5) * 0.3 + (pit < 0 ? -0.18 : 0), 0.08, 0.96))
+      bumpImg.data[idx] = bumpVal
+      bumpImg.data[idx + 1] = bumpVal
+      bumpImg.data[idx + 2] = bumpVal
+      bumpImg.data[idx + 3] = 255
+
+      const roughVal = Math.round(255 * THREE.MathUtils.clamp(0.74 + (1 - strata) * 0.14 + (grain - 0.5) * 0.12, 0.55, 0.96))
+      roughImg.data[idx] = roughVal
+      roughImg.data[idx + 1] = roughVal
+      roughImg.data[idx + 2] = roughVal
+      roughImg.data[idx + 3] = 255
+    }
+  }
+  colorCtx.putImageData(colorImg, 0, 0)
+  bumpCtx.putImageData(bumpImg, 0, 0)
+  roughCtx.putImageData(roughImg, 0, 0)
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas)
+  colorMap.colorSpace = THREE.SRGBColorSpace
+  colorMap.wrapS = colorMap.wrapT = THREE.RepeatWrapping
+  colorMap.anisotropy = 4
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas)
+  bumpMap.colorSpace = THREE.NoColorSpace
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping
+  bumpMap.anisotropy = 4
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas)
+  roughnessMap.colorSpace = THREE.NoColorSpace
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.anisotropy = 4
+
+  return { colorMap, bumpMap, roughnessMap }
 }
 
 function makeWarmTempleEnvTexture(): THREE.CanvasTexture {

@@ -2,22 +2,56 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createBoxMesh, createRoundedBoxMesh } from './geometry'
 import type { ArchiveMaterials } from './materials'
-import { AMENHOTEP_STATUE_HEIGHT, STATUE_COURT_YAW } from './types'
+import { NARMER_PALETTE_DISPLAY, STATUE_PLACEMENTS, type StatuePlacement } from './types'
 
-export function normalizeStatueTemplate(
+const GLB_MAGIC = 0x46546c67 // 'glTF' little-endian
+const GLB_VERSION = 2
+
+export type NormalizeModelOptions = {
+  name?: string
+  targetHeight: number
+  localYawOffset?: number
+  maxFootprintX?: number
+  maxFootprintZ?: number
+  castShadow?: boolean
+}
+
+export type LoadedGalleryReport = {
+  loadedIds: string[]
+  missingOrFailedPaths: string[]
+}
+
+const glbBufferCache = new Map<string, Promise<ArrayBuffer | null>>()
+const sharedLoader = new GLTFLoader()
+
+export function clearGalleryModelCache(): void {
+  glbBufferCache.clear()
+}
+
+/**
+ * Uniformly scales, centers horizontally (X/Z = 0), and grounds a loaded GLB template so min.y = 0.
+ * Never stretches non-uniformly; optionally clamps uniform scale to fit a pedestal deck footprint.
+ */
+export function normalizeModelTemplate(
   model: THREE.Object3D,
-  targetHeight = AMENHOTEP_STATUE_HEIGHT,
+  options: NormalizeModelOptions,
 ): THREE.Group {
   const pivot = new THREE.Group()
-  pivot.name = 'Amenhotep III normalized pivot'
+  pivot.name = `${options.name ?? 'Gallery model'} normalized pivot`
   pivot.add(model)
-  // Raw GLTF model faces +Z; rotate 180 deg around Y so local forward matches the court's -Z axis.
-  pivot.rotation.y = Math.PI
+  pivot.rotation.y = options.localYawOffset ?? Math.PI
   pivot.updateMatrixWorld(true)
 
   const rawBounds = new THREE.Box3().setFromObject(pivot)
   const rawSize = rawBounds.getSize(new THREE.Vector3())
-  const scale = targetHeight / Math.max(rawSize.y, 0.001)
+  let scale = options.targetHeight / Math.max(rawSize.y, 0.001)
+  if (options.maxFootprintX && rawSize.x > 0.001) {
+    scale = Math.min(scale, options.maxFootprintX / rawSize.x)
+  }
+  if (options.maxFootprintZ && rawSize.z > 0.001) {
+    scale = Math.min(scale, options.maxFootprintZ / rawSize.z)
+  }
+
   pivot.scale.setScalar(scale)
   pivot.updateMatrixWorld(true)
 
@@ -26,147 +60,296 @@ export function normalizeStatueTemplate(
   pivot.position.set(-center.x, -scaledBounds.min.y, -center.z)
   pivot.updateMatrixWorld(true)
 
+  const castShadow = options.castShadow ?? true
   pivot.traverse((obj) => {
     const mesh = obj as THREE.Mesh
-    if (mesh.isMesh) {
-      mesh.castShadow = true
-      mesh.receiveShadow = true
+    if (!mesh.isMesh) return
+    if (mesh.geometry && !mesh.geometry.attributes.normal) {
+      mesh.geometry.computeVertexNormals()
     }
+    mesh.castShadow = castShadow
+    mesh.receiveShadow = true
+    mesh.frustumCulled = true
   })
 
   const template = new THREE.Group()
-  template.name = 'Amenhotep III statue template'
+  template.name = options.name ?? 'Normalized model template'
   template.add(pivot)
   template.updateMatrixWorld(true)
   return template
 }
 
-export function makeFallbackStatue(mats: ArchiveMaterials): THREE.Group {
+/**
+ * Builds a grounded sandstone-and-basalt museum plinth from floor level (y = -0.05) up to `plinthHeight - 0.05`.
+ */
+export function buildMuseumPlinth(
+  mats: ArchiveMaterials,
+  width: number,
+  depth: number,
+  height: number,
+  name: string,
+  withBronzeCradle = false,
+): { group: THREE.Group; topY: number } {
   const group = new THREE.Group()
-  group.name = 'Seated royal statue'
-  group.add(createRoundedBoxMesh(2.56, 0.34, 1.84, 0.08, mats.sandstoneDark).translateY(0.18))
-  group.add(createRoundedBoxMesh(2.35, 2.7, 1.65, 0.13, mats.sandstoneLight).translateY(1.65).translateZ(0.08))
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.94, 2.05, 16), mats.sandstone)
-  torso.position.set(0, 3.15, -0.12)
-  torso.castShadow = true
-  group.add(torso)
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.64, 18, 12), mats.sandstoneLight)
-  head.scale.set(0.9, 1.18, 0.9)
-  head.position.set(0, 4.55, -0.12)
-  head.castShadow = true
-  group.add(head)
-  const nemes = new THREE.Mesh(new THREE.ConeGeometry(1.12, 1.75, 4), mats.sandstoneLight)
-  nemes.scale.set(0.98, 1, 0.72)
-  nemes.position.set(0, 4.55, 0.04)
-  nemes.rotation.y = Math.PI / 4
-  group.add(nemes)
-  for (let i = 0; i < 5; i += 1) {
-    group.add(createBoxMesh(1.44 - i * 0.12, 0.065, 0.04, 0, 4.0 + i * 0.23, -0.82 + i * 0.03, mats.lapis, false, false))
+  group.name = name
+  const floorY = -0.05
+  const baseH = Math.min(0.18, height * 0.28)
+  const capH = Math.min(0.14, height * 0.22)
+  const bodyH = Math.max(0.16, height - baseH - capH)
+
+  const base = createRoundedBoxMesh(width, baseH, depth, 0.05, mats.sandstoneDark)
+  base.position.y = floorY + baseH * 0.5
+  group.add(base)
+
+  const body = createBoxMesh(
+    width * 0.84,
+    bodyH,
+    depth * 0.84,
+    0,
+    floorY + baseH + bodyH * 0.5,
+    0,
+    mats.sandstone,
+    true,
+    true,
+  )
+  group.add(body)
+
+  const cap = createRoundedBoxMesh(width * 0.9, capH, depth * 0.9, 0.04, mats.basalt)
+  cap.position.y = floorY + baseH + bodyH + capH * 0.5
+  group.add(cap)
+
+  const trim = createBoxMesh(
+    width * 0.91,
+    0.025,
+    depth * 0.91,
+    0,
+    floorY + baseH + bodyH + 0.015,
+    0,
+    mats.vesselBronzeTrim,
+    false,
+    true,
+  )
+  group.add(trim)
+
+  let topY = floorY + baseH + bodyH + capH
+
+  if (withBronzeCradle) {
+    const cradlePlate = createBoxMesh(width * 0.62, 0.04, depth * 0.34, 0, topY + 0.02, 0, mats.vesselBronze, true, true)
+    group.add(cradlePlate)
+    for (const side of [-1, 1]) {
+      const clamp = createBoxMesh(0.055, 0.14, 0.14, side * width * 0.22, topY + 0.09, 0, mats.vesselBronzeTrim, true, true)
+      group.add(clamp)
+    }
+    topY += 0.04
   }
-  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.52, 6), mats.bronze)
-  beard.position.set(0, 4.0, -0.68)
-  beard.rotation.x = -Math.PI / 2
-  group.add(beard)
-  for (const side of [-1, 1]) {
-    const arm = createRoundedBoxMesh(0.35, 1.65, 0.38, 0.1, mats.sandstone)
-    arm.position.set(side * 0.92, 2.95, -0.25)
-    arm.rotation.z = side * -0.1
-    group.add(arm)
-    group.add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), mats.sandstoneLight)).position.set(side * 0.91, 2.27, -0.9)
-    const leg = createRoundedBoxMesh(0.62, 1.4, 0.68, 0.11, mats.sandstoneLight)
-    leg.position.set(side * 0.42, 1.5, -0.86)
-    group.add(leg)
-    group.add(createRoundedBoxMesh(0.72, 0.22, 1.15, 0.06, mats.sandstone).translateX(side * 0.42).translateY(0.76).translateZ(-1.05))
-    group.add(createBoxMesh(0.16, 1.1, 0.08, side * 1.37, 2.4, 0.18, mats.lapis, false, false))
-  }
-  return group
+
+  return { group, topY }
 }
 
-export async function loadAmenhotepStatues(
-  statueGroup: THREE.Group,
-  mats: ArchiveMaterials,
-  textureSize: 1024 | 2048,
+export function getStatuePlinthTopY(placement: StatuePlacement): number {
+  const floorY = -0.05
+  const baseH = Math.min(0.18, placement.plinthHeight * 0.28)
+  const capH = Math.min(0.14, placement.plinthHeight * 0.22)
+  const bodyH = Math.max(0.16, placement.plinthHeight - baseH - capH)
+  return floorY + baseH + bodyH + capH
+}
+
+export function getNarmerPlinthTopY(): number {
+  const floorY = -0.05
+  const h = NARMER_PALETTE_DISPLAY.plinthHeight
+  const baseH = Math.min(0.18, h * 0.28)
+  const capH = Math.min(0.14, h * 0.22)
+  const bodyH = Math.max(0.16, h - baseH - capH)
+  return floorY + baseH + bodyH + capH + 0.04
+}
+
+export function buildStatueDisplayPlinth(placement: StatuePlacement, mats: ArchiveMaterials): { group: THREE.Group; topY: number } {
+  const built = buildMuseumPlinth(
+    mats,
+    placement.plinthWidth,
+    placement.plinthDepth,
+    placement.plinthHeight,
+    `Statue plinth (${placement.id})`,
+    false,
+  )
+  built.group.position.set(placement.x, 0, placement.z)
+  built.group.rotation.y = placement.yaw
+  return built
+}
+
+export function buildNarmerPalettePlinth(mats: ArchiveMaterials): { group: THREE.Group; topY: number } {
+  const built = buildMuseumPlinth(
+    mats,
+    NARMER_PALETTE_DISPLAY.plinthWidth,
+    NARMER_PALETTE_DISPLAY.plinthDepth,
+    NARMER_PALETTE_DISPLAY.plinthHeight,
+    'Narmer Palette museum plinth',
+    true,
+  )
+  built.group.position.set(NARMER_PALETTE_DISPLAY.x, 0, NARMER_PALETTE_DISPLAY.z)
+  built.group.rotation.y = NARMER_PALETTE_DISPLAY.yaw
+  return built
+}
+
+export function isValidGlbBuffer(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 20) return false
+  const view = new DataView(buffer)
+  return view.getUint32(0, true) === GLB_MAGIC && view.getUint32(4, true) === GLB_VERSION
+}
+
+function optimizeLoadedModelForChromebook(root: THREE.Object3D, maxTextureSize: 1024 | 2048): void {
+  const handledTextures = new Set<THREE.Texture>()
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const mat of mats) {
+      if (!mat) continue
+      const std = mat as THREE.MeshStandardMaterial
+      for (const tex of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap, std.aoMap, std.emissiveMap]) {
+        if (!tex || handledTextures.has(tex)) continue
+        handledTextures.add(tex)
+        tex.anisotropy = Math.min(tex.anisotropy || 1, 4)
+        downscaleOversizedTexture(tex, maxTextureSize)
+      }
+    }
+  })
+}
+
+function downscaleOversizedTexture(texture: THREE.Texture, maxDim: 1024 | 2048): void {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return
+  const img = texture.image as { width?: number; height?: number; close?: () => void } | undefined
+  if (!img || typeof img.width !== 'number' || typeof img.height !== 'number') return
+  const longest = Math.max(img.width, img.height)
+  if (longest <= maxDim) return
+
+  const scale = maxDim / longest
+  const targetW = Math.max(1, Math.round(img.width * scale))
+  const targetH = Math.max(1, Math.round(img.height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = targetW
+  canvas.height = targetH
+  const ctx = canvas.getContext?.('2d')
+  if (!ctx) return
+
+  try {
+    ctx.drawImage(img as CanvasImageSource, 0, 0, targetW, targetH)
+    if (typeof img.close === 'function') img.close()
+    texture.image = canvas
+    texture.needsUpdate = true
+  } catch {
+    // Keep original image if Canvas2D cannot draw the source bitmap in this environment.
+  }
+}
+
+async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null> {
+  let pending = glbBufferCache.get(url)
+  if (!pending) {
+    pending = (async (): Promise<ArrayBuffer | null> => {
+      try {
+        const response = await fetch(url)
+        if (!response.ok) return null
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+        if (contentType.includes('text/html')) return null
+        const buffer = await response.arrayBuffer()
+        if (!isValidGlbBuffer(buffer)) return null
+        return buffer
+      } catch {
+        return null
+      }
+    })().then((buf) => {
+      if (buf === null) glbBufferCache.delete(url)
+      return buf
+    })
+    glbBufferCache.set(url, pending)
+  }
+  const cached = await pending
+  // Copy slice so GLTFLoader.parse never detaches or mutates the shared cached ArrayBuffer.
+  return cached ? cached.slice(0) : null
+}
+
+async function parseGlbFromUrl(url: string, maxTextureSize: 1024 | 2048): Promise<THREE.Group | null> {
+  const buffer = await fetchValidatedGlbBuffer(url)
+  if (!buffer) return null
+  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+    sharedLoader.parse(buffer, '', resolve, reject)
+  })
+  optimizeLoadedModelForChromebook(gltf.scene, maxTextureSize)
+  return gltf.scene
+}
+
+export async function loadGalleryModels(
+  galleryGroup: THREE.Group,
+  maxTextureSize: 1024 | 2048,
+  enableShadows: boolean,
+  isStale: () => boolean,
   onReady?: () => void,
-): Promise<void> {
+): Promise<LoadedGalleryReport> {
+  const report: LoadedGalleryReport = { loadedIds: [], missingOrFailedPaths: [] }
   const origin = typeof window !== 'undefined' ? window.location?.href : undefined
-  if (!origin || !/^https?:/.test(origin)) return
+  if (!origin || !/^https?:/.test(origin)) return report
 
   const baseUrl = new URL(import.meta.env.BASE_URL, origin)
-  const modelUrl = new URL('models/amenhotep-iii/scene.gltf', baseUrl).href
-  const texVariant = `Texture_0_baseColor_${textureSize}.jpeg`
-  const manager = new THREE.LoadingManager()
-  manager.setURLModifier(url => url.replace(/Texture_0_baseColor(?:_\d+)?\.jpeg$/i, texVariant))
-  const loader = new GLTFLoader(manager)
 
-  await new Promise<void>((resolve) => {
-    loader.load(
-      modelUrl,
-      (gltf) => {
-        const template = normalizeStatueTemplate(gltf.scene, AMENHOTEP_STATUE_HEIGHT)
-
-        const statueA = template.clone()
-        statueA.name = 'Amenhotep III statue A'
-        statueA.position.set(-12.2, -0.05, 1.4)
-        statueA.rotation.y = STATUE_COURT_YAW
-
-        const statueB = template.clone()
-        statueB.name = 'Amenhotep III statue B'
-        statueB.position.set(-12.2, -0.05, -7.2)
-        statueB.rotation.y = STATUE_COURT_YAW
-        statueB.scale.setScalar(0.92)
-
-        statueGroup.clear()
-        statueGroup.add(statueA, statueB)
-        onReady?.()
-        resolve()
-      },
-      undefined,
-      (error) => {
-        console.error('GLTFLoader error loading Amenhotep III statue:', error)
-        const fallbackA = makeFallbackStatue(mats)
-        fallbackA.position.set(-12.2, 0, 1.4)
-        fallbackA.rotation.y = STATUE_COURT_YAW
-
-        const fallbackB = makeFallbackStatue(mats)
-        fallbackB.position.set(-12.2, 0, -7.2)
-        fallbackB.rotation.y = STATUE_COURT_YAW
-        fallbackB.scale.setScalar(0.92)
-
-        statueGroup.clear()
-        statueGroup.add(fallbackA, fallbackB)
-        onReady?.()
-        resolve()
-      },
-    )
-  })
-}
-
-export function swapStatueTextureVariant(statueGroup: THREE.Group | undefined, targetSize: 1024 | 2048): void {
-  if (!statueGroup) return
-  const origin = typeof window !== 'undefined' ? window.location?.href : undefined
-  if (!origin || !/^https?:/.test(origin)) return
-  const texUrl = new URL(
-    `models/amenhotep-iii/textures/Texture_0_baseColor_${targetSize}.jpeg`,
-    new URL(import.meta.env.BASE_URL, origin),
-  ).href
-  const loader = new THREE.TextureLoader()
-  loader.load(texUrl, (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.flipY = false
-    const oldMaps = new Set<THREE.Texture>()
-    statueGroup.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (!mesh.isMesh) return
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const mat of mats) {
-        const std = mat as THREE.MeshStandardMaterial
-        if (std && std.map && std.map !== tex) {
-          oldMaps.add(std.map)
-          std.map = tex
-          std.needsUpdate = true
-        }
+  const statuePromises = STATUE_PLACEMENTS.map(async (placement) => {
+    const modelUrl = new URL(placement.modelPath, baseUrl).href
+    const topY = getStatuePlinthTopY(placement)
+    try {
+      const rawScene = await parseGlbFromUrl(modelUrl, maxTextureSize)
+      if (isStale()) return
+      if (!rawScene) {
+        report.missingOrFailedPaths.push(placement.modelPath)
+        return
       }
-    })
-    for (const old of oldMaps) old.dispose()
+      const template = normalizeModelTemplate(rawScene, {
+        name: `King statue (${placement.id})`,
+        targetHeight: placement.targetHeight,
+        localYawOffset: placement.localYawOffset,
+        maxFootprintX: placement.plinthWidth * 0.84,
+        maxFootprintZ: placement.plinthDepth * 0.84,
+        castShadow: enableShadows,
+      })
+      template.position.set(placement.x, topY, placement.z)
+      template.rotation.y = placement.yaw
+      galleryGroup.add(template)
+      report.loadedIds.push(placement.id)
+    } catch (error) {
+      if (isStale()) return
+      report.missingOrFailedPaths.push(placement.modelPath)
+      console.warn(`Could not parse statue GLB (${placement.id}) at ${placement.modelPath}:`, error)
+    }
   })
+
+  const narmerPromise = (async () => {
+    const modelUrl = new URL(NARMER_PALETTE_DISPLAY.modelPath, baseUrl).href
+    const topY = getNarmerPlinthTopY()
+    try {
+      const rawScene = await parseGlbFromUrl(modelUrl, maxTextureSize)
+      if (isStale()) return
+      if (!rawScene) {
+        report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
+        return
+      }
+      const template = normalizeModelTemplate(rawScene, {
+        name: 'Narmer Palette display model',
+        targetHeight: NARMER_PALETTE_DISPLAY.targetHeight,
+        localYawOffset: NARMER_PALETTE_DISPLAY.localYawOffset,
+        maxFootprintX: NARMER_PALETTE_DISPLAY.plinthWidth * 0.8,
+        maxFootprintZ: NARMER_PALETTE_DISPLAY.plinthDepth * 0.8,
+        castShadow: enableShadows,
+      })
+      template.position.set(NARMER_PALETTE_DISPLAY.x, topY, NARMER_PALETTE_DISPLAY.z)
+      template.rotation.y = NARMER_PALETTE_DISPLAY.yaw
+      galleryGroup.add(template)
+      report.loadedIds.push('narmer-palette')
+    } catch (error) {
+      if (isStale()) return
+      report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
+      console.warn(`Could not parse Narmer Palette GLB at ${NARMER_PALETTE_DISPLAY.modelPath}:`, error)
+    }
+  })()
+
+  await Promise.all([...statuePromises, narmerPromise])
+  if (!isStale()) onReady?.()
+  return report
 }

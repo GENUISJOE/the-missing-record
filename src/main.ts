@@ -4,7 +4,7 @@ import { Input } from './engine/input'
 import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import type { Quality } from './engine/save'
-import { ArchiveScene, type EvidenceId, type EvidenceRecord } from './game/archive'
+import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
 
@@ -19,8 +19,8 @@ function loadProgress(): EvidenceId[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as SaveData
     if (!Array.isArray(parsed.collected)) return []
-    const valid = new Set<EvidenceId>(['record-fragment', 'royal-seal', 'missing-cartouche'])
-    return parsed.collected.filter((id): id is EvidenceId => valid.has(id))
+    const valid = new Set<EvidenceId>(['record-fragment', 'stone-palette-fragment', 'missing-cartouche'])
+    return Array.from(new Set(parsed.collected.filter((id): id is EvidenceId => valid.has(id))))
   } catch {
     return []
   }
@@ -28,7 +28,8 @@ function loadProgress(): EvidenceId[] {
 
 function saveProgress(collected: EvidenceId[]): void {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ collected, savedAt: new Date().toISOString() }))
+    const uniqueCollected = Array.from(new Set(collected))
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ collected: uniqueCollected, savedAt: new Date().toISOString() }))
   } catch {
     // Local progress is a convenience feature; a blocked storage context should not stop play.
   }
@@ -94,12 +95,30 @@ async function boot(): Promise<void> {
     }
   }
 
-  const openInspection = (record: EvidenceRecord) => {
+  const collectAndOpenDiscovery = (record: EvidenceRecord) => {
     if (!ui || !scene) return
     input.unlockPointer()
     scene.setInputLocked(true)
-    ui.showInspection(record, scene.isEvidenceCollected(record.id))
+    const collectedNow = scene.collectEvidence(record.id)
+    if (collectedNow) {
+      saveProgress(scene.collectedIds)
+      ui.setCollected(scene.collectedIds)
+      ui.setProgress(scene.progressCount, scene.getMapState().total)
+      ui.setObjective(scene.getObjective())
+      ui.clearPrompt()
+      audio?.play(scene.progressComplete ? 'win' : 'pickup')
+    } else {
+      audio?.play('ui')
+    }
+    ui.showDiscovery(record)
+  }
+
+  const openStatueInfo = (statue: StatueInfo) => {
+    if (!ui || !scene) return
+    input.unlockPointer()
+    scene.setInputLocked(true)
     audio?.play('ui')
+    ui.showStatueInfo(statue)
   }
 
   const closeOverlay = () => {
@@ -132,21 +151,26 @@ async function boot(): Promise<void> {
     audio?.play('ui')
   }
 
-  const collectEvidence = (id: EvidenceId) => {
-    if (!scene || !ui) return
-    if (scene.collectEvidence(id)) {
-      saveProgress(scene.collectedIds)
-      ui.showInspection(scene.getEvidence(id) ?? undefined, true)
-      audio?.play(scene.progressComplete ? 'win' : 'pickup')
+  const backToNotebook = () => {
+    if (!live || !ui) return
+    input.unlockPointer()
+    ui.closeInspection()
+    if (!ui.isBlockingInput) {
+      const open = ui.toggleNotebook()
+      scene?.setInputLocked(open)
     }
-    ui.setProgress(scene.progressCount, scene.getMapState().total)
+    audio?.play('ui')
   }
 
   const inspectCollected = (id: EvidenceId) => {
     if (!scene || !ui || !scene.isEvidenceCollected(id)) return
     ui.closeNotebook()
     const record = scene.getEvidence(id)
-    if (record) openInspection(record)
+    if (!record) return
+    input.unlockPointer()
+    scene.setInputLocked(true)
+    ui.showArchiveEntry(record)
+    audio?.play('ui')
   }
 
   const resetProgress = () => {
@@ -175,7 +199,7 @@ async function boot(): Promise<void> {
     toggleMute,
     closeInspection: closeOverlay,
     closeNotebook: closeOverlay,
-    collectEvidence,
+    backToNotebook,
     inspectCollected,
     resetProgress,
   })
@@ -210,14 +234,18 @@ async function boot(): Promise<void> {
       if (!live || !scene || !ui) return
       scene.step(dt)
       if (!ui.isBlockingInput) {
-        const record = scene.consumeInteraction()
-        if (record) openInspection(record)
+        const target = scene.consumeInteractable()
+        if (target?.kind === 'evidence') collectAndOpenDiscovery(target.record)
+        else if (target?.kind === 'statue') openStatueInfo(target.statue)
       }
-      const nearby = ui.isBlockingInput ? undefined : scene.getNearbyEvidence()
-      const nearbyGateway = !ui.isBlockingInput && !nearby ? scene.getNearbyGateway() : undefined
+      const interactable = ui.isBlockingInput ? undefined : scene.getNearbyInteractable()
+      const nearby = interactable?.kind === 'evidence' ? interactable.record : undefined
+      const nearbyStatue = interactable?.kind === 'statue' ? interactable.statue : undefined
+      const nearbyGateway = !ui.isBlockingInput && !interactable ? scene.getNearbyGateway() : undefined
       ui.sync({
         objective: scene.getObjective(),
         nearby,
+        nearbyStatue,
         nearbyGateway,
         zone: scene.getZoneLabel(),
         progress: scene.progressCount,
@@ -258,6 +286,7 @@ async function boot(): Promise<void> {
     if (event.code === 'KeyN') toggleNotebook()
     if (event.code === 'Escape') {
       if (ui?.isBlockingInput) closeOverlay()
+      else if (ui?.isSettingsOpen) ui.closeSettings()
       else input.unlockPointer()
     }
     if (event.code === 'Enter' && !live && !event.repeat) enter()

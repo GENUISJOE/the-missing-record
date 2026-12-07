@@ -1,4 +1,4 @@
-import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord } from '../game/archive'
+import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
 
 export type ArchiveMapPin = {
@@ -26,7 +26,7 @@ export type ArchiveUiActions = {
   toggleMute?(): void
   closeInspection(): void
   closeNotebook?(): void
-  collectEvidence(id: EvidenceId): void
+  backToNotebook?(): void
   inspectCollected?(id: EvidenceId): void
   resetProgress?(): void
 }
@@ -34,6 +34,7 @@ export type ArchiveUiActions = {
 export type ArchiveUiState = {
   objective: string
   nearby?: EvidenceRecord
+  nearbyStatue?: StatueInfo
   nearbyGateway?: string
   zone?: string
   progress: number
@@ -48,19 +49,27 @@ export class ArchiveUi {
   private readonly intro: HTMLElement
   private readonly shell: HTMLElement
   private readonly inspection: HTMLElement
+  private readonly inspectionPanel: HTMLElement
+  private readonly inspectionModeBadge: HTMLElement
+  private readonly inspectionSavedPill: HTMLElement
+  private readonly inspectionBody: HTMLElement
+  private readonly backToNotebookBtn: HTMLButtonElement
   private readonly notebook: HTMLElement
   private readonly objectiveEl: HTMLElement
   private readonly promptEl: HTMLElement
   private readonly progressEl: HTMLElement
   private readonly progressBar: HTMLElement
   private readonly modeEl: HTMLElement
+  private readonly settingsControl: HTMLElement
+  private readonly settingsButton: HTMLButtonElement
+  private readonly settingsPanel: HTMLElement
   private readonly qualityLabelEl: HTMLElement
   private readonly muteLabelEl: HTMLElement
   private readonly mapPlayer: HTMLElement
   private readonly characterStatusEl: HTMLElement
-  private activeEvidenceId?: EvidenceId
   private inspectionOpen = false
   private notebookOpen = false
+  private settingsOpen = false
 
   private lastObjective = ''
   private lastProgressKey = ''
@@ -79,23 +88,40 @@ export class ArchiveUi {
     this.intro = this.root.querySelector('.archive-intro')!
     this.shell = this.root.querySelector('.archive-shell')!
     this.inspection = this.root.querySelector('.inspection-modal')!
+    this.inspectionPanel = this.inspection.querySelector('.inspection-panel')!
+    this.inspectionModeBadge = this.inspection.querySelector('.inspection-mode-badge')!
+    this.inspectionSavedPill = this.inspection.querySelector('.inspection-saved-pill')!
+    this.inspectionBody = this.inspection.querySelector('.inspection-body')!
+    this.backToNotebookBtn = this.inspection.querySelector<HTMLButtonElement>('[data-action="back-to-notebook"]')!
     this.notebook = this.root.querySelector('.notebook-drawer')!
     this.objectiveEl = this.root.querySelector('.objective-copy')!
     this.promptEl = this.root.querySelector('.interaction-prompt')!
     this.progressEl = this.root.querySelector('.evidence-progress-copy')!
     this.progressBar = this.root.querySelector('.evidence-progress i')!
     this.modeEl = this.root.querySelector('.mode-label')!
+    this.settingsControl = this.root.querySelector('.settings-control')!
+    this.settingsButton = this.root.querySelector<HTMLButtonElement>('.settings-button')!
+    this.settingsPanel = this.root.querySelector('.settings-panel')!
     this.qualityLabelEl = this.root.querySelector('.quality-label')!
     this.muteLabelEl = this.root.querySelector('.mute-label')!
     this.mapPlayer = this.root.querySelector('.map-player')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
     this.setInert(this.inspection, true)
     this.setInert(this.notebook, true)
+    this.setInert(this.settingsPanel, true)
     this.root.addEventListener('click', event => this.onClick(event))
     this.root.addEventListener('pointerdown', event => event.stopPropagation())
+    document.addEventListener('pointerdown', event => {
+      if (!this.settingsOpen) return
+      const target = event.target as Node | null
+      if (target && !this.settingsControl.contains(target)) {
+        this.closeSettings()
+      }
+    }, true)
   }
 
   get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen }
+  get isSettingsOpen(): boolean { return this.settingsOpen }
 
   private setInert(el: HTMLElement, value: boolean): void {
     if ('inert' in el) (el as HTMLElement & { inert: boolean }).inert = value
@@ -146,13 +172,23 @@ export class ArchiveUi {
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
+  setObjective(objective: string): void {
+    if (this.lastObjective === objective) return
+    this.lastObjective = objective
+    this.objectiveEl.textContent = objective
+  }
+
+  clearPrompt(): void {
+    if (this.lastPromptKey === 'idle') return
+    this.lastPromptKey = 'idle'
+    this.promptEl.classList.remove('is-visible')
+    this.promptEl.innerHTML = '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+  }
+
   sync(state: ArchiveUiState): void {
     if (this.isBlockingInput) return
 
-    if (this.lastObjective !== state.objective) {
-      this.lastObjective = state.objective
-      this.objectiveEl.textContent = state.objective
-    }
+    this.setObjective(state.objective)
 
     this.setProgress(state.progress, state.total)
 
@@ -194,14 +230,18 @@ export class ArchiveUi {
 
     const promptKey = state.nearby
       ? `ev:${state.nearby.id}`
-      : state.nearbyGateway
-        ? `gw:${state.nearbyGateway}`
-        : 'idle'
+      : state.nearbyStatue
+        ? `st:${state.nearbyStatue.id}`
+        : state.nearbyGateway
+          ? `gw:${state.nearbyGateway}`
+          : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
-      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyGateway))
+      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyGateway))
       if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
+      } else if (state.nearbyStatue) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>تمثال ${this.escape(state.nearbyStatue.title)}</b></span>`
       } else if (state.nearbyGateway) {
         this.promptEl.innerHTML = `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
@@ -209,46 +249,166 @@ export class ArchiveUi {
       }
     }
 
-    const collectedKey = state.collected.slice().sort().join(',')
-    if (this.lastCollectedKey !== collectedKey) {
-      this.lastCollectedKey = collectedKey
-      for (const record of EVIDENCE) {
-        const has = state.collected.includes(record.id)
-        const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
-        row?.classList.toggle('is-collected', has)
-        const stateEl = row?.querySelector('.evidence-row-state')
-        if (stateEl) stateEl.textContent = has ? 'مؤرشف' : 'غير مكتشف'
-      }
+    this.setCollected(state.collected)
+  }
+
+  setCollected(collected: EvidenceId[]): void {
+    const collectedKey = collected.slice().sort().join(',')
+    if (this.lastCollectedKey === collectedKey) return
+    this.lastCollectedKey = collectedKey
+    for (const record of EVIDENCE) {
+      const has = collected.includes(record.id)
+      const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
+      row?.classList.toggle('is-collected', has)
+      row?.setAttribute('aria-disabled', String(!has))
+      const stateEl = row?.querySelector('.evidence-row-state')
+      if (stateEl) stateEl.textContent = has ? 'مؤرشف · عرض السجل' : 'غير مكتشف'
     }
   }
 
-  showInspection(record: EvidenceRecord | undefined, collected: boolean): void {
+  private renderTerms(terms: EvidenceTerm[], heading: string): string {
+    const items = terms.map(item => `
+      <div class="edu-term-item">
+        <dt>${this.escape(item.term)}</dt>
+        <dd>${this.escape(item.definition)}</dd>
+      </div>`).join('')
+    return `
+      <section class="edu-section">
+        <h3>${this.escape(heading)}</h3>
+        <dl class="edu-terms">${items}</dl>
+      </section>`
+  }
+
+  showDiscovery(record: EvidenceRecord | undefined): void {
     if (!record) return
-    this.activeEvidenceId = record.id
+    if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'discovery'
+    this.inspectionModeBadge.textContent = 'اكتشاف جديد'
+    this.inspectionSavedPill.textContent = 'تم الحفظ تلقائيًا في الأرشيف'
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
-    this.inspection.querySelector('.inspection-description')!.textContent = record.description
-    this.inspection.querySelector('.inspection-clue')!.textContent = record.clue
-    this.inspection.querySelector('.inspection-fiction')!.textContent = record.fictionalNote
-    const collect = this.inspection.querySelector<HTMLButtonElement>('[data-action="collect-evidence"]')!
-    collect.disabled = collected
-    collect.textContent = collected ? 'تمت أرشفة الدليل' : 'أرشفة هذا الدليل'
+    const d = record.discovery
+    this.inspectionBody.innerHTML = `
+      <p class="inspection-description">${this.escape(d.explanation)}</p>
+      ${this.renderTerms(d.terms, 'تعاريف مبسطة')}
+      <section class="edu-section edu-significance">
+        <h3>الأهمية التاريخية</h3>
+        <p>${this.escape(d.significance)}</p>
+      </section>
+      <section class="edu-section edu-reference">
+        <h3>المرجع في الكتاب المدرسي</h3>
+        <p>${this.escape(d.reference)}</p>
+      </section>
+      <div class="clue-card">
+        <span>التمييز بين التاريخ واللعبة</span>
+        <p class="inspection-fiction">${this.escape(d.fictionalNote)}</p>
+      </div>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+  }
+
+  showArchiveEntry(record: EvidenceRecord | undefined): void {
+    if (!record) return
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'archive'
+    this.inspectionModeBadge.textContent = 'سجل الأرشيف الكامل'
+    this.inspectionSavedPill.textContent = 'محفوظ في الأرشيف التعليمي'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
+    this.inspection.querySelector('.inspection-title')!.textContent = record.title
+    const a = record.archive
+    const detailSections = a.sections.map(sec => `
+      <section class="edu-section edu-detail">
+        <h3>${this.escape(sec.heading)}</h3>
+        <p>${this.escape(sec.body)}</p>
+      </section>`).join('')
+    const limitationBlock = a.textbookLimitation
+      ? `<div class="distinction-item is-scope"><b>حدود تغطية الكتاب المدرسي</b><p>${this.escape(a.textbookLimitation)}</p></div>`
+      : ''
+    this.inspectionBody.innerHTML = `
+      <p class="inspection-description">${this.escape(a.intro)}</p>
+      ${detailSections}
+      ${this.renderTerms(a.terms, 'المصطلحات والمفاهيم الأساسية')}
+      <section class="edu-section edu-significance">
+        <h3>الأهمية التاريخية</h3>
+        <p>${this.escape(a.significance)}</p>
+      </section>
+      <section class="edu-section edu-reference">
+        <h3>المرجع في الكتاب المدرسي</h3>
+        <p>${this.escape(a.reference)}</p>
+      </section>
+      <section class="distinction-block">
+        <h3>التمييز بين حقائق الكتاب المدرسي وعناصر اللعبة</h3>
+        <div class="distinction-item is-fact"><b>حقائق مدعومة بالكتاب المدرسي</b><p>${this.escape(a.textbookFacts)}</p></div>
+        ${limitationBlock}
+        <div class="distinction-item is-fiction"><b>عناصر متخيّلة خاصة باللعبة</b><p>${this.escape(a.fictionalElements)}</p></div>
+      </section>`
+    this.backToNotebookBtn.hidden = false
+    this.inspectionPanel.scrollTop = 0
+  }
+
+  showStatueInfo(statue: StatueInfo | undefined): void {
+    if (!statue) return
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'statue'
+    this.inspectionModeBadge.textContent = statue.subtitle
+    this.inspectionSavedPill.textContent = 'عرض تعليمي · خارج عدّاد الأدلة'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = statue.location
+    this.inspection.querySelector('.inspection-title')!.textContent = statue.title
+    this.inspectionBody.innerHTML = `
+      <section class="edu-section statue-fact-section">
+        <h3>المعلومة التاريخية</h3>
+        <p class="inspection-description">${this.escape(statue.fact)}</p>
+      </section>
+      <section class="edu-section edu-reference">
+        <h3>المرجع في الكتاب المدرسي</h3>
+        <p>${this.escape(statue.reference)}</p>
+      </section>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
   }
 
   closeInspection(): void {
     this.inspectionOpen = false
-    this.activeEvidenceId = undefined
     this.inspection.classList.remove('is-open')
     this.inspection.setAttribute('aria-hidden', 'true')
     this.setInert(this.inspection, true)
   }
 
+  toggleSettings(): boolean {
+    this.settingsOpen = !this.settingsOpen
+    this.setInert(this.settingsPanel, !this.settingsOpen)
+    this.settingsPanel.classList.toggle('is-open', this.settingsOpen)
+    this.settingsPanel.setAttribute('aria-hidden', String(!this.settingsOpen))
+    this.settingsButton.classList.toggle('is-active', this.settingsOpen)
+    this.settingsButton.setAttribute('aria-expanded', String(this.settingsOpen))
+    return this.settingsOpen
+  }
+
+  closeSettings(): void {
+    if (!this.settingsOpen) return
+    this.settingsOpen = false
+    this.setInert(this.settingsPanel, true)
+    this.settingsPanel.classList.remove('is-open')
+    this.settingsPanel.setAttribute('aria-hidden', 'true')
+    this.settingsButton.classList.remove('is-active')
+    this.settingsButton.setAttribute('aria-expanded', 'false')
+  }
+
   toggleNotebook(): boolean {
     if (this.inspectionOpen) this.closeInspection()
+    if (this.settingsOpen) this.closeSettings()
     this.notebookOpen = !this.notebookOpen
     this.setInert(this.notebook, !this.notebookOpen)
     this.notebook.classList.toggle('is-open', this.notebookOpen)
@@ -266,12 +426,17 @@ export class ArchiveUi {
   }
 
   private onClick(event: MouseEvent): void {
-    const target = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')
+    const rawTarget = event.target as HTMLElement
+    if (this.settingsOpen && !this.settingsControl.contains(rawTarget)) {
+      this.closeSettings()
+    }
+    const target = rawTarget.closest<HTMLElement>('[data-action]')
     if (!target) return
     const action = target.dataset.action
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()
     if (action === 'notebook') this.actions.toggleNotebook()
+    if (action === 'settings') this.toggleSettings()
     if (action === 'quality') this.actions.toggleQuality?.()
     if (action === 'mute') this.actions.toggleMute?.()
     if (action === 'close-notebook') {
@@ -279,7 +444,7 @@ export class ArchiveUi {
       else this.actions.closeInspection()
     }
     if (action === 'close-inspection') this.actions.closeInspection()
-    if (action === 'collect-evidence' && this.activeEvidenceId) this.actions.collectEvidence(this.activeEvidenceId)
+    if (action === 'back-to-notebook') this.actions.backToNotebook?.()
     if (action === 'inspect-collected') {
       const id = target.dataset.evidenceId as EvidenceId | undefined
       if (id && target.classList.contains('is-collected')) {
@@ -297,7 +462,7 @@ export class ArchiveUi {
 
   private template(): string {
     const evidenceRows = EVIDENCE.map(record => `
-      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}">
+      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
         <span class="evidence-row-index" dir="ltr">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
         <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
         <span class="evidence-row-state">غير مكتشف</span>
@@ -326,8 +491,14 @@ export class ArchiveUi {
           <div class="header-actions">
             <button class="hud-button" data-action="notebook">دفتر التحقيق <span dir="ltr">N</span></button>
             <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">منظور الشخص الأول</span><span dir="ltr">C</span></button>
-            <button class="hud-button quality-chip" data-action="quality"><span class="quality-label">الدقة: متوسطة</span></button>
-            <button class="hud-button mute-chip" data-action="mute"><span class="mute-label">الصوت: مفعل</span></button>
+            <div class="settings-control">
+              <button type="button" class="hud-button settings-button" data-action="settings" aria-label="الإعدادات" aria-expanded="false" aria-haspopup="true"><span class="settings-gear" aria-hidden="true">⚙</span></button>
+              <div class="settings-panel" aria-hidden="true">
+                <div class="settings-head">الإعدادات</div>
+                <button type="button" class="hud-button quality-chip" data-action="quality"><span class="quality-label">الدقة: متوسطة</span></button>
+                <button type="button" class="hud-button mute-chip" data-action="mute"><span class="mute-label">الصوت: مفعل</span></button>
+              </div>
+            </div>
           </div>
         </header>
         <section class="objective-card">
@@ -355,19 +526,24 @@ export class ArchiveUi {
         <div class="touch" aria-hidden="true"><div class="touch-stick"><i></i></div><button data-touch="jump">قفز</button><button data-touch="dash">فحص</button></div>
       </div>
       <section class="inspection-modal" aria-hidden="true">
-        <div class="inspection-panel">
+        <div class="inspection-panel" data-mode="discovery">
           <button class="overlay-close" data-action="close-inspection" aria-label="إغلاق الفحص">×</button>
+          <div class="inspection-mode-bar">
+            <span class="inspection-mode-badge">اكتشاف جديد</span>
+            <span class="inspection-saved-pill">تم الحفظ تلقائيًا في الأرشيف</span>
+          </div>
           <div class="inspection-kicker">منصة الأدلة المركزية</div>
           <h2 class="inspection-title">السجل الناقص</h2>
-          <p class="inspection-description"></p>
-          <div class="clue-card"><span>ملاحظة ميدانية</span><p class="inspection-clue"></p></div>
-          <p class="inspection-fiction"></p>
-          <div class="inspection-actions"><button class="collect-button" data-action="collect-evidence">أرشفة هذا الدليل</button><button class="quiet-button" data-action="close-inspection">العودة إلى القاعة <span dir="ltr">Esc</span></button></div>
+          <div class="inspection-body"></div>
+          <div class="inspection-actions">
+            <button type="button" class="quiet-button back-to-notebook-button" data-action="back-to-notebook" hidden>العودة إلى دفتر التحقيق</button>
+            <button type="button" class="quiet-button" data-action="close-inspection">العودة إلى القاعة <span dir="ltr">Esc</span></button>
+          </div>
         </div>
       </section>
       <aside class="notebook-drawer" aria-hidden="true">
         <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>مدخل الأرشيف <span dir="ltr">01</span></h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
-        <p class="notebook-lede">سجل عمل متخيّل. قد تفسّر القرائن الثلاث سبب إزالة السطر الأخير من لوح الأرشيف.</p>
+        <p class="notebook-lede">سجل الأرشيف التعليمي. تُحفظ الأدلة تلقائيًا عند جمعها؛ اختر أي دليل مؤرشف لعرض شرحه الكامل ومراجعه من الكتاب المدرسي.</p>
         <div class="notebook-list">${evidenceRows}</div>
         <div class="notebook-footer"><b>الفصول القادمة</b><span>الأرض · الاقتصاد · المملكة</span><small>تبقى البوابات المختومة مقفلة في هذه المرحلة الأولى.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة بدء التحقيق</button></div>
       </aside>`

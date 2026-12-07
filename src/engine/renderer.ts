@@ -13,13 +13,13 @@ type Preset = {
   shadowMap: number
   bloom: boolean
   antialias: boolean
-  statueTextureSize: 1024 | 2048
+  maxModelTextureSize: 1024 | 2048
 }
 
 export const QUALITY_PRESETS: Record<Quality, Preset> = {
-  low: { pixelRatio: 1, shadows: false, shadowMap: 512, bloom: false, antialias: false, statueTextureSize: 1024 },
-  medium: { pixelRatio: 1.25, shadows: true, shadowMap: 1024, bloom: false, antialias: true, statueTextureSize: 1024 },
-  high: { pixelRatio: 1.75, shadows: true, shadowMap: 2048, bloom: true, antialias: true, statueTextureSize: 2048 },
+  low: { pixelRatio: 1, shadows: false, shadowMap: 512, bloom: false, antialias: false, maxModelTextureSize: 1024 },
+  medium: { pixelRatio: 1.25, shadows: true, shadowMap: 1024, bloom: false, antialias: true, maxModelTextureSize: 1024 },
+  high: { pixelRatio: 1.75, shadows: true, shadowMap: 2048, bloom: true, antialias: true, maxModelTextureSize: 2048 },
 }
 
 type ProbeInfo = {
@@ -133,8 +133,8 @@ export class Renderer {
     return this.preset.shadowMap
   }
 
-  get statueTextureSize(): 1024 | 2048 {
-    return this.preset.statueTextureSize
+  get maxModelTextureSize(): 1024 | 2048 {
+    return this.preset.maxModelTextureSize
   }
 
   invalidateShadows(): void {

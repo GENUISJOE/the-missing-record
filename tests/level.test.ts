@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
-import { AMENHOTEP_STATUE_HEIGHT, ArchiveScene, PLAYER_COLLISION_RADIUS, STATUE_COURT_YAW, normalizeStatueTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
+import { ArchiveScene, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
+import { getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ISLANDS, planStones, rng } from '../src/game/world'
@@ -142,15 +143,27 @@ describe('ArchiveScene solid environment collisions', () => {
     walkSteps(1, 0, 90, { sprint: true, jump: true })
     expect(player.position.x).toBeLessThanOrEqual(12.7 - 0.725 - PLAYER_COLLISION_RADIUS + 0.01)
 
-    // 3. Statue A (-12.2, 1.4, parallel facing +X central hall)
-    player.position.x = -9.0; player.position.z = 1.4
+    // 3. Left-side Hatshepsut plinth (-11.4, 2.2) & Thutmose III plinth (-11.4, -6.8)
+    player.position.x = -9.0; player.position.z = 2.2
     walkSteps(-1, 0, 90)
-    expect(player.position.x).toBeGreaterThanOrEqual(-12.2 + 1.32 + PLAYER_COLLISION_RADIUS - 0.001)
+    expect(player.position.x).toBeGreaterThanOrEqual(-11.4 + 1.15 + PLAYER_COLLISION_RADIUS - 0.01)
 
-    // 4. Statue B (-12.2, -7.2, parallel facing +X central hall)
-    player.position.x = -9.0; player.position.z = -7.2
+    player.position.x = -9.0; player.position.z = -6.8
     walkSteps(-1, 0, 90)
-    expect(player.position.x).toBeGreaterThan(-10.7)
+    expect(player.position.x).toBeGreaterThanOrEqual(-11.4 + 1.15 + PLAYER_COLLISION_RADIUS - 0.01)
+
+    // 4. Right-side Senusret III plinth (10.2, 2.2), Narmer Palette plinth (10.2, -2.3), & Horemheb plinth (10.2, -6.8)
+    player.position.x = 7.8; player.position.z = 2.2
+    walkSteps(1, 0, 90)
+    expect(player.position.x).toBeLessThanOrEqual(10.2 - 1.375 - PLAYER_COLLISION_RADIUS + 0.01)
+
+    player.position.x = 8.4; player.position.z = -2.3
+    walkSteps(1, 0, 90)
+    expect(player.position.x).toBeLessThanOrEqual(10.2 - 0.48 - PLAYER_COLLISION_RADIUS + 0.01)
+
+    player.position.x = 7.8; player.position.z = -6.8
+    walkSteps(1, 0, 90)
+    expect(player.position.x).toBeLessThanOrEqual(10.2 - 1.275 - PLAYER_COLLISION_RADIUS + 0.01)
 
     // 5. Open Statue Court passage (rails removed) and nearby column (-12.7, 4.9)
     player.position.x = -11.0; player.position.z = 7.0
@@ -160,11 +173,7 @@ describe('ArchiveScene solid environment collisions', () => {
     walkSteps(0, 1, 90)
     expect(player.position.z).toBeGreaterThanOrEqual(4.9 + 0.725 + PLAYER_COLLISION_RADIUS - 0.01)
 
-    // 6. Artifact display stands (10.6, -2.5) and (15.5, -2.5)
-    player.position.x = 10.6; player.position.z = 0.0
-    walkSteps(0, 1, 90)
-    expect(player.position.z).toBeGreaterThanOrEqual(-2.5 + 1.4 + PLAYER_COLLISION_RADIUS - 0.01)
-
+    // 6. Farther East Gallery artifact display stand (15.5, -2.5) remains solid while removed stand (10.6) is open
     player.position.x = 18.0; player.position.z = -2.5
     walkSteps(-1, 0, 90)
     expect(player.position.x).toBeGreaterThanOrEqual(15.5 + 1.4 + PLAYER_COLLISION_RADIUS - 0.01)
@@ -205,7 +214,7 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.getNearbyEvidence()?.id).toBe('record-fragment')
 
     player.position.x = -9.8; player.position.z = 1.2
-    expect(scene.getNearbyEvidence()?.id).toBe('royal-seal')
+    expect(scene.getNearbyEvidence()?.id).toBe('stone-palette-fragment')
 
     player.position.x = 20.9; player.position.z = -2.4
     expect(scene.getNearbyEvidence()?.id).toBe('missing-cartouche')
@@ -251,71 +260,69 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(player.position.z).toBeLessThanOrEqual(13.101)
   })
 
-  it('grounds distinct bronze, gold, and lapis Egyptian vessels flush on both East Gallery basalt pedestals without handle overlap', () => {
+  it('removes the closer 10.6 vessel stand while grounding bronze, gold, and lapis vessels flush on the preserved 15.5 East Gallery stand', () => {
     const { scene } = createTestScene()
     scene.scene.updateMatrixWorld(true)
 
+    expect(VESSEL_STAND_POSITIONS).toEqual([{ x: 15.5, z: -2.5 }])
+    expect(scene.scene.getObjectByName('East gallery artifact stand 10.6')).toBeUndefined()
+
     const basaltTopY = 1.55
-    let totalTrianglesAllSix = 0
+    const standX = 15.5
+    const stand = scene.scene.getObjectByName(`East gallery artifact stand ${standX}`)
+    expect(stand).toBeDefined()
 
-    for (const standX of [10.6, 15.5]) {
-      const stand = scene.scene.getObjectByName(`East gallery artifact stand ${standX}`)
-      expect(stand).toBeDefined()
+    const bronze = stand!.getObjectByName('Bronze amphora vessel')
+    const gold = stand!.getObjectByName('Gold unguent jar')
+    const lapis = stand!.getObjectByName('Lapis stone vessel')
+    expect(bronze).toBeDefined()
+    expect(gold).toBeDefined()
+    expect(lapis).toBeDefined()
 
-      const bronze = stand!.getObjectByName('Bronze amphora vessel')
-      const gold = stand!.getObjectByName('Gold unguent jar')
-      const lapis = stand!.getObjectByName('Lapis stone vessel')
-      expect(bronze).toBeDefined()
-      expect(gold).toBeDefined()
-      expect(lapis).toBeDefined()
+    const vesselBounds = [bronze!, gold!, lapis!].map((v) => {
+      const box = new THREE.Box3().setFromObject(v)
+      expect(box.min.y).toBeCloseTo(basaltTopY, 4)
+      expect(box.min.x).toBeGreaterThanOrEqual(standX - 0.7)
+      expect(box.max.x).toBeLessThanOrEqual(standX + 0.7)
+      expect(box.min.z).toBeGreaterThanOrEqual(-2.5 - 0.45)
+      expect(box.max.z).toBeLessThanOrEqual(-2.5 + 0.45)
+      return box
+    })
 
-      const vesselBounds = [bronze!, gold!, lapis!].map((v) => {
-        const box = new THREE.Box3().setFromObject(v)
-        expect(box.min.y).toBeCloseTo(basaltTopY, 4)
-        expect(box.min.x).toBeGreaterThanOrEqual(standX - 0.7)
-        expect(box.max.x).toBeLessThanOrEqual(standX + 0.7)
-        expect(box.min.z).toBeGreaterThanOrEqual(-2.5 - 0.45)
-        expect(box.max.z).toBeLessThanOrEqual(-2.5 + 0.45)
-        return box
-      })
+    // Distinct silhouettes and heights (bronze amphora > gold unguent jar > lapis stone jar)
+    const heights = vesselBounds.map((b) => b.max.y - b.min.y)
+    expect(heights[0]).toBeGreaterThan(heights[1] + 0.25)
+    expect(heights[1]).toBeGreaterThan(heights[2])
 
-      // Distinct silhouettes and heights (bronze amphora > gold unguent jar > lapis stone jar)
-      const heights = vesselBounds.map((b) => b.max.y - b.min.y)
-      expect(heights[0]).toBeGreaterThan(heights[1] + 0.25)
-      expect(heights[1]).toBeGreaterThan(heights[2])
-
-      // Verify bronze amphora handles and vessel bodies have zero triangle overlap and real 3D clearance
-      for (const [a, b] of [
-        [bronze!, gold!],
-        [bronze!, lapis!],
-        [gold!, lapis!],
-      ] as const) {
-        const clearance = measureMinTriangleClearance(a, b)
-        expect(clearance.overlappingTriBoxes).toBe(0)
-        expect(clearance.minDistance).toBeGreaterThan(0.05)
-      }
-
-      const countStats = (root: THREE.Object3D) => {
-        let verts = 0
-        let tris = 0
-        root.traverse((obj) => {
-          const mesh = obj as THREE.Mesh
-          if (!mesh.isMesh) return
-          const pos = mesh.geometry.attributes.position
-          verts += pos.count
-          tris += (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
-        })
-        return { verts, tris }
-      }
-
-      const bStats = countStats(bronze!)
-      const gStats = countStats(gold!)
-      const lStats = countStats(lapis!)
-      expect(new Set([bStats.verts, gStats.verts, lStats.verts]).size).toBe(3)
-      totalTrianglesAllSix += bStats.tris + gStats.tris + lStats.tris
+    // Verify bronze amphora handles and vessel bodies have zero triangle overlap and real 3D clearance
+    for (const [a, b] of [
+      [bronze!, gold!],
+      [bronze!, lapis!],
+      [gold!, lapis!],
+    ] as const) {
+      const clearance = measureMinTriangleClearance(a, b)
+      expect(clearance.overlappingTriBoxes).toBe(0)
+      expect(clearance.minDistance).toBeGreaterThan(0.05)
     }
 
-    expect(totalTrianglesAllSix).toBeLessThan(20000)
+    const countStats = (root: THREE.Object3D) => {
+      let verts = 0
+      let tris = 0
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh) return
+        const pos = mesh.geometry.attributes.position
+        verts += pos.count
+        tris += (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
+      })
+      return { verts, tris }
+    }
+
+    const bStats = countStats(bronze!)
+    const gStats = countStats(gold!)
+    const lStats = countStats(lapis!)
+    expect(new Set([bStats.verts, gStats.verts, lStats.verts]).size).toBe(3)
+    expect(bStats.tris + gStats.tris + lStats.tris).toBeLessThan(10000)
   })
 
   it('builds four grounded Egyptian standing torches with bronze braziers, multi-tongue curved fire, updated colliders, and flicker animation', () => {
@@ -412,6 +419,87 @@ describe('ArchiveScene solid environment collisions', () => {
       }
     }
   })
+
+  it('displays a grounded multi-material stone palette fragment in Statue Court instead of the old royal seal', () => {
+    const { scene } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+
+    const plinth = scene.scene.getObjectByName('Stone palette fragment plinth')
+    const display = scene.scene.getObjectByName('Stone palette fragment display')
+    expect(plinth).toBeDefined()
+    expect(display).toBeDefined()
+
+    const plinthBounds = new THREE.Box3().setFromObject(plinth!)
+    expect(plinthBounds.min.y).toBeCloseTo(-0.06, 2)
+    expect(plinthBounds.max.y).toBeCloseTo(1.2, 2)
+
+    const displayBounds = new THREE.Box3().setFromObject(display!)
+    expect(displayBounds.min.y).toBeGreaterThanOrEqual(1.19)
+    expect(displayBounds.max.y).toBeGreaterThan(1.65)
+    expect(displayBounds.max.y).toBeLessThan(1.88)
+
+    const materialIds = new Set<string>()
+    let meshCount = 0
+    display!.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      meshCount += 1
+      if (!Array.isArray(mesh.material)) materialIds.add(mesh.material.uuid)
+    })
+    expect(meshCount).toBeGreaterThanOrEqual(3)
+    expect(materialIds.size).toBeGreaterThanOrEqual(3)
+  })
+
+  it('displays a grounded carved stone cartouche tablet directly beneath the missing-cartouche indicator with a visible gap', () => {
+    const { scene, player, walkSteps } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+
+    const plinth = scene.scene.getObjectByName('Missing cartouche plinth')
+    const display = scene.scene.getObjectByName('Missing cartouche display')
+    const marker = scene.scene.getObjectByName('Evidence marker: الخرطوش المفقود')
+    expect(plinth).toBeDefined()
+    expect(display).toBeDefined()
+    expect(marker).toBeDefined()
+
+    const plinthBounds = new THREE.Box3().setFromObject(plinth!)
+    expect(plinthBounds.min.y).toBeCloseTo(-0.06, 2)
+    expect(plinthBounds.max.y).toBeCloseTo(1.2, 2)
+
+    const displayBounds = new THREE.Box3().setFromObject(display!)
+    expect(displayBounds.min.y).toBeGreaterThanOrEqual(1.19)
+    expect(displayBounds.max.y).toBeGreaterThan(1.85)
+    expect(displayBounds.max.y).toBeLessThan(1.98)
+
+    const markerBounds = new THREE.Box3().setFromObject(marker!)
+    const displayCenter = displayBounds.getCenter(new THREE.Vector3())
+    const markerCenter = markerBounds.getCenter(new THREE.Vector3())
+    expect(markerCenter.x).toBeCloseTo(displayCenter.x, 1)
+    expect(markerCenter.z).toBeCloseTo(displayCenter.z, 1)
+    expect(markerBounds.min.y - displayBounds.max.y).toBeGreaterThan(0.12)
+
+    const materialIds = new Set<string>()
+    let meshCount = 0
+    display!.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      meshCount += 1
+      if (!Array.isArray(mesh.material)) materialIds.add(mesh.material.uuid)
+    })
+    expect(meshCount).toBeGreaterThanOrEqual(4)
+    expect(materialIds.size).toBeGreaterThanOrEqual(4)
+
+    // Walking toward the cartouche plinth stops cleanly at the solid pedestal within interaction range
+    player.position.x = 18.5
+    player.position.y = 0
+    player.position.z = -2.4
+    walkSteps(1, 0, 90)
+    expect(player.position.x).toBeLessThan(20.9)
+    expect(scene.getNearbyEvidence()?.id).toBe('missing-cartouche')
+
+    expect(marker!.visible).toBe(true)
+    expect(scene.collectEvidence('missing-cartouche')).toBe(true)
+    expect(marker!.visible).toBe(false)
+  })
 })
 
 describe('Arabic localization & RTL audit', () => {
@@ -451,11 +539,22 @@ describe('Arabic localization & RTL audit', () => {
 
     expect(scene.getObjective()).toContain('السجل الناقص')
     expect(scene.collectEvidence('record-fragment')).toBe(true)
-    expect(scene.getObjective()).toContain('ساحة التماثيل')
-    expect(scene.collectEvidence('royal-seal')).toBe(true)
+    expect(scene.getObjective()).toContain('الجناح الغربي')
+    expect(scene.getObjective()).toContain('الجزء المفقود من اللوحة الحجرية')
+    expect(scene.getObjective()).not.toContain('الختم الملكي المنقول')
+    expect(scene.collectEvidence('stone-palette-fragment')).toBe(true)
     expect(scene.getObjective()).toContain('النقوش الهيروغليفية')
     expect(scene.collectEvidence('missing-cartouche')).toBe(true)
     expect(scene.getObjective()).toContain('ثلاث بوابات مختومة')
+
+    const paletteRecord = scene.getEvidence('stone-palette-fragment')
+    expect(paletteRecord?.title).toBe('الجزء المفقود من اللوحة الحجرية')
+    expect(paletteRecord?.description).toContain('صلاية الملك نعرمر')
+    expect(paletteRecord?.fictionalNote).toBe(
+      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+    )
+    expect(paletteRecord?.clue).toContain('صلاية الملك نعرمر')
+    expect(scene.getEvidence('royal-seal' as never)).toBeUndefined()
   })
 
   it('renders RTL Arabic UI templates with LTR isolation on keycaps and no leaked English copy', async () => {
@@ -465,10 +564,28 @@ describe('Arabic localization & RTL audit', () => {
     expect(tpl).toContain('السجل المفقود')
     expect(tpl).toContain('دخول قاعة الأرشيف')
     expect(tpl).toContain('دفتر التحقيق')
+    expect(tpl).toContain('الجزء المفقود من اللوحة الحجرية')
+    expect(tpl).not.toContain('الختم الملكي المنقول')
+    expect(tpl).not.toContain('data-action="collect-evidence"')
+    expect(tpl).not.toContain('أرشفة هذا الدليل')
+    expect(tpl).toContain('data-action="back-to-notebook"')
+    expect(tpl).toContain('class="inspection-body"')
     expect(tpl).toContain('<div class="map-viewport" dir="ltr">')
     expect(tpl).toContain('<span dir="ltr">WASD</span>')
     expect(tpl).toContain('<span dir="ltr">Esc</span>')
     expect(tpl).toContain('العودة إلى القاعة')
+    expect(tpl).toContain('data-action="settings"')
+    expect(tpl).toContain('⚙')
+    expect(tpl).toContain('class="settings-panel"')
+    expect(tpl).toContain('data-action="quality"')
+    expect(tpl).toContain('data-action="mute"')
+
+    const headerActionsMatch = tpl.match(/<div class="header-actions">([\s\S]*?)<\/div>\s*<\/header>/)
+    expect(headerActionsMatch).toBeTruthy()
+    const headerActionsHtml = headerActionsMatch![1]
+    const beforeSettingsControl = headerActionsHtml.split('<div class="settings-control">')[0]
+    expect(beforeSettingsControl).not.toContain('quality-chip')
+    expect(beforeSettingsControl).not.toContain('mute-chip')
 
     const visibleText = tpl
       .replace(/<[^>]+>/g, ' ')
@@ -478,15 +595,244 @@ describe('Arabic localization & RTL audit', () => {
   })
 })
 
+describe('Educational Collectibles & Archive content and collection behavior', () => {
+  const prevDocument = globalThis.document
+
+  beforeAll(() => {
+    ;(globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 128,
+        height: 128,
+        getContext: () => ({
+          createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          putImageData: () => {},
+        }),
+      }),
+    }
+  })
+
+  afterAll(() => {
+    ;(globalThis as unknown as { document: unknown }).document = prevDocument
+  })
+
+  it('does not auto-collect on proximity alone and collects once on deliberate interaction', () => {
+    let interactQueued = false
+    const input = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: (action: string) => {
+        if (action === 'interact' && interactQueued) {
+          interactQueued = false
+          return true
+        }
+        return false
+      },
+      takeLook: () => ({ x: 0, y: 0 }),
+    } as unknown as Input
+    const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
+    const scene = new ArchiveScene(renderer, input, { initialCollected: [] })
+
+    const player = (scene as unknown as { player: THREE.Object3D }).player
+    for (const record of EVIDENCE) {
+      player.position.set(record.position.x, 0, record.position.z + 1.8)
+      const countBefore = scene.progressCount
+      expect(scene.getNearbyEvidence()?.id).toBe(record.id)
+      expect(scene.consumeInteraction()).toBeUndefined()
+      expect(scene.progressCount).toBe(countBefore)
+
+      interactQueued = true
+      const interacted = scene.consumeInteraction()
+      expect(interacted?.id).toBe(record.id)
+      expect(scene.collectEvidence(interacted!.id)).toBe(true)
+      expect(scene.collectEvidence(interacted!.id)).toBe(false)
+      expect(scene.progressCount).toBe(countBefore + 1)
+      expect(scene.getNearbyEvidence()?.id).not.toBe(record.id)
+    }
+
+    expect(scene.collectedIds).toHaveLength(3)
+  })
+
+  it('matches approved textbook facts, terminology, references, and fictional distinctions for all 3 items', () => {
+    expect(EVIDENCE).toHaveLength(3)
+
+    const recordFragment = EVIDENCE.find(item => item.id === 'record-fragment')!
+    expect(recordFragment.discovery.explanation).toContain('مثالين مهمين على مصادر دراسة التاريخ المكتوبة إلى جانب مصادر أخرى')
+    expect(recordFragment.discovery.explanation).not.toContain('بطريقتين مختلفتين')
+    expect(recordFragment.discovery.explanation).toContain('بوصفه نقشًا غائرًا')
+    expect(recordFragment.discovery.explanation).toContain('بردية إيبرس')
+    expect(recordFragment.discovery.reference).toContain('ص 15–17')
+    expect(recordFragment.archive.sections).toHaveLength(2)
+    expect(recordFragment.archive.sections[0].body).toContain('مثالًا على النقش الغائر')
+    expect(recordFragment.archive.sections[1].body).toContain('بردية إيبرس')
+    expect(recordFragment.archive.terms.find(t => t.term === 'حجر رشيد')?.definition).toContain('مثال لنقش غائر')
+    expect(recordFragment.archive.textbookFacts).toContain('مثالًا على النقش الغائر')
+
+    const cartouche = EVIDENCE.find(item => item.id === 'missing-cartouche')!
+    expect(cartouche.discovery.explanation).toContain('نقشًا غائرًا مثل حجر رشيد')
+    expect(cartouche.discovery.fictionalNote).toContain('لا تشرح مصطلح «الخرطوش»')
+    expect(cartouche.discovery.reference).toContain('ص 16')
+    expect(cartouche.archive.intro).toContain('نموذجًا لنقش غائر')
+    expect(cartouche.archive.terms.find(t => t.term === 'النقش الغائر')).toBeDefined()
+    expect(cartouche.archive.textbookFacts).toContain('بوصفه نقشًا غائرًا')
+    expect(cartouche.archive.textbookLimitation).toContain('لا تتضمن صفحات الكتاب المدرسي المستشهد بها تعريفًا لمصطلح «الخرطوش»')
+
+    const palette = EVIDENCE.find(item => item.id === 'stone-palette-fragment')!
+    expect(palette.discovery.explanation).toContain('وبنى مدينة منف المعروفة بالقلعة البيضاء')
+    expect(palette.discovery.explanation).not.toContain('أصبحت مركزًا سياسيًا مهمًا')
+    expect(palette.discovery.explanation).not.toContain('عاصمة')
+    expect(palette.discovery.reference).toContain('ص 16')
+    expect(palette.discovery.reference).toContain('ص 33–34')
+    expect(palette.discovery.fictionalNote).toBe(
+      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+    )
+    expect(palette.archive.sections).toHaveLength(3)
+    expect(palette.archive.sections[1].body).toContain('وبنى مدينة منف المعروفة بالقلعة البيضاء')
+    expect(palette.archive.sections[1].body).not.toContain('أصبحت مركزًا سياسيًا مهمًا')
+    expect(palette.archive.textbookFacts).toContain('وبنى مدينة منف المعروفة بالقلعة البيضاء')
+    expect(palette.archive.fictionalElements).toContain(
+      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+    )
+
+    for (const item of EVIDENCE) {
+      expect(item.discovery.explanation).not.toBe(item.archive.intro)
+      const valuesText = [
+        item.discovery.explanation,
+        item.discovery.significance,
+        item.discovery.reference,
+        item.discovery.fictionalNote,
+        ...item.discovery.terms.flatMap(t => [t.term, t.definition]),
+        item.archive.intro,
+        item.archive.significance,
+        item.archive.reference,
+        item.archive.textbookFacts,
+        item.archive.textbookLimitation ?? '',
+        item.archive.fictionalElements,
+        ...item.archive.sections.flatMap(s => [s.heading, s.body]),
+        ...item.archive.terms.flatMap(t => [t.term, t.definition]),
+      ].join(' ')
+      expect(valuesText).not.toMatch(/[A-Za-z]/)
+    }
+  })
+
+  it('positions four royal statues symmetrically (left Hatshepsut/Thutmose III, right Senusret III/Horemheb) with centered Narmer Palette and exact Grade 10 historical panels', () => {
+    let interactQueued = false
+    const input = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: (action: string) => {
+        if (action === 'interact' && interactQueued) {
+          interactQueued = false
+          return true
+        }
+        return false
+      },
+      takeLook: () => ({ x: 0, y: 0 }),
+    } as unknown as Input
+    const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
+    const scene = new ArchiveScene(renderer, input, { initialCollected: [] })
+    const player = (scene as unknown as { player: THREE.Object3D }).player
+
+    expect(STATUE_PLACEMENTS).toHaveLength(4)
+
+    const leftStatues = STATUE_PLACEMENTS.filter((s) => s.side === 'left')
+    const rightStatues = STATUE_PLACEMENTS.filter((s) => s.side === 'right')
+    expect(leftStatues.map((s) => s.id)).toEqual(['hatshepsut', 'thutmose-iii'])
+    expect(rightStatues.map((s) => s.id)).toEqual(['senusret-iii', 'horemheb'])
+
+    // Verify player-approach left/right symmetry and orientation facing inward into the central hall
+    for (const s of leftStatues) {
+      expect(s.x).toBeLessThan(0)
+      expect(s.yaw).toBeCloseTo(-Math.PI / 2, 5)
+    }
+    for (const s of rightStatues) {
+      expect(s.x).toBeGreaterThan(0)
+      expect(s.yaw).toBeCloseTo(Math.PI / 2, 5)
+    }
+
+    // Verify Narmer Palette display is centered cleanly between Senusret III and Horemheb on the right side
+    const senusret = STATUE_PLACEMENTS.find((s) => s.id === 'senusret-iii')!
+    const horemheb = STATUE_PLACEMENTS.find((s) => s.id === 'horemheb')!
+    expect(NARMER_PALETTE_DISPLAY.x).toBe(senusret.x)
+    expect(NARMER_PALETTE_DISPLAY.x).toBe(horemheb.x)
+    expect(NARMER_PALETTE_DISPLAY.z).toBeCloseTo((senusret.z + horemheb.z) * 0.5, 5)
+
+    // Interacting with each of the 4 statues yields its unique textbook panel without touching 0/3 collectible progress
+    for (const placement of STATUE_PLACEMENTS) {
+      const approachX = placement.side === 'left' ? placement.x + 1.8 : placement.x - 1.8
+      player.position.set(approachX, 0, placement.z)
+      expect(scene.getNearbyStatue()?.id).toBe(placement.id)
+      expect(scene.getNearbyInteractable()?.kind).toBe('statue')
+      interactQueued = true
+      const interaction = scene.consumeInteractable()
+      expect(interaction?.kind).toBe('statue')
+      if (interaction?.kind === 'statue') {
+        expect(interaction.statue).toEqual(STATUE_INFOS[placement.id])
+      }
+      expect(scene.progressCount).toBe(0)
+      expect(scene.collectedIds).toEqual([])
+    }
+
+    // Standing beside the non-collectible Narmer Palette display does NOT trigger any collectible
+    player.position.set(NARMER_PALETTE_DISPLAY.x - 1.2, 0, NARMER_PALETTE_DISPLAY.z)
+    expect(scene.getNearbyEvidence()).toBeUndefined()
+    expect(scene.progressCount).toBe(0)
+
+    // Near Stone Palette Fragment pedestal -> collectible still takes priority and collects cleanly
+    player.position.set(-10.0, 0, -0.45)
+    const paletteTarget = scene.getNearbyInteractable()
+    expect(paletteTarget?.kind).toBe('evidence')
+    if (paletteTarget?.kind === 'evidence') {
+      expect(paletteTarget.record.id).toBe('stone-palette-fragment')
+    }
+
+    // Verify exact Grade 10 textbook content and citations for all four rulers
+    expect(STATUE_INFOS['senusret-iii'].title).toBe('الملك سنوسرت الثالث')
+    expect(STATUE_INFOS['senusret-iii'].fact).toBe(
+      'عمل الملك سنوسرت الثالث على تنظيم إدارة الأقاليم والقضاء على نفوذ حكامها؛ فألغى توريث منصب حاكم الإقليم، وأنشأ نظامًا يجعل الأقاليم خاضعة لسلطته.',
+    )
+    expect(STATUE_INFOS['senusret-iii'].reference).toContain('ص 64')
+
+    expect(STATUE_INFOS['thutmose-iii'].title).toBe('الملك تحتمس الثالث')
+    expect(STATUE_INFOS['thutmose-iii'].fact).toBe(
+      'نجح الملك تحتمس الثالث في تكوين إمبراطورية مصرية واسعة، وقاد أهم المعارك في معركة مجدو عام 1479 ق.م ضد حلفاء أمراء سوريا بقيادة أمير قادش.',
+    )
+    expect(STATUE_INFOS['thutmose-iii'].reference).toContain('ص 37')
+
+    expect(STATUE_INFOS.horemheb.title).toBe('الملك حورمحب')
+    expect(STATUE_INFOS.horemheb.fact).toBe(
+      'أصدر الملك حورمحب القوانين والتشريعات لتحقيق الاستقرار الداخلي والقضاء على الفوضى التي حدثت بعد ثورة أخناتون، فأعاد للبلاد أمنها واستقرارها.',
+    )
+    expect(STATUE_INFOS.horemheb.reference).toContain('ص 38')
+
+    expect(STATUE_INFOS.hatshepsut.title).toBe('الملكة حتشبسوت')
+    expect(STATUE_INFOS.hatshepsut.fact).toBe(
+      'قامت الملكة حتشبسوت بنشاط تجاري واسع، حيث أرسلت رحلات تجارية إلى بلاد بونت.',
+    )
+    expect(STATUE_INFOS.hatshepsut.reference).toContain('ص 37')
+
+    for (const info of Object.values(STATUE_INFOS)) {
+      const joined = `${info.title} ${info.subtitle} ${info.location} ${info.fact} ${info.reference}`
+      expect(joined).not.toMatch(/[A-Za-z]/)
+      expect(joined).not.toContain('أمنحتب الثالث')
+    }
+  })
+})
+
 type Rect2D = { minX: number; maxX: number; minZ: number; maxZ: number }
 type Point2D = readonly [number, number]
 
-async function buildTextureStrippedGlb(gltfUrl: URL, binUrl: URL): Promise<ArrayBuffer> {
+async function buildTextureStrippedGlbFromBinary(glbUrl: URL): Promise<ArrayBuffer> {
   const fsModuleId: string = 'node:fs'
   const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
-    readFileSync(fileUrl: URL, encoding?: 'utf8'): string | Uint8Array
+    readFileSync(fileUrl: URL): Uint8Array
   }
-  const gltfJson = JSON.parse(fs.readFileSync(gltfUrl, 'utf8') as string) as {
+  const rawBytes = fs.readFileSync(glbUrl)
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+  const jsonLen = view.getUint32(12, true)
+  const jsonText = new TextDecoder().decode(rawBytes.subarray(20, 20 + jsonLen))
+  const gltfJson = JSON.parse(jsonText) as {
     images?: unknown
     textures?: unknown
     samplers?: unknown
@@ -499,15 +845,12 @@ async function buildTextureStrippedGlb(gltfUrl: URL, binUrl: URL): Promise<Array
         metallicRoughnessTexture?: unknown
       }
     }>
-    buffers: Array<{ uri?: string }>
   }
-  const binRaw = fs.readFileSync(binUrl) as Uint8Array
 
-  const stripped = structuredClone(gltfJson)
-  delete stripped.images
-  delete stripped.textures
-  delete stripped.samplers
-  for (const mat of stripped.materials ?? []) {
+  delete gltfJson.images
+  delete gltfJson.textures
+  delete gltfJson.samplers
+  for (const mat of gltfJson.materials ?? []) {
     delete mat.normalTexture
     delete mat.occlusionTexture
     delete mat.emissiveTexture
@@ -516,31 +859,24 @@ async function buildTextureStrippedGlb(gltfUrl: URL, binUrl: URL): Promise<Array
       delete mat.pbrMetallicRoughness.metallicRoughnessTexture
     }
   }
-  delete stripped.buffers[0].uri
 
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(stripped))
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltfJson))
   const jsonPad = (4 - (jsonBytes.length % 4)) % 4
   const jsonChunk = new Uint8Array(jsonBytes.length + jsonPad)
   jsonChunk.fill(0x20)
   jsonChunk.set(jsonBytes, 0)
 
-  const binPad = (4 - (binRaw.byteLength % 4)) % 4
-  const binChunk = new Uint8Array(binRaw.byteLength + binPad)
-  binChunk.set(binRaw, 0)
-
-  const totalLength = 12 + 8 + jsonChunk.length + 8 + binChunk.length
+  const binChunkSlice = rawBytes.subarray(20 + jsonLen)
+  const totalLength = 12 + 8 + jsonChunk.length + binChunkSlice.length
   const glb = new Uint8Array(totalLength)
-  const view = new DataView(glb.buffer)
-  view.setUint32(0, 0x46546c67, true)
-  view.setUint32(4, 2, true)
-  view.setUint32(8, totalLength, true)
-  view.setUint32(12, jsonChunk.length, true)
-  view.setUint32(16, 0x4e4f534a, true)
+  const outView = new DataView(glb.buffer)
+  outView.setUint32(0, 0x46546c67, true)
+  outView.setUint32(4, 2, true)
+  outView.setUint32(8, totalLength, true)
+  outView.setUint32(12, jsonChunk.length, true)
+  outView.setUint32(16, 0x4e4f534a, true)
   glb.set(jsonChunk, 20)
-  const binOffset = 20 + jsonChunk.length
-  view.setUint32(binOffset, binChunk.length, true)
-  view.setUint32(binOffset + 4, 0x004e4942, true)
-  glb.set(binChunk, binOffset + 8)
+  glb.set(binChunkSlice, 20 + jsonChunk.length)
 
   return glb.buffer
 }
@@ -714,20 +1050,7 @@ function countTriangleObbContainmentFailures(
   return { areaFailures, edgeFailures, maxOutsideArea }
 }
 
-function minChebyshevBoxClearance(triangles: readonly THREE.Triangle[], box: THREE.Box3): number {
-  if (triangles.some((t) => box.intersectsTriangle(t))) return 0
-  let lo = 0
-  let hi = 2
-  for (let i = 0; i < 36; i += 1) {
-    const mid = (lo + hi) * 0.5
-    const expanded = box.clone().expandByScalar(mid)
-    if (triangles.some((t) => expanded.intersectsTriangle(t))) hi = mid
-    else lo = mid
-  }
-  return hi
-}
-
-describe('Amenhotep III GLTF statue integration', () => {
+describe('Central Hall GLB statue & Narmer Palette geometry integration', () => {
   const prevDocument = globalThis.document
 
   beforeAll(() => {
@@ -747,91 +1070,93 @@ describe('Amenhotep III GLTF statue integration', () => {
     ;(globalThis as unknown as { document: unknown }).document = prevDocument
   })
 
-  it('normalizes real GLTF geometry, rests flush at y = -0.05 without hitting paving strips, and fits completely within OBB unions and seal clearance', async () => {
-    const glbBuffer = await buildTextureStrippedGlb(
-      new URL('../public/models/amenhotep-iii/scene.gltf', import.meta.url),
-      new URL('../public/models/amenhotep-iii/scene.bin', import.meta.url),
+  it('normalizes Senusret III and Narmer Palette GLB geometry onto their plinths facing the central hall without paving overlaps', async () => {
+    const senusretPlacement = STATUE_PLACEMENTS.find((s) => s.id === 'senusret-iii')!
+    const senusretBuffer = await buildTextureStrippedGlbFromBinary(
+      new URL('../public/models/senusret-iii/senwosret_iii_seated.glb', import.meta.url),
     )
-
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-      new GLTFLoader().parse(glbBuffer, '', resolve, reject)
+    const senusretGltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+      new GLTFLoader().parse(senusretBuffer, '', resolve, reject)
+    })
+    const senusretTemplate = normalizeModelTemplate(senusretGltf.scene, {
+      name: 'King statue (senusret-iii)',
+      targetHeight: senusretPlacement.targetHeight,
+      localYawOffset: senusretPlacement.localYawOffset,
+      maxFootprintX: senusretPlacement.plinthWidth * 0.84,
+      maxFootprintZ: senusretPlacement.plinthDepth * 0.84,
     })
 
-    let meshCount = 0
-    let vertexCount = 0
-    let triangleCount = 0
-    gltf.scene.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (!mesh.isMesh) return
-      meshCount += 1
-      const pos = mesh.geometry.attributes.position
-      vertexCount += pos.count
-      triangleCount += (mesh.geometry.index ? mesh.geometry.index.count : pos.count) / 3
-    })
-    expect(meshCount).toBe(2)
-    expect(vertexCount).toBe(13023)
-    expect(triangleCount).toBe(23698)
+    const senusretLocalBounds = new THREE.Box3().setFromObject(senusretTemplate)
+    const senusretCenter = senusretLocalBounds.getCenter(new THREE.Vector3())
+    const senusretSize = senusretLocalBounds.getSize(new THREE.Vector3())
+    expect(senusretLocalBounds.min.y).toBeCloseTo(0, 5)
+    expect(senusretCenter.x).toBeCloseTo(0, 5)
+    expect(senusretCenter.z).toBeCloseTo(0, 5)
+    expect(senusretSize.y).toBeLessThanOrEqual(senusretPlacement.targetHeight + 1e-4)
+    expect(senusretSize.x).toBeLessThanOrEqual(senusretPlacement.plinthWidth * 0.84 + 1e-4)
+    expect(senusretSize.z).toBeLessThanOrEqual(senusretPlacement.plinthDepth * 0.84 + 1e-4)
 
-    const template = normalizeStatueTemplate(gltf.scene, AMENHOTEP_STATUE_HEIGHT)
-    const localBounds = new THREE.Box3().setFromObject(template)
-    const localSize = localBounds.getSize(new THREE.Vector3())
-    const localCenter = localBounds.getCenter(new THREE.Vector3())
-    expect(localSize.y).toBeCloseTo(AMENHOTEP_STATUE_HEIGHT, 4)
-    expect(localBounds.min.y).toBeCloseTo(0, 5)
-    expect(localCenter.x).toBeCloseTo(0, 5)
-    expect(localCenter.z).toBeCloseTo(0, 5)
+    // Place at world coordinates on Senusret III plinth top
+    const senusretTopY = getStatuePlinthTopY(senusretPlacement)
+    senusretTemplate.position.set(senusretPlacement.x, senusretTopY, senusretPlacement.z)
+    senusretTemplate.rotation.y = senusretPlacement.yaw
+    senusretTemplate.updateMatrixWorld(true)
 
-    // Verify face normals in the upper head band (72%..92% height) face -Z after Math.PI pivot rotation.
-    let faceNegZ = 0
-    let facePosZ = 0
+    const senusretWorldBounds = new THREE.Box3().setFromObject(senusretTemplate)
+    expect(senusretWorldBounds.min.y).toBeCloseTo(senusretTopY, 4)
+
+    // Verify Senusret III upper facial normal bias points -X (West into the central hall)
+    let faceWest = 0
+    let faceEast = 0
     const v = new THREE.Vector3()
     const n = new THREE.Vector3()
     const normalMatrix = new THREE.Matrix3()
-    template.traverse((obj) => {
+    senusretTemplate.traverse((obj) => {
       const mesh = obj as THREE.Mesh
       if (!mesh.isMesh || !mesh.geometry.attributes.normal) return
       const pos = mesh.geometry.attributes.position
       const nrm = mesh.geometry.attributes.normal
       normalMatrix.getNormalMatrix(mesh.matrixWorld)
-      for (let i = 0; i < pos.count; i += 1) {
+      for (let i = 0; i < pos.count; i += 4) {
         v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
-        if (v.y < AMENHOTEP_STATUE_HEIGHT * 0.72 || v.y > AMENHOTEP_STATUE_HEIGHT * 0.92) continue
+        if (v.y < senusretTopY + senusretSize.y * 0.7 || v.y > senusretTopY + senusretSize.y * 0.94) continue
         n.fromBufferAttribute(nrm, i).applyMatrix3(normalMatrix).normalize()
-        if (n.z < -0.5) faceNegZ += 1
-        else if (n.z > 0.5) facePosZ += 1
+        if (n.x < -0.5) faceWest += 1
+        else if (n.x > 0.5) faceEast += 1
       }
     })
-    expect(faceNegZ).toBeGreaterThan(facePosZ)
+    expect(faceWest).toBeGreaterThan(faceEast)
 
-    const statueA = template.clone()
-    statueA.position.set(-12.2, -0.05, 1.4)
-    statueA.rotation.y = STATUE_COURT_YAW
+    // Parse Narmer Palette GLB (which omits normals in source file) and verify vertex normals are synthesized
+    const narmerBuffer = await buildTextureStrippedGlbFromBinary(
+      new URL('../public/models/narmer-palette/narmer-palette.glb', import.meta.url),
+    )
+    const narmerGltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+      new GLTFLoader().parse(narmerBuffer, '', resolve, reject)
+    })
+    const narmerTemplate = normalizeModelTemplate(narmerGltf.scene, {
+      name: 'Narmer Palette display model',
+      targetHeight: NARMER_PALETTE_DISPLAY.targetHeight,
+      localYawOffset: NARMER_PALETTE_DISPLAY.localYawOffset,
+      maxFootprintX: NARMER_PALETTE_DISPLAY.plinthWidth * 0.8,
+      maxFootprintZ: NARMER_PALETTE_DISPLAY.plinthDepth * 0.8,
+    })
+    let narmerHasNormals = false
+    narmerTemplate.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh && mesh.geometry.attributes.normal) narmerHasNormals = true
+    })
+    expect(narmerHasNormals).toBe(true)
 
-    const statueB = template.clone()
-    statueB.position.set(-12.2, -0.05, -7.2)
-    statueB.rotation.y = STATUE_COURT_YAW
-    statueB.scale.setScalar(0.92)
+    const narmerTopY = getNarmerPlinthTopY()
+    narmerTemplate.position.set(NARMER_PALETTE_DISPLAY.x, narmerTopY, NARMER_PALETTE_DISPLAY.z)
+    narmerTemplate.rotation.y = NARMER_PALETTE_DISPLAY.yaw
+    narmerTemplate.updateMatrixWorld(true)
 
-    const boundsA = new THREE.Box3().setFromObject(statueA)
-    const boundsB = new THREE.Box3().setFromObject(statueB)
-    expect(boundsA.min.y).toBeCloseTo(-0.05, 5)
-    expect(boundsB.min.y).toBeCloseTo(-0.05, 5)
+    const narmerWorldBounds = new THREE.Box3().setFromObject(narmerTemplate)
+    expect(narmerWorldBounds.min.y).toBeCloseTo(narmerTopY, 4)
 
-    // Verify both statues share the exact same world-space yaw and face parallel (+X) into the central hall.
-    expect(statueA.rotation.y).toBe(statueB.rotation.y)
-    const forwardA = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), statueA.rotation.y)
-    const forwardB = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), statueB.rotation.y)
-    expect(forwardA.x).toBeCloseTo(1, 5)
-    expect(forwardA.z).toBeCloseTo(0, 5)
-    expect(forwardB.x).toBeCloseTo(1, 5)
-    expect(forwardB.z).toBeCloseTo(0, 5)
-
-    const trisA = collectWorldTriangles(statueA)
-    const trisB = collectWorldTriangles(statueB)
-    expect(trisA.length).toBe(23698)
-    expect(trisB.length).toBe(23698)
-
-    // Verify against actual ArchiveScene floor paving strips and statue group setup.
+    // Verify ArchiveScene sets up 'Central Hall royal gallery', removes old 'Amenhotep III statues', and models avoid paving strips
     const input = {
       move: { x: 0, y: 0 },
       look: { x: 0, y: 0 },
@@ -842,9 +1167,24 @@ describe('Amenhotep III GLTF statue integration', () => {
     const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
     const archiveScene = new ArchiveScene(renderer, input, { initialCollected: [] })
 
-    const statueGroup = archiveScene.scene.getObjectByName('Amenhotep III statues')
-    expect(statueGroup).toBeDefined()
-    expect(statueGroup?.children.length).toBe(0)
+    expect(archiveScene.scene.getObjectByName('Amenhotep III statues')).toBeUndefined()
+    expect(archiveScene.scene.getObjectByName('Central Hall royal gallery')).toBeDefined()
+    for (const s of STATUE_PLACEMENTS) {
+      expect(archiveScene.scene.getObjectByName(`Statue plinth (${s.id})`)).toBeDefined()
+    }
+    expect(archiveScene.scene.getObjectByName('Narmer Palette museum plinth')).toBeDefined()
+
+    const narmerTris = collectWorldTriangles(narmerTemplate)
+    const containNarmer = countTriangleObbContainmentFailures(
+      narmerTris,
+      NARMER_PALETTE_DISPLAY.x,
+      NARMER_PALETTE_DISPLAY.z,
+      NARMER_PALETTE_DISPLAY.yaw,
+      NARMER_PALETTE_DISPLAY.plinthWidth * 0.5,
+      NARMER_PALETTE_DISPLAY.plinthDepth * 0.5,
+    )
+    expect(containNarmer.areaFailures).toBe(0)
+    expect(containNarmer.edgeFailures).toBe(0)
 
     const pavingGroup = archiveScene.scene.getObjectByName('Floor paving strips')
     expect(pavingGroup).toBeDefined()
@@ -858,30 +1198,8 @@ describe('Amenhotep III GLTF statue integration', () => {
     expect(stripBoxes.length).toBe(21)
 
     for (const stripBox of stripBoxes) {
-      expect(trisA.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
-      expect(trisB.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
-    }
-
-    // Complete analytical triangle-vs-OBB containment (interior + edges) matching buildStatueCourt() colliders.
-    const containA = countTriangleObbContainmentFailures(trisA, -12.2, 1.4, STATUE_COURT_YAW, 0.95, 1.32)
-    const containB = countTriangleObbContainmentFailures(trisB, -12.2, -7.2, STATUE_COURT_YAW, 0.95 * 0.92, 1.32 * 0.92)
-    expect(containA.areaFailures).toBe(0)
-    expect(containA.edgeFailures).toBe(0)
-    expect(containB.areaFailures).toBe(0)
-    expect(containB.edgeFailures).toBe(0)
-
-    // Triangle-vs-Box3 clearance for royal seal plinth & seal at (-10.8, 0..1.25, -0.45).
-    const sealParts = [
-      new THREE.Box3(new THREE.Vector3(-11.26, -0.06, -0.78), new THREE.Vector3(-10.34, 0.12, -0.12)),
-      new THREE.Box3(new THREE.Vector3(-11.13, 0.1, -0.66), new THREE.Vector3(-10.47, 1.06, -0.24)),
-      new THREE.Box3(new THREE.Vector3(-11.21, 1.04, -0.72), new THREE.Vector3(-10.39, 1.2, -0.18)),
-      new THREE.Box3(new THREE.Vector3(-11.19, 1.19, -0.7), new THREE.Vector3(-10.41, 1.31, -0.2)),
-      new THREE.Box3(new THREE.Vector3(-10.87, 1.295, -0.52), new THREE.Vector3(-10.73, 1.365, -0.38)),
-    ]
-    for (const part of sealParts) {
-      expect(trisA.some((t) => part.intersectsTriangle(t))).toBe(false)
-      expect(trisB.some((t) => part.intersectsTriangle(t))).toBe(false)
-      expect(minChebyshevBoxClearance(trisA, part)).toBeGreaterThan(0.5)
+      expect(stripBox.intersectsBox(senusretWorldBounds)).toBe(false)
+      expect(narmerTris.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
     }
   })
 })

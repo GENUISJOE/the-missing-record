@@ -262,6 +262,7 @@ button {
 .archive-shell {
   position: absolute;
   inset: 0;
+  z-index: 1;
   opacity: 0;
   transition: opacity 0.5s ease;
 }
@@ -275,6 +276,7 @@ button {
   top: calc(22px + var(--safe-t));
   left: calc(26px + var(--safe-l));
   right: calc(26px + var(--safe-r));
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -360,6 +362,70 @@ button {
 .mute-chip.is-muted {
   color: var(--sand-dim);
   border-color: var(--line-soft);
+}
+
+.settings-control {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.settings-button {
+  min-width: 36px;
+  justify-content: center;
+  padding-inline: 10px;
+}
+
+.settings-gear {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.settings-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(228px, calc(100vw - 24px));
+  padding: 12px;
+  background: rgba(23, 18, 15, 0.94);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0s linear 0.18s;
+  pointer-events: none;
+  text-align: start;
+}
+
+.settings-panel.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: auto;
+}
+
+.settings-head {
+  font-size: 11px;
+  color: var(--ochre);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.settings-panel .hud-button {
+  width: 100%;
+  justify-content: space-between;
+  background: rgba(36, 27, 21, 0.72);
+}
+
+.settings-panel .hud-button:hover,
+.settings-panel .hud-button:focus-visible {
+  background: var(--ochre);
+  color: var(--ink);
 }
 
 .objective-card {
@@ -693,6 +759,7 @@ button {
 .inspection-modal {
   position: absolute;
   inset: 0;
+  z-index: 10;
   display: grid;
   place-items: center;
   padding: 22px;
@@ -712,10 +779,10 @@ button {
 
 .inspection-panel {
   position: relative;
-  width: min(560px, calc(100vw - 38px));
+  width: min(680px, calc(100vw - 32px));
   max-height: calc(100vh - 44px);
   overflow: auto;
-  padding: 35px 38px 32px;
+  padding: 32px 34px 28px;
   background: linear-gradient(145deg, rgba(43, 29, 19, 0.98), rgba(25, 17, 12, 0.98));
   border: 1px solid var(--line);
   box-shadow: 0 24px 90px rgba(0, 0, 0, 0.45);
@@ -747,6 +814,32 @@ button {
   top: 17px;
 }
 
+.inspection-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-inline-end: 36px;
+}
+
+.inspection-mode-badge {
+  border: 1px solid var(--ochre);
+  background: rgba(230, 173, 85, 0.14);
+  color: var(--ochre-bright);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+}
+
+.inspection-saved-pill {
+  border: 1px solid var(--line-soft);
+  background: rgba(231, 201, 157, 0.06);
+  color: #e6c695;
+  font-size: 11px;
+  padding: 3px 9px;
+}
+
 .inspection-kicker {
   font-size: 12px;
   letter-spacing: 0;
@@ -754,22 +847,74 @@ button {
 }
 
 .inspection-title {
-  margin: 10px 0 14px;
-  font-size: 32px;
+  margin: 8px 0 14px;
+  font-size: 29px;
   line-height: 1.25;
   color: #f0d1a0;
   font-weight: 700;
 }
 
+.inspection-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .inspection-description {
   margin: 0;
-  color: #d9bb8e;
-  font-size: 15px;
+  color: #e4c89e;
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+
+.edu-section {
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  background: rgba(18, 12, 9, 0.42);
+}
+
+.edu-section h3,
+.distinction-block h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ochre-bright);
+}
+
+.edu-section p {
+  margin: 0;
+  color: #dcc095;
+  font-size: 13.5px;
   line-height: 1.75;
 }
 
+.edu-reference {
+  border-inline-start: 2px solid var(--ochre);
+}
+
+.edu-terms {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.edu-term-item dt {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3d7a8;
+  margin-bottom: 2px;
+}
+
+.edu-term-item dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #d3b488;
+}
+
 .clue-card {
-  margin: 22px 0 16px;
+  margin: 0;
   padding: 13px 15px;
   border-inline-start: 2px solid var(--ochre);
   background: rgba(231, 201, 157, 0.06);
@@ -786,21 +931,77 @@ button {
   margin: 7px 0 0;
   color: #f0d1a0;
   line-height: 1.65;
-  font-size: 14px;
+  font-size: 13.5px;
+}
+
+.distinction-block {
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  background: rgba(231, 201, 157, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.distinction-item {
+  padding: 9px 11px;
+  border-inline-start: 2px solid var(--line);
+  background: rgba(16, 11, 8, 0.45);
+}
+
+.distinction-item.is-fact {
+  border-inline-start-color: #d6a45c;
+}
+
+.distinction-item.is-scope {
+  border-inline-start-color: #c28e4c;
+}
+
+.distinction-item.is-fiction {
+  border-inline-start-color: #9e7a53;
+}
+
+.distinction-item b {
+  display: block;
+  font-size: 12px;
+  color: var(--ochre);
+  margin-bottom: 4px;
+}
+
+.distinction-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #dcc095;
 }
 
 .inspection-fiction {
   color: var(--sand-dim);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.65;
   font-style: normal;
 }
 
 .inspection-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-top: 24px;
+  margin-top: 20px;
+}
+
+.back-to-notebook-button {
+  margin-inline-start: 0;
+  border-color: var(--ochre);
+  color: var(--ochre-bright);
+}
+
+.back-to-notebook-button[hidden] {
+  display: none;
+}
+
+.statue-fact-section .inspection-description {
+  color: #f0d7ae;
 }
 
 .collect-button,
@@ -854,6 +1055,7 @@ button {
   top: 0;
   left: 0;
   bottom: 0;
+  z-index: 9;
   width: min(440px, 94vw);
   padding: calc(28px + var(--safe-t)) 30px calc(28px + var(--safe-b));
   background: rgba(25, 17, 12, 0.98);
@@ -1055,10 +1257,22 @@ button {
     flex-shrink: 0;
   }
   .hud-button {
-    padding: 6px 7px;
-    font-size: 10.5px;
-    gap: 4px;
+    padding: 6px 8px;
+    font-size: 11px;
+    gap: 5px;
     white-space: nowrap;
+  }
+  .settings-button {
+    min-width: 32px;
+    padding-inline: 8px;
+  }
+  .settings-panel {
+    width: min(216px, calc(100vw - 24px));
+    padding: 10px;
+  }
+  .settings-panel .hud-button {
+    padding: 9px 11px;
+    font-size: 12px;
   }
   .hud-button span[dir='ltr'] {
     display: none;
