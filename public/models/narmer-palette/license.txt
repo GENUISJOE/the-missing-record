@@ -1,0 +1,10 @@
+Model: The Narmer Palette
+Creator: pmanuelian (Peter Der Manuelian)
+Source: https://sketchfab.com/3d-models/the-narmer-palette-cdd70f3f6c0a4c8ab99db6ec9194f7da
+License: CC BY-NC-SA
+License information: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Additional restriction in the model description:
+"This model should be used for non-commercial, study purposes only."
+
+The GLB was extracted from the original downloaded ZIP archive. The model contents have not been modified. Attribution and ShareAlike requirements must be respected. Commercial use is not permitted under the listed licence.

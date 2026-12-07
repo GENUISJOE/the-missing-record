@@ -1,0 +1,7 @@
+Model: Thutmose III Statue from Karnak Temple, Egypt
+Creator: Nate Loper
+Source: https://sketchfab.com/3d-models/thutmose-iii-statue-from-karnak-temple-egypt-a906d679a1bb4862b21f13d98d2362c3
+License: CC BY 4.0
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Attribution is required. The original downloadable 3D scan is used without model modifications.

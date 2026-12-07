@@ -1,0 +1,7 @@
+Model: Horemheb before Amun
+Creator: Hirokuni Yamashita
+Source: https://sketchfab.com/3d-models/horemheb-before-amun-3399601086ba45eb9058d4a88ebf3a81
+License: CC BY 4.0
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Attribution is required. The GLB was extracted from the original downloaded ZIP archive. The model contents have not been modified.

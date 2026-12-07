@@ -1,0 +1,11 @@
+Model: Kneeling statue of Hatshepsut
+Creator/uploader: pmanuelian
+Source: https://www.artheonmuseum.org/artwork/kneeling-statue-of-hatshepsut-b1354d
+Original platform: Sketchfab
+License listed: CC BY 4.0
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Additional restriction in the model description:
+"This model should be used for non-commercial, study purposes only."
+
+The listing also credits photography and photogrammetry to Tim Kendall, Bryan Whitney, Geoff Kornfeld, and Zhejiang University. Preserve the additional non-commercial study-use restriction. Do not assume the CC BY label removes it.
