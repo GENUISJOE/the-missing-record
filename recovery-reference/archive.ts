@@ -1,0 +1,2649 @@
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import type { Input } from '../engine/input'
+import type { Renderer } from '../engine/renderer'
+import { ARCHIVE_ROOM_BOUNDS, type BoxCollider } from './archive/types'
+import { ExplorerController } from './worlds/explorer-controller'
+import type { WorldCollisionContext, WorldHudState, WorldInteraction } from './worlds/types'
+
+export { computeCameraArmFraction, resolveCircleBoxCollisions } from './archive/collision'
+export { ARCHIVE_ROOM_BOUNDS, PLAYER_COLLISION_RADIUS, type BoxCollider } from './archive/types'
+
+export type CameraMode = 'first' | 'third'
+export type EvidenceId = 'record-fragment' | 'royal-seal' | 'missing-cartouche'
+
+export type EvidenceRecord = {
+  id: EvidenceId
+  title: string
+  location: string
+  description: string
+  clue: string
+  fictionalNote: string
+  position: THREE.Vector3
+}
+
+export const EVIDENCE: EvidenceRecord[] = [
+  {
+    id: 'record-fragment',
+    title: 'السجل الناقص',
+    location: 'منصة الأدلة المركزية',
+    description: 'يستقر لوح من البازلت المشقوق أسفل خرطوش ذهبي مختوم. وقد أُزيل سطره الأخير عمدًا، ليترك مدخلًا أرشيفيًا متخيّلًا دون خاتمة.',
+    clue: 'يشير السطر المفقود إلى ثلاث وجهات: الأرض، والاقتصاد، والمملكة.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — وليست اكتشافًا تاريخيًا حقيقيًا.',
+    position: new THREE.Vector3(0, 3.55, -1.2),
+  },
+  {
+    id: 'royal-seal',
+    title: 'الختم الملكي المنقول',
+    location: 'ساحة التماثيل',
+    description: 'وُضع ختم من اللازورد والبرونز مقلوبًا على وجهه بجانب التمثالين الجالسين. ويحمل ظهره نمط الخرطوش المكسور نفسه الموجود على لوح المنصة.',
+    clue: 'فُهرس الختم لموكب ملكي لم يصل قط إلى مدخل الأرشيف.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — تاريخها ينتمي إلى هذه اللعبة وحدها.',
+    position: new THREE.Vector3(-10.8, 1.55, -0.45),
+  },
+  {
+    id: 'missing-cartouche',
+    title: 'الخرطوش المفقود',
+    location: 'قاعة النقوش الهيروغليفية',
+    description: 'يقطع تجويف ضحل شريطًا متواصلًا من النقوش البارزة. وتصف الرموز المحيطة اسمًا غائبًا دون أن تشير إلى شخصية تاريخية حقيقية.',
+    clue: 'يحاذي التجويف الفارغ البوابات الثلاث المختومة في أقصى القاعة.',
+    fictionalNote: 'قطعة تحقيق متخيّلة — وليست ترجمة لنقش أثري حقيقي.',
+    position: new THREE.Vector3(20.9, 5.1, -2.4),
+  },
+]
+
+const modelModules = import.meta.glob('/assets/models/*.glb', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+
+const glyphs = ['eye', 'reed', 'ankh', 'bird', 'lotus', 'sun', 'reed', 'eye', 'bird', 'ankh', 'lotus', 'sun'] as const
+
+// The procedural explorer is authored facing -Z. Keep the logical player heading independent
+// from the visual's local forward axis so future GLBs can be normalized at load time as well.
+const EXPLORER_LOCAL_FORWARD_OFFSET = Math.PI
+
+type ArchiveOptions = {
+  initialCollected: EvidenceId[]
+  onCharacterStatus?: (status: string) => void
+  onAudioEvent?: (event: 'jump' | 'land') => void
+}
+
+type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
+
+export const AMENHOTEP_STATUE_HEIGHT = 4.8
+// Local forward after normalizeStatueTemplate() is -Z, which maps to (-sin(yaw), 0, -cos(yaw)).
+// Both statues stand parallel along x = -12.2 and face straight East (+X) into the central hall.
+export const STATUE_COURT_YAW = -Math.PI / 2
+
+export function normalizeStatueTemplate(
+  model: THREE.Object3D,
+  targetHeight = AMENHOTEP_STATUE_HEIGHT,
+): THREE.Group {
+  const pivot = new THREE.Group()
+  pivot.name = 'Amenhotep III normalized pivot'
+  pivot.add(model)
+  // Raw GLTF model faces +Z; rotate 180 deg around Y so local forward matches the court's -Z axis.
+  pivot.rotation.y = Math.PI
+  pivot.updateMatrixWorld(true)
+
+  const rawBounds = new THREE.Box3().setFromObject(pivot)
+  const rawSize = rawBounds.getSize(new THREE.Vector3())
+  const scale = targetHeight / Math.max(rawSize.y, 0.001)
+  pivot.scale.setScalar(scale)
+  pivot.updateMatrixWorld(true)
+
+  const scaledBounds = new THREE.Box3().setFromObject(pivot)
+  const center = scaledBounds.getCenter(new THREE.Vector3())
+  pivot.position.set(-center.x, -scaledBounds.min.y, -center.z)
+  pivot.updateMatrixWorld(true)
+
+  pivot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (mesh.isMesh) {
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+    }
+  })
+
+  const template = new THREE.Group()
+  template.name = 'Amenhotep III statue template'
+  template.add(pivot)
+  template.updateMatrixWorld(true)
+  return template
+}
+
+export class ArchiveScene {
+  readonly scene = new THREE.Scene()
+  readonly camera: THREE.PerspectiveCamera
+  private readonly sandstone: THREE.MeshStandardMaterial
+  private readonly sandstoneLight: THREE.MeshStandardMaterial
+  private readonly sandstoneDark: THREE.MeshStandardMaterial
+  private readonly basalt: THREE.MeshStandardMaterial
+  private readonly bronze: THREE.MeshStandardMaterial
+  private readonly lapis: THREE.MeshStandardMaterial
+  private readonly gold: THREE.MeshStandardMaterial
+  private readonly vesselBronze: THREE.MeshStandardMaterial
+  private readonly vesselBronzeTrim: THREE.MeshStandardMaterial
+  private readonly vesselGold: THREE.MeshStandardMaterial
+  private readonly vesselGoldBand: THREE.MeshStandardMaterial
+  private readonly vesselLapis: THREE.MeshStandardMaterial
+  private readonly vesselCavity: THREE.MeshStandardMaterial
+  private readonly torchFlames: Array<{
+    mesh: THREE.Mesh
+    baseScaleX: number
+    baseScaleY: number
+    baseScaleZ: number
+    baseRotX: number
+    baseRotY: number
+    baseRotZ: number
+    phase: number
+    speed: number
+  }> = []
+  private readonly torchFireMaterials: THREE.ShaderMaterial[] = []
+  private readonly torches: THREE.PointLight[] = []
+  private readonly controller: ExplorerController
+  private readonly player: THREE.Group
+  private readonly playerVisual: THREE.Group
+  private readonly evidenceMarkers = new Map<EvidenceId, THREE.Group>()
+  private readonly collected = new Set<EvidenceId>()
+  private readonly interactableById = new Map<EvidenceId, EvidenceRecord>()
+  private readonly colliders: BoxCollider[] = []
+  private landGatewayCollider?: BoxCollider
+  private landDoorLeaves?: [THREE.Group, THREE.Group]
+  private landDoorProgress = 0
+  private landGatewayState: 'sealed' | 'opening' | 'open' = 'sealed'
+  private readonly gltfLoader = new GLTFLoader()
+  private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
+  private readonly sun: THREE.DirectionalLight
+  private statueGroup?: THREE.Group
+  private activeStatueTextureSize: 1024 | 2048
+  readonly ready: Promise<void>
+  private explorerMixer?: THREE.AnimationMixer
+  private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
+  private explorerState: ExplorerState = 'idle'
+  private fallbackLimbs?: {
+    leftLeg: THREE.Group
+    rightLeg: THREE.Group
+    leftArm: THREE.Group
+    rightArm: THREE.Group
+  }
+  private readonly options: ArchiveOptions
+  private elapsed = 0
+  private shadowRefreshTimer = 0
+  private wasExplorerActive = false
+  private cameraMode: CameraMode = 'first'
+
+  constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions) {
+    this.options = options
+    this.controller = new ExplorerController(renderer, input)
+    this.camera = this.controller.camera
+    this.player = this.controller.player
+    this.playerVisual = this.controller.playerVisual
+    this.activeStatueTextureSize = renderer.statueTextureSize ?? 1024
+    for (const id of options.initialCollected) this.collected.add(id)
+
+    const bump = makeNoiseTexture(128, 0.52)
+    const roughness = makeNoiseTexture(128, 0.82)
+    bump.wrapS = bump.wrapT = THREE.RepeatWrapping
+    roughness.wrapS = roughness.wrapT = THREE.RepeatWrapping
+    bump.repeat.set(5, 5)
+    roughness.repeat.set(4, 4)
+
+    this.sandstone = new THREE.MeshStandardMaterial({ color: '#aa7950', roughness: 0.94, metalness: 0, bumpMap: bump, bumpScale: 0.12, roughnessMap: roughness })
+    this.sandstoneLight = this.sandstone.clone()
+    this.sandstoneLight.color.set('#c89b6b')
+    this.sandstoneLight.bumpScale = 0.08
+    this.sandstoneDark = this.sandstone.clone()
+    this.sandstoneDark.color.set('#765039')
+    this.sandstoneDark.bumpScale = 0.1
+    const vesselEnv = makeWarmTempleEnvTexture()
+    const patinaRoughness = makePatinaRoughnessTexture(128)
+    const lapisTextures = makeLapisStoneTextures(128)
+    const basaltTextures = makeBasaltStoneTextures(128)
+
+    this.basalt = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: basaltTextures.colorMap,
+      roughness: 0.66,
+      metalness: 0.14,
+      roughnessMap: basaltTextures.roughnessMap,
+      bumpMap: basaltTextures.bumpMap,
+      bumpScale: 0.024,
+      envMap: vesselEnv,
+      envMapIntensity: 0.35,
+    })
+    this.bronze = new THREE.MeshStandardMaterial({ color: '#5f432b', roughness: 0.58, metalness: 0.66 })
+    this.lapis = new THREE.MeshStandardMaterial({ color: '#31516a', roughness: 0.72, metalness: 0.08 })
+    this.gold = new THREE.MeshStandardMaterial({ color: '#b9873f', roughness: 0.5, metalness: 0.72 })
+    this.vesselBronze = new THREE.MeshStandardMaterial({
+      color: '#8e6239',
+      roughness: 0.42,
+      metalness: 0.7,
+      roughnessMap: patinaRoughness,
+      bumpMap: patinaRoughness,
+      bumpScale: 0.025,
+      envMap: vesselEnv,
+      envMapIntensity: 0.7,
+    })
+    this.vesselBronzeTrim = new THREE.MeshStandardMaterial({
+      color: '#a37544',
+      roughness: 0.34,
+      metalness: 0.76,
+      envMap: vesselEnv,
+      envMapIntensity: 0.75,
+    })
+    this.vesselGold = new THREE.MeshStandardMaterial({
+      color: '#c99746',
+      roughness: 0.3,
+      metalness: 0.82,
+      roughnessMap: patinaRoughness,
+      bumpMap: patinaRoughness,
+      bumpScale: 0.015,
+      envMap: vesselEnv,
+      envMapIntensity: 0.85,
+    })
+    this.vesselGoldBand = new THREE.MeshStandardMaterial({
+      color: '#9c6e2c',
+      roughness: 0.42,
+      metalness: 0.74,
+      envMap: vesselEnv,
+      envMapIntensity: 0.65,
+    })
+    this.vesselLapis = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: lapisTextures.colorMap,
+      roughness: 0.64,
+      metalness: 0.04,
+      bumpMap: lapisTextures.bumpMap,
+      bumpScale: 0.02,
+    })
+    this.vesselCavity = new THREE.MeshStandardMaterial({
+      color: '#19130f',
+      roughness: 0.94,
+      metalness: 0.05,
+    })
+
+    this.scene.background = new THREE.Color('#201912')
+    this.scene.fog = new THREE.Fog('#30241a', 30, 92)
+    this.scene.add(new THREE.HemisphereLight('#f7ddba', '#211711', 1.35))
+
+    const sun = new THREE.DirectionalLight('#ffe1ad', 3.4)
+    sun.position.set(-25, 34, 18)
+    sun.castShadow = true
+    sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize)
+    sun.shadow.camera.left = -34
+    sun.shadow.camera.right = 34
+    sun.shadow.camera.top = 30
+    sun.shadow.camera.bottom = -22
+    sun.shadow.camera.near = 1
+    sun.shadow.camera.far = 110
+    sun.shadow.bias = -0.00025
+    sun.shadow.normalBias = 0.035
+    this.sun = sun
+    this.scene.add(sun, sun.target)
+
+    const bounceLight = new THREE.DirectionalLight('#f4c78d', 1.05)
+    bounceLight.position.set(8, -20, -24)
+    bounceLight.castShadow = false
+    this.scene.add(bounceLight)
+
+    this.scene.add(this.buildRoom())
+    this.buildSouthWall()
+    this.buildRoof()
+    this.buildEntrance()
+    this.buildColumns()
+    this.buildPedestal()
+    const statueReady = this.buildStatueCourt()
+    this.buildReliefGallery()
+    this.buildArtifacts()
+    this.buildFutureGateways()
+    this.buildTorches()
+
+    this.player.position.set(0, 0, 11.2)
+    this.scene.add(this.player)
+    this.buildFallbackExplorer()
+    this.registerEvidence()
+    this.setCameraMode('first')
+    this.camera.position.set(0, 1.7, 11.2)
+    const explorerReady = this.loadExplorer()
+    this.ready = Promise.all([statueReady, explorerReady]).then(() => {
+      this.renderer.invalidateShadows?.()
+    })
+    this.renderer.invalidateShadows?.()
+  }
+
+  get cameraModeLabel(): string { return this.controller.cameraModeLabel }
+  get progressCount(): number { return this.collected.size }
+  get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
+  get collectedIds(): EvidenceId[] { return [...this.collected] }
+
+  setInputLocked(locked: boolean): void { this.controller.setInputLocked(locked) }
+
+  setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode
+    this.controller.setCameraMode(mode)
+  }
+
+  refreshQualitySettings(): void {
+    const mapSize = this.renderer.shadowMapSize
+    if (this.sun.shadow.mapSize.x !== mapSize || this.sun.shadow.mapSize.y !== mapSize) {
+      this.sun.shadow.mapSize.set(mapSize, mapSize)
+      this.sun.shadow.map?.dispose()
+      this.sun.shadow.map = null
+    }
+    const targetTexSize = this.renderer.statueTextureSize ?? 1024
+    if (targetTexSize !== this.activeStatueTextureSize) {
+      this.activeStatueTextureSize = targetTexSize
+      this.swapStatueTextureVariant(targetTexSize)
+    }
+    this.renderer.invalidateShadows?.()
+  }
+
+  toggleCameraMode(): CameraMode {
+    this.cameraMode = this.controller.toggleCameraMode()
+    return this.cameraMode
+  }
+
+  getObjective(): string {
+    if (this.progressComplete) return 'اكتملت إعادة بناء السجل المتخيّل. ثلاث بوابات مختومة بانتظار الفصول القادمة.'
+    if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
+    if (!this.collected.has('royal-seal')) return 'تفقّد ساحة التماثيل بحثًا عن الختم الملكي المنقول.'
+    return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
+  }
+
+  getNearbyEvidence(): EvidenceRecord | undefined {
+    let nearest: EvidenceRecord | undefined
+    let best = 3.5
+    for (const record of EVIDENCE) {
+      if (this.collected.has(record.id)) continue
+      const distance = Math.hypot(this.player.position.x - record.position.x, this.player.position.z - record.position.z)
+      if (distance < best) {
+        nearest = record
+        best = distance
+      }
+    }
+    return nearest
+  }
+
+  getEvidence(id: EvidenceId): EvidenceRecord | undefined {
+    return this.interactableById.get(id)
+  }
+
+  consumeInteraction(): EvidenceRecord | undefined {
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
+    return this.getNearbyEvidence()
+  }
+
+  consumeWorldInteraction(): WorldInteraction | undefined {
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
+    const evidence = this.getNearbyEvidence()
+    if (evidence) return { type: 'evidence', evidenceId: evidence.id }
+    const gateway = this.getNearbyGateway()
+    if (gateway === 'الأرض') return { type: 'enter-world', worldId: 'land' }
+    if (gateway === 'الاقتصاد') return { type: 'sealed-gateway', worldId: 'economy' }
+    if (gateway === 'المملكة') return { type: 'sealed-gateway', worldId: 'kingdom' }
+    return undefined
+  }
+
+  openLandGateway(): void {
+    if (this.landGatewayState === 'sealed') this.landGatewayState = 'opening'
+  }
+
+  resetLandGateway(): void {
+    this.landGatewayState = 'sealed'
+    this.landDoorProgress = 0
+    if (this.landDoorLeaves) {
+      this.landDoorLeaves[0].position.x = -1.56
+      this.landDoorLeaves[1].position.x = 1.56
+    }
+    if (this.landGatewayCollider) {
+      this.landGatewayCollider.hx = 3.9
+      this.landGatewayCollider.active = true
+    }
+  }
+
+  getController(): ExplorerController { return this.controller }
+
+  getCollisionContext(): WorldCollisionContext {
+    return {
+      colliders: this.colliders,
+      bounds: ARCHIVE_ROOM_BOUNDS,
+      cameraBounds: { minX: -22.2, maxX: 22.2, minZ: -13.6, maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75, minY: 0.65, maxY: 11 },
+    }
+  }
+
+  getSpawn(): { position: THREE.Vector3; yaw: number } {
+    return { position: new THREE.Vector3(0, 0, 11.2), yaw: Math.PI }
+  }
+
+  attachPlayer(): void { this.controller.attachTo(this.scene) }
+  detachPlayer(): void { this.controller.detach() }
+
+  getHudState(): WorldHudState {
+    return {
+      world: 'archive',
+      identity: 'قاعة الأرشيف / ARCHIVE HALL',
+      objective: this.getObjective(),
+      nearbyEvidence: this.getNearbyEvidence(),
+      nearbyGateway: this.getNearbyGateway(),
+      zone: this.getZoneLabel(),
+      progress: this.progressCount,
+      total: EVIDENCE.length,
+      map: this.getMapState(),
+      collected: this.collectedIds,
+      archiveControls: true,
+    }
+  }
+
+  isEvidenceCollected(id: EvidenceId): boolean { return this.collected.has(id) }
+
+  collectEvidence(id: EvidenceId): boolean {
+    if (this.collected.has(id)) return false
+    this.collected.add(id)
+    const marker = this.evidenceMarkers.get(id)
+    if (marker) marker.visible = false
+    return true
+  }
+
+  resetProgress(): void {
+    this.collected.clear()
+    for (const [, marker] of this.evidenceMarkers) {
+      marker.visible = true
+    }
+  }
+
+  getZoneLabel(): string {
+    const x = this.player.position.x
+    const z = this.player.position.z
+    if (z > 9.2) return 'المدخل الملكي للأرشيف'
+    if (z < -10.2) return 'البوابات الثلاث المختومة'
+    if (x < -7.5) return 'ساحة تماثيل أمنحتب الثالث'
+    if (x > 7.5) return 'قاعة النقوش والمقتنيات الشرقية'
+    return 'القاعة المركزية ومنصة السجل'
+  }
+
+  getNearbyGateway(): string | undefined {
+    const gateways: Array<{ label: string; x: number; z: number }> = [
+      { label: 'الأرض', x: -15.3, z: -13.65 },
+      { label: 'الاقتصاد', x: 0, z: -13.65 },
+      { label: 'المملكة', x: 15.3, z: -13.65 },
+    ]
+    let nearest: string | undefined
+    let best = 4.2
+    for (const gw of gateways) {
+      const d = Math.hypot(this.player.position.x - gw.x, this.player.position.z - gw.z)
+      if (d < best) {
+        best = d
+        nearest = gw.label
+      }
+    }
+    return nearest
+  }
+
+  getMapState(): {
+    x: number
+    z: number
+    yaw: number
+    cameraMode: CameraMode
+    progress: number
+    total: number
+    evidencePins: Array<{ id: EvidenceId; x: number; z: number; collected: boolean }>
+  } {
+    return {
+      x: THREE.MathUtils.clamp((this.player.position.x + 22) / 44, 0, 1),
+      z: THREE.MathUtils.clamp((this.player.position.z + 14) / 28, 0, 1),
+      yaw: this.controller.playerYaw,
+      cameraMode: this.controller.cameraMode,
+      progress: this.progressCount,
+      total: EVIDENCE.length,
+      evidencePins: EVIDENCE.map(record => ({
+        id: record.id,
+        x: THREE.MathUtils.clamp((record.position.x + 22) / 44, 0.06, 0.94),
+        z: THREE.MathUtils.clamp((record.position.z + 14) / 28, 0.08, 0.92),
+        collected: this.collected.has(record.id),
+      })),
+    }
+  }
+
+  step(dt: number): void {
+    this.elapsed += dt
+    this.controller.step(dt, {
+      colliders: this.colliders,
+      bounds: ARCHIVE_ROOM_BOUNDS,
+      cameraBounds: { minX: -22.2, maxX: 22.2, minZ: -13.6, maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75, minY: 0.65, maxY: 11.0 },
+    }, this.options.onAudioEvent)
+    this.updateExplorer(dt)
+    this.updateWorld(dt)
+  }
+
+  render(): void { this.renderer.render(this.scene, this.camera) }
+
+  private addCollider(x: number, z: number, hx: number, hz: number, rotationY = 0): void {
+    this.colliders.push({
+      x,
+      z,
+      hx,
+      hz,
+      cos: Math.cos(rotationY),
+      sin: Math.sin(rotationY),
+    })
+  }
+
+  private updateExplorer(dt: number): void {
+    const moving = this.controller.moving
+    const sprinting = this.controller.sprinting
+    const grounded = this.controller.groundedState
+    const state: ExplorerState = !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
+    this.playExplorerState(state)
+    const bob = moving && grounded ? Math.sin(this.elapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.035 : 0.02) : 0
+    this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 12, dt)
+    this.explorerMixer?.update(dt)
+
+    if (!this.explorerMixer && this.fallbackLimbs) {
+      const targetSwing = !grounded
+        ? 0.42
+        : moving
+          ? Math.sin(this.elapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.58 : 0.36)
+          : 0
+      const targetOpp = !grounded ? -0.32 : -targetSwing
+      const k = 1 - Math.exp(-12 * dt)
+      this.fallbackLimbs.leftLeg.rotation.x += (targetSwing - this.fallbackLimbs.leftLeg.rotation.x) * k
+      this.fallbackLimbs.rightLeg.rotation.x += (targetOpp - this.fallbackLimbs.rightLeg.rotation.x) * k
+      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.72 - this.fallbackLimbs.leftArm.rotation.x) * k
+      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.72 - this.fallbackLimbs.rightArm.rotation.x) * k
+    }
+
+    if (this.controller.cameraMode === 'third') {
+      const active = moving || !grounded
+      this.shadowRefreshTimer += dt
+      if (active && this.shadowRefreshTimer >= 0.08) {
+        this.shadowRefreshTimer = 0
+        this.renderer.invalidateShadows?.()
+      } else if (!active && this.wasExplorerActive) {
+        this.shadowRefreshTimer = 0
+        this.renderer.invalidateShadows?.()
+      }
+      this.wasExplorerActive = active
+    } else {
+      this.wasExplorerActive = false
+    }
+  }
+
+  private playExplorerState(state: ExplorerState): void {
+    if (this.explorerState === state) return
+    this.explorerState = state
+    const next = this.explorerActions[state] ?? this.explorerActions.idle
+    if (!next) return
+    for (const action of Object.values(this.explorerActions)) if (action && action !== next) action.fadeOut(0.16)
+    next.reset().fadeIn(0.16).play()
+  }
+
+  private updateWorld(dt: number): void {
+    if (this.landGatewayState === 'opening' && this.landDoorLeaves) {
+      this.landDoorProgress = THREE.MathUtils.clamp(this.landDoorProgress + dt / 1.05, 0, 1)
+      const eased = 1 - Math.pow(1 - this.landDoorProgress, 3)
+      this.landDoorLeaves[0].position.x = -1.56 - eased * 2.25
+      this.landDoorLeaves[1].position.x = 1.56 + eased * 2.25
+      if (this.landDoorProgress >= 1) {
+        this.landGatewayState = 'open'
+        if (this.landGatewayCollider) this.landGatewayCollider.active = false
+      }
+    }
+    this.torches.forEach((light, i) => {
+      const flicker =
+        0.95 + Math.sin(this.elapsed * 5.2 + i * 1.9) * 0.036 + Math.sin(this.elapsed * 11.7 + i * 3.1) * 0.018
+      light.intensity = 1.5 * flicker
+      const baseX = (light.userData.baseX as number | undefined) ?? light.position.x
+      const baseZ = (light.userData.baseZ as number | undefined) ?? light.position.z
+      light.position.set(
+        baseX + Math.sin(this.elapsed * 4.1 + i * 1.3) * 0.024,
+        2.7 + Math.sin(this.elapsed * 5.8 + i * 2.1) * 0.018,
+        baseZ + Math.cos(this.elapsed * 3.7 + i * 1.7) * 0.024,
+      )
+    })
+    for (const mat of this.torchFireMaterials) {
+      mat.uniforms.uTime.value = this.elapsed
+    }
+    for (const flame of this.torchFlames) {
+      const t = this.elapsed * flame.speed + flame.phase
+      const waveA = Math.sin(t) * 0.65 + Math.sin(t * 1.93 + 0.7) * 0.35
+      const waveB = Math.cos(t * 1.27 + 0.4) * 0.65 + Math.sin(t * 2.31) * 0.35
+      flame.mesh.scale.set(
+        flame.baseScaleX * (1.0 + waveA * 0.07),
+        flame.baseScaleY * (0.97 + waveA * 0.09),
+        flame.baseScaleZ * (1.0 + waveB * 0.07),
+      )
+      flame.mesh.rotation.set(
+        flame.baseRotX + waveB * 0.055,
+        flame.baseRotY + Math.sin(this.elapsed * 2.1 + flame.phase) * 0.09,
+        flame.baseRotZ + waveA * 0.065,
+      )
+    }
+    for (const [id, marker] of this.evidenceMarkers) {
+      if (this.collected.has(id)) continue
+      marker.rotation.y += dt * 1.2
+      const pulse = 1 + Math.sin(this.elapsed * 3.2 + marker.position.x) * 0.08
+      marker.scale.setScalar(pulse)
+    }
+  }
+
+  private registerEvidence(): void {
+    for (const record of EVIDENCE) {
+      this.interactableById.set(record.id, record)
+      const marker = new THREE.Group()
+      marker.name = `Evidence marker: ${record.title}`
+      marker.position.copy(record.position)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.045, 8, 20), this.gold)
+      ring.rotation.x = Math.PI / 2
+      const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), this.lapis)
+      diamond.position.y = 0.32
+      marker.add(ring, diamond)
+      marker.visible = !this.collected.has(record.id)
+      this.evidenceMarkers.set(record.id, marker)
+      this.scene.add(marker)
+    }
+  }
+
+  private async loadExplorer(): Promise<void> {
+    const url = Object.entries(modelModules).find(([key]) => key.endsWith('/archive-explorer.glb'))?.[1]
+    if (!url) {
+      this.options.onCharacterStatus?.('مستكشف إجرائي بديل · النموذج ثلاثي الأبعاد مؤجل')
+      return
+    }
+    await new Promise<void>(resolve => {
+      this.gltfLoader.load(url, gltf => {
+        const model = gltf.scene
+        // Normalize the expected GLB +Z forward axis to the fallback explorer's -Z axis.
+        model.rotation.y = EXPLORER_LOCAL_FORWARD_OFFSET
+        const bounds = new THREE.Box3().setFromObject(model)
+        const size = bounds.getSize(new THREE.Vector3())
+        const scale = 3.25 / Math.max(size.y, 0.001)
+        model.scale.setScalar(scale)
+        model.position.y = -bounds.min.y * scale
+        model.traverse(object => {
+          const mesh = object as THREE.Mesh
+          if (mesh.isMesh) {
+            mesh.castShadow = true
+            mesh.receiveShadow = true
+          }
+        })
+        this.playerVisual.clear()
+        this.playerVisual.add(model)
+        if (gltf.animations.length) {
+          this.explorerMixer = new THREE.AnimationMixer(model)
+          const find = (pattern: RegExp) => gltf.animations.find(clip => pattern.test(clip.name))
+          const idle = find(/idle|stand/i) ?? gltf.animations[0]
+          const walk = find(/walk/i) ?? idle
+          const run = find(/run/i) ?? walk
+          const jump = find(/jump/i) ?? idle
+          this.explorerActions = {
+            idle: this.explorerMixer.clipAction(idle),
+            walk: this.explorerMixer.clipAction(walk),
+            run: this.explorerMixer.clipAction(run),
+            jump: this.explorerMixer.clipAction(jump),
+          }
+          this.explorerActions.idle?.play()
+        }
+        this.options.onCharacterStatus?.('تم تحميل نموذج المستكشف')
+        resolve()
+      }, undefined, () => {
+        this.options.onCharacterStatus?.('مستكشف إجرائي بديل · النموذج غير متوفر')
+        resolve()
+      })
+    })
+  }
+
+  private buildFallbackExplorer(): void {
+    const cloth = this.sandstoneLight.clone()
+    cloth.color.set('#b78359')
+    const darkCloth = this.sandstoneDark.clone()
+    const skin = this.sandstoneLight.clone()
+    skin.color.set('#b77d58')
+    const scarf = this.lapis.clone()
+    scarf.color.set('#3d5367')
+    const torso = this.rounded(0.86, 1.45, 0.52, 0.1, cloth)
+    torso.position.y = 1.45
+    this.playerVisual.add(torso)
+    // Balanced expedition vest wrapping front & back of torso symmetrically
+    const vest = this.rounded(0.92, 0.78, 0.56, 0.08, darkCloth)
+    vest.position.set(0, 1.56, 0)
+    vest.castShadow = false
+    this.playerVisual.add(vest)
+
+    const makeLegPivot = (side: -1 | 1) => {
+      const pivot = new THREE.Group()
+      pivot.position.set(side * 0.22, 1.05, 0)
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.78, 4, 8), darkCloth)
+      leg.position.set(0, -0.4, 0)
+      const boot = this.rounded(0.34, 0.22, 0.55, 0.05, this.bronze)
+      boot.position.set(0, -0.92, -0.1)
+      pivot.add(leg, boot)
+      this.playerVisual.add(pivot)
+      return pivot
+    }
+    const makeArmPivot = (side: -1 | 1) => {
+      const pivot = new THREE.Group()
+      pivot.position.set(side * 0.57, 1.95, 0)
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.7, 4, 8), cloth)
+      arm.position.set(0, -0.4, 0)
+      arm.rotation.z = side * -0.08
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), skin)
+      hand.position.set(side * 0.02, -0.87, 0)
+      pivot.add(arm, hand)
+      this.playerVisual.add(pivot)
+      return pivot
+    }
+    this.fallbackLimbs = {
+      leftLeg: makeLegPivot(-1),
+      rightLeg: makeLegPivot(1),
+      leftArm: makeArmPivot(-1),
+      rightArm: makeArmPivot(1),
+    }
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.18, 10), skin)
+    neck.position.y = 2.23
+    this.playerVisual.add(neck)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 16, 12), skin)
+    head.scale.set(0.9, 1.08, 0.9)
+    head.position.y = 2.55
+    this.playerVisual.add(head)
+    const hood = this.rounded(0.78, 0.3, 0.72, 0.12, darkCloth)
+    hood.position.set(0, 2.75, 0.02)
+    this.playerVisual.add(hood)
+    // Wrapped expedition neck scarf collar + short shoulder drape
+    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.14, 14), scarf)
+    scarfCollar.position.set(0, 2.24, 0)
+    this.playerVisual.add(scarfCollar)
+    const scarfDrape = this.rounded(0.24, 0.36, 0.08, 0.03, scarf)
+    scarfDrape.position.set(0.14, 2.02, 0.28)
+    scarfDrape.rotation.x = 0.12
+    this.playerVisual.add(scarfDrape)
+    const satchel = this.rounded(0.34, 0.5, 0.16, 0.05, this.bronze)
+    satchel.position.set(-0.48, 1.1, -0.16)
+    satchel.rotation.z = -0.2
+    this.playerVisual.add(satchel)
+  }
+
+  private buildRoom(): THREE.Group {
+    const room = new THREE.Group()
+    room.name = 'Monumental sandstone archive chamber'
+    room.add(this.box(48, 0.6, 30, 0, -0.35, 0, this.sandstoneDark, true, true))
+    room.add(this.box(48, 13, 0.9, 0, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
+    room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
+    room.add(this.box(48, 0.55, 1.2, 0, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(0.6, 0.55, 30, -23.05, 0.5, 0, this.sandstoneLight, true, true))
+    room.add(this.box(0.6, 0.55, 30, 23.05, 0.5, 0, this.sandstoneLight, true, true))
+    room.add(this.box(48, 0.7, 1.35, 0, 11.6, -14.05, this.sandstoneLight, true, true))
+    room.add(this.box(1.35, 0.7, 30, -22.85, 11.6, 0, this.sandstoneLight, true, true))
+    room.add(this.box(1.35, 0.7, 30, 22.85, 11.6, 0, this.sandstoneLight, true, true))
+    const paving = new THREE.Group()
+    paving.name = 'Floor paving strips'
+    const addStrip = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const strip = new THREE.Mesh(this.unitBoxGeo, this.sandstone)
+      strip.scale.set(w, h, d)
+      strip.position.set(x, y, z)
+      strip.castShadow = false
+      strip.receiveShadow = false
+      paving.add(strip)
+    }
+    for (let x = -20; x <= 20; x += 4) {
+      if (x === -12) {
+        addStrip(0.035, 0.018, 5.8, -12, -0.049, -10.6)
+        addStrip(0.035, 0.018, 7.27, -12, -0.049, -2.785)
+        addStrip(0.035, 0.018, 11.26, -12, -0.049, 7.87)
+      } else {
+        addStrip(0.035, 0.018, 27, x, -0.049, 0)
+      }
+    }
+    for (let z = -12; z <= 12; z += 4) {
+      if (z === -8) {
+        addStrip(10, 0.018, 0.035, -17.5, -0.047, -8)
+        addStrip(34.54, 0.018, 0.035, 5.23, -0.047, -8)
+      } else {
+        addStrip(45, 0.018, 0.035, 0, -0.047, z)
+      }
+    }
+    room.add(paving)
+    return mergeStaticGroup(room, obj => obj.name === 'Floor paving strips')
+  }
+
+  private buildSouthWall(): void {
+    const south = new THREE.Group()
+    south.name = 'South temple wall'
+
+    // Main south perimeter wings and upper spandrel enclosing the hall behind the entrance portal.
+    south.add(this.box(16.1, 13, 0.9, -15.95, 6, 14.7, this.sandstone, true, true))
+    south.add(this.box(16.1, 13, 0.9, 15.95, 6, 14.7, this.sandstone, true, true))
+    south.add(this.box(16.0, 3.22, 0.9, 0, 10.89, 14.7, this.sandstone, true, true))
+
+    // Matching base skirting along both wings and continuous upper wall cornice at y = 11.6.
+    south.add(this.box(16.0, 0.55, 1.2, -16.0, 0.5, 14.15, this.sandstoneLight, true, true))
+    south.add(this.box(16.0, 0.55, 1.2, 16.0, 0.5, 14.15, this.sandstoneLight, true, true))
+    south.add(this.box(48, 0.7, 1.35, 0, 11.6, 14.05, this.sandstoneLight, true, true))
+
+    // Sandstone pilasters aligned with the four south colonnade rows plus engaged cornice caps.
+    for (const x of [-19.4, -12.7, 12.7, 19.4]) {
+      south.add(this.box(1.15, 0.45, 0.42, x, 0.98, 14.08, this.sandstoneLight, true, true))
+      south.add(this.box(0.88, 9.6, 0.34, x, 5.95, 14.1, this.sandstoneLight, true, true))
+      south.add(this.box(1.25, 0.52, 0.48, x, 10.95, 14.06, this.sandstoneLight, true, true))
+    }
+
+    // Subtle ashlar masonry courses across both south wings and the upper spandrel.
+    for (const cx of [-16.0, 16.0]) {
+      this.addAshlarWallCourses(south, cx, 14.23, 15.2, [1.9, 3.7, 5.5, 7.3, 9.1])
+    }
+    this.addAshlarWallCourses(south, 0, 14.23, 15.2, [10.35])
+
+    // Recessed sandstone threshold alcove directly behind the entrance pillars so no void is visible.
+    south.add(this.box(16.8, 0.6, 1.2, 0, -0.35, 15.6, this.sandstoneDark, false, true))
+    south.add(this.box(1.5, 9.6, 1.6, -7.15, 4.7, 15.0, this.sandstone, true, true))
+    south.add(this.box(1.5, 9.6, 1.6, 7.15, 4.7, 15.0, this.sandstone, true, true))
+    south.add(this.box(16.4, 9.8, 0.8, 0, 4.8, 15.65, this.sandstone, true, true))
+
+    // Carved sandstone temple stele & masonry courses inside the entrance threshold wall.
+    this.addAshlarWallCourses(south, 0, 15.22, 12.6, [1.6, 3.2, 4.8, 6.4, 8.0])
+    const stele = new THREE.Group()
+    stele.name = 'South entrance sandstone stele'
+    stele.position.set(0, 0, 15.16)
+    stele.add(this.rounded(5.4, 0.38, 0.55, 0.08, this.sandstoneDark).translateY(0.14))
+    stele.add(this.box(4.8, 6.9, 0.24, 0, 3.65, 0, this.sandstoneDark, false, true))
+    stele.add(this.box(3.8, 5.9, 0.16, 0, 3.55, -0.08, this.sandstoneLight, false, true))
+    stele.add(this.box(2.1, 4.4, 0.14, 0, 3.2, -0.14, this.sandstone, false, true))
+    stele.add(this.box(5.3, 0.56, 0.34, 0, 7.25, -0.06, this.sandstoneLight, false, true))
+    stele.add(this.box(4.9, 0.12, 0.26, 0, 6.9, -0.14, this.gold, false, false))
+    const steleSun = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 18), this.gold)
+    steleSun.rotation.x = Math.PI / 2
+    steleSun.position.set(0, 7.25, -0.24)
+    stele.add(steleSun)
+    for (const side of [-1, 1]) {
+      stele.add(this.box(0.55, 5.2, 0.18, side * 1.48, 3.45, -0.14, this.sandstoneLight, false, true))
+      for (let row = 0; row < 4; row += 1) {
+        const glyph = this.makeGlyph(glyphs[(row + (side > 0 ? 3 : 0)) % glyphs.length])
+        glyph.position.set(side * 1.48, 1.55 + row * 1.22, -0.24)
+        glyph.rotation.y = Math.PI
+        stele.add(glyph)
+      }
+    }
+    south.add(stele)
+    this.scene.add(mergeStaticGroup(south))
+
+    // Solid colliders backing the south wing walls and entrance threshold wall.
+    this.addCollider(-16.0, 14.15, 8.0, 0.6)
+    this.addCollider(16.0, 14.15, 8.0, 0.6)
+    this.addCollider(0, 15.05, 7.8, 0.55)
+  }
+
+  private addAshlarWallCourses(
+    parent: THREE.Group,
+    centerX: number,
+    z: number,
+    spanWidth: number,
+    ys: readonly number[],
+  ): void {
+    const segCount = Math.max(3, Math.round(spanWidth / 2.6))
+    const cellW = spanWidth / segCount
+    const blockW = cellW - 0.14
+    for (let row = 0; row < ys.length; row += 1) {
+      const y = ys[row]
+      const stagger = row % 2 === 0 ? 0 : cellW * 0.45
+      for (let i = 0; i < segCount; i += 1) {
+        const x = centerX - spanWidth * 0.5 + (i + 0.5) * cellW + (stagger - cellW * 0.2)
+        if (Math.abs(x - centerX) + blockW * 0.5 > spanWidth * 0.51) continue
+        const mat = (row + i) % 3 === 0 ? this.sandstoneLight : this.sandstone
+        const depth = (row + i) % 2 === 0 ? 0.08 : 0.05
+        parent.add(this.box(blockW, 1.32, depth, x, y, z, mat, false, true))
+      }
+    }
+  }
+
+  private buildRoof(): void {
+    const roof = new THREE.Group()
+    roof.name = 'Temple roof'
+
+    // Main sandstone roof deck spanning the full hall and entrance alcove (castShadow=false preserves sunbeams).
+    roof.add(this.box(48.6, 0.6, 32.0, 0, 12.45, 0.4, this.sandstone, false, true))
+
+    // Substantial transverse stone ceiling beams spanning East-West between wall cornices.
+    const beamZs = [-10.7, -6.8, -2.9, 1.0, 4.9, 10.6]
+    for (const z of beamZs) {
+      roof.add(this.box(46.2, 0.78, 0.96, 0, 11.76, z, this.sandstoneLight, false, true))
+      roof.add(this.box(45.8, 0.16, 1.12, 0, 11.42, z, this.sandstoneDark, false, true))
+    }
+
+    // Longitudinal stone coffer beams tying the colonnade bays North-South at y = 11.84.
+    for (const x of [-19.4, -12.7, -6.8, 6.8, 12.7, 19.4]) {
+      roof.add(this.box(0.84, 0.62, 28.4, x, 11.84, 0, this.sandstone, false, true))
+    }
+
+    // Framed temple coffer moldings & subtle gold/lapis accents neatly inside each central nave bay.
+    for (let i = 0; i < beamZs.length - 1; i += 1) {
+      const z0 = beamZs[i] + 0.52
+      const z1 = beamZs[i + 1] - 0.52
+      const bayDepth = z1 - z0
+      const bayCenter = (z0 + z1) * 0.5
+      for (const x of [-6.25, 6.25]) {
+        roof.add(this.box(0.18, 0.16, bayDepth, x, 12.06, bayCenter, this.sandstoneDark, false, true))
+        roof.add(this.box(0.08, 0.08, Math.max(0.5, bayDepth - 0.35), x - Math.sign(x) * 0.06, 11.98, bayCenter, this.gold, false, false))
+      }
+      roof.add(this.box(12.3, 0.18, 0.24, 0, 12.06, bayCenter, this.sandstoneDark, false, true))
+      roof.add(this.box(11.8, 0.08, 0.1, 0, 11.96, bayCenter, this.gold, false, false))
+    }
+
+    this.scene.add(mergeStaticGroup(roof))
+  }
+
+  private buildEntrance(): void {
+    const entrance = new THREE.Group()
+    entrance.name = 'Archive entrance'
+    entrance.position.z = 13.45
+    for (const x of [-7.1, 7.1]) {
+      entrance.add(this.rounded(1.65, 8.8, 1.45, 0.12, this.sandstoneLight).translateX(x).translateY(4.2))
+      entrance.add(this.box(1.9, 0.18, 1.7, x, 8.85, 0, this.gold, false, false))
+      this.addCollider(x, 13.45, 0.825, 0.725)
+    }
+    entrance.add(this.box(16.2, 1.4, 1.6, 0, 8.45, 0, this.sandstone, true, true))
+    entrance.add(this.box(17.6, 0.25, 1.9, 0, 9.2, 0, this.sandstoneLight, true, true))
+    entrance.add(this.box(15.1, 0.12, 1.72, 0, 8.25, -0.04, this.gold, false, false))
+    const sunDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.16, 20), this.gold)
+    sunDisk.rotation.x = Math.PI / 2
+    sunDisk.position.set(0, 8.62, -0.88)
+    entrance.add(sunDisk)
+    this.scene.add(mergeStaticGroup(entrance))
+  }
+
+  private buildColumns(): void {
+    const columnsGroup = new THREE.Group()
+    columnsGroup.name = 'Columns & architraves'
+    const xs = [-19.4, -12.7, 12.7, 19.4]
+    const zs = [-10.7, -2.9, 4.9, 10.6]
+    for (const x of xs) for (const z of zs) this.addColumn(columnsGroup, x, z, 1)
+    for (const x of [-6.8, 6.8]) this.addColumn(columnsGroup, x, -10.7, 0.92)
+    columnsGroup.add(this.box(44, 0.78, 0.88, 0, 10.8, -10.6, this.sandstoneLight, true, true))
+    columnsGroup.add(this.box(44, 0.72, 0.78, 0, 10.0, 10.55, this.sandstoneLight, true, true))
+    columnsGroup.add(this.box(0.82, 0.78, 22, -19.4, 10.8, 0, this.sandstoneLight, true, true))
+    columnsGroup.add(this.box(0.82, 0.78, 22, 19.4, 10.8, 0, this.sandstoneLight, true, true))
+    this.scene.add(mergeStaticGroup(columnsGroup))
+  }
+
+  private addColumn(parent: THREE.Group, x: number, z: number, scale: number): void {
+    const group = new THREE.Group()
+    group.position.set(x, 0, z)
+    group.add(this.rounded(1.45 * scale, 0.35, 1.45 * scale, 0.08, this.sandstoneLight).translateY(0.2))
+    group.add(this.rounded(1.1 * scale, 0.22, 1.1 * scale, 0.05, this.sandstone).translateY(0.52))
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.62 * scale, 0.7 * scale, 7.4 * scale, 16), this.sandstone)
+    shaft.position.y = 4.35 * scale
+    shaft.castShadow = true
+    shaft.receiveShadow = true
+    group.add(shaft)
+    for (let i = 0; i < 12; i += 1) {
+      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * scale, 0.055 * scale, 7.15 * scale, 5), this.sandstoneDark)
+      const a = (i / 12) * Math.PI * 2
+      rib.position.set(Math.cos(a) * 0.66 * scale, 4.35 * scale, Math.sin(a) * 0.66 * scale)
+      group.add(rib)
+    }
+    group.add(this.rounded(1.25 * scale, 0.32, 1.25 * scale, 0.07, this.sandstoneLight).translateY(8.16 * scale))
+    const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.95 * scale, 1.38 * scale, 0.92 * scale, 16), this.sandstoneLight)
+    capital.position.y = 8.72 * scale
+    capital.castShadow = true
+    group.add(capital)
+    for (let i = 0; i < 8; i += 1) {
+      const petal = new THREE.Mesh(new THREE.ConeGeometry(0.42 * scale, 0.9 * scale, 6), this.sandstone)
+      const a = (i / 8) * Math.PI * 2
+      petal.position.set(Math.cos(a) * 1.12 * scale, 9.02 * scale, Math.sin(a) * 1.12 * scale)
+      petal.scale.y = 0.7
+      petal.rotation.y = a
+      group.add(petal)
+    }
+    group.add(this.rounded(2.55 * scale, 0.38, 2.55 * scale, 0.08, this.sandstoneLight).translateY(9.52 * scale))
+    parent.add(group)
+    this.addCollider(x, z, 0.725 * scale, 0.725 * scale)
+  }
+
+  private buildPedestal(): void {
+    const group = new THREE.Group()
+    group.name = 'Central evidence pedestal'
+    group.position.set(0, 0, -1.2)
+    group.add(this.rounded(6.4, 0.38, 5.6, 0.12, this.sandstoneDark).translateY(0.2))
+    group.add(this.rounded(5.7, 0.42, 4.9, 0.1, this.sandstoneLight).translateY(0.58))
+    group.add(this.rounded(5.0, 0.5, 4.25, 0.11, this.sandstone).translateY(1.02))
+    group.add(this.box(4.2, 1.25, 3.5, 0, 1.78, 0, this.sandstone, true, true))
+    group.add(this.box(4.48, 0.18, 3.78, 0, 2.47, 0, this.sandstoneLight, true, true))
+    group.add(this.rounded(4.18, 0.22, 3.48, 0.08, this.basalt).translateY(2.65))
+    for (const x of [-1.82, 1.82]) for (const z of [-1.48, 1.48]) group.add(this.rounded(0.28, 1.8, 0.28, 0.07, this.gold).translateX(x).translateY(1.58).translateZ(z))
+    const wing = new THREE.Group()
+    wing.position.set(0, 1.92, 1.75)
+    wing.add(this.box(2.5, 0.16, 0.16, 0, 0, 0, this.gold, false, false))
+    const wingSun = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 20), this.gold)
+    wingSun.rotation.x = Math.PI / 2
+    wingSun.position.set(0, 0.04, 0.06)
+    wing.add(wingSun)
+    const wingSunCore = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.16, 16), this.vesselGold)
+    wingSunCore.rotation.x = Math.PI / 2
+    wingSunCore.position.set(0, 0.04, 0.07)
+    wing.add(wingSunCore)
+    for (const side of [-1, 1]) for (let i = 0; i < 6; i += 1) {
+      const feather = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.56 - i * 0.05, 3, 8), this.gold)
+      feather.position.set(side * (0.3 + i * 0.21), 0.04 + i * 0.03, 0)
+      feather.rotation.z = -side * (0.52 - i * 0.045)
+      wing.add(feather)
+    }
+    group.add(wing)
+    const capstone = this.rounded(2.2, 0.22, 2.0, 0.06, this.sandstoneLight).translateY(2.86)
+    group.add(capstone)
+    const tablet = this.rounded(1.26, 0.16, 0.86, 0.05, this.basalt)
+    tablet.position.set(0, 3.05, -0.1)
+    tablet.rotation.y = -0.08
+    group.add(tablet)
+    const split = this.box(0.05, 0.04, 0.78, 0, 3.13, -0.11, this.sandstoneDark, false, false)
+    split.rotation.z = 0.14
+    split.rotation.y = -0.08
+    group.add(split)
+    const seal = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 16), this.gold)
+    seal.rotation.x = Math.PI / 2
+    seal.position.set(0.36, 3.17, -0.14)
+    group.add(seal)
+    this.scene.add(mergeStaticGroup(group))
+    this.addCollider(0, -1.2, 3.08, 2.75)
+  }
+
+  private buildStatueCourt(): Promise<void> {
+    const statueGroup = new THREE.Group()
+    statueGroup.name = 'Amenhotep III statues'
+    this.statueGroup = statueGroup
+    this.scene.add(statueGroup)
+    const ready = this.loadAmenhotepStatues(statueGroup)
+
+    this.addCollider(-12.2, 1.4, 0.95, 1.32, STATUE_COURT_YAW)
+    this.addCollider(-12.2, -7.2, 0.95 * 0.92, 1.32 * 0.92, STATUE_COURT_YAW)
+    const sealPlinth = new THREE.Group()
+    sealPlinth.position.set(-10.8, 0, -0.45)
+    sealPlinth.add(this.rounded(0.92, 0.18, 0.66, 0.04, this.sandstoneDark).translateY(0.03))
+    sealPlinth.add(this.box(0.66, 0.96, 0.42, 0, 0.58, 0, this.sandstone, true, true))
+    sealPlinth.add(this.rounded(0.82, 0.16, 0.54, 0.04, this.sandstoneLight).translateY(1.12))
+    this.scene.add(mergeStaticGroup(sealPlinth))
+    this.addCollider(-10.8, -0.45, 0.46, 0.33)
+    const seal = new THREE.Group()
+    seal.position.set(-10.8, 1.25, -0.45)
+    seal.add(this.rounded(0.78, 0.12, 0.5, 0.06, this.lapis))
+    seal.add(this.box(0.14, 0.07, 0.14, 0, 0.08, 0, this.gold, false, false))
+    this.scene.add(mergeStaticGroup(seal))
+    return ready
+  }
+
+  private async loadAmenhotepStatues(statueGroup: THREE.Group): Promise<void> {
+    const origin = typeof window !== 'undefined' ? window.location?.href : undefined
+    if (!origin || !/^https?:/.test(origin)) return
+
+    const baseUrl = new URL(import.meta.env.BASE_URL, origin)
+    const modelUrl = new URL('models/amenhotep-iii/scene.gltf', baseUrl).href
+    const texVariant = `Texture_0_baseColor_${this.activeStatueTextureSize}.jpeg`
+    const manager = new THREE.LoadingManager()
+    manager.setURLModifier(url => url.replace(/Texture_0_baseColor(?:_\d+)?\.jpeg$/i, texVariant))
+    const loader = new GLTFLoader(manager)
+
+    await new Promise<void>(resolve => {
+      loader.load(
+        modelUrl,
+        (gltf) => {
+          const template = normalizeStatueTemplate(gltf.scene, AMENHOTEP_STATUE_HEIGHT)
+
+          const statueA = template.clone()
+          statueA.name = 'Amenhotep III statue A'
+          statueA.position.set(-12.2, -0.05, 1.4)
+          statueA.rotation.y = STATUE_COURT_YAW
+
+          const statueB = template.clone()
+          statueB.name = 'Amenhotep III statue B'
+          statueB.position.set(-12.2, -0.05, -7.2)
+          statueB.rotation.y = STATUE_COURT_YAW
+          statueB.scale.setScalar(0.92)
+
+          statueGroup.clear()
+          statueGroup.add(statueA, statueB)
+          this.renderer.invalidateShadows?.()
+          resolve()
+        },
+        undefined,
+        (error) => {
+          console.error('GLTFLoader error loading Amenhotep III statue:', error)
+          const fallbackA = this.makeStatue()
+          fallbackA.position.set(-12.2, 0, 1.4)
+          fallbackA.rotation.y = STATUE_COURT_YAW
+
+          const fallbackB = this.makeStatue()
+          fallbackB.position.set(-12.2, 0, -7.2)
+          fallbackB.rotation.y = STATUE_COURT_YAW
+          fallbackB.scale.setScalar(0.92)
+
+          statueGroup.clear()
+          statueGroup.add(fallbackA, fallbackB)
+          this.renderer.invalidateShadows?.()
+          resolve()
+        },
+      )
+    })
+  }
+
+  private swapStatueTextureVariant(targetSize: 1024 | 2048): void {
+    if (!this.statueGroup) return
+    const origin = typeof window !== 'undefined' ? window.location?.href : undefined
+    if (!origin || !/^https?:/.test(origin)) return
+    const texUrl = new URL(`models/amenhotep-iii/textures/Texture_0_baseColor_${targetSize}.jpeg`, new URL(import.meta.env.BASE_URL, origin)).href
+    const loader = new THREE.TextureLoader()
+    loader.load(texUrl, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.flipY = false
+      const oldMaps = new Set<THREE.Texture>()
+      this.statueGroup?.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh) return
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial
+          if (std && std.map && std.map !== tex) {
+            oldMaps.add(std.map)
+            std.map = tex
+            std.needsUpdate = true
+          }
+        }
+      })
+      for (const old of oldMaps) old.dispose()
+    })
+  }
+
+  private makeStatue(): THREE.Group {
+    const group = new THREE.Group()
+    group.name = 'Seated royal statue'
+    group.add(this.rounded(2.56, 0.34, 1.84, 0.08, this.sandstoneDark).translateY(0.18))
+    group.add(this.rounded(2.35, 2.7, 1.65, 0.13, this.sandstoneLight).translateY(1.65).translateZ(0.08))
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.94, 2.05, 16), this.sandstone)
+    torso.position.set(0, 3.15, -0.12)
+    torso.castShadow = true
+    group.add(torso)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.64, 18, 12), this.sandstoneLight)
+    head.scale.set(0.9, 1.18, 0.9)
+    head.position.set(0, 4.55, -0.12)
+    head.castShadow = true
+    group.add(head)
+    const nemes = new THREE.Mesh(new THREE.ConeGeometry(1.12, 1.75, 4), this.sandstoneLight)
+    nemes.scale.set(0.98, 1, 0.72)
+    nemes.position.set(0, 4.55, 0.04)
+    nemes.rotation.y = Math.PI / 4
+    group.add(nemes)
+    for (let i = 0; i < 5; i += 1) group.add(this.box(1.44 - i * 0.12, 0.065, 0.04, 0, 4.0 + i * 0.23, -0.82 + i * 0.03, this.lapis, false, false))
+    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.52, 6), this.bronze)
+    beard.position.set(0, 4.0, -0.68)
+    beard.rotation.x = -Math.PI / 2
+    group.add(beard)
+    for (const side of [-1, 1]) {
+      const arm = this.rounded(0.35, 1.65, 0.38, 0.1, this.sandstone)
+      arm.position.set(side * 0.92, 2.95, -0.25)
+      arm.rotation.z = side * -0.1
+      group.add(arm)
+      group.add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), this.sandstoneLight)).position.set(side * 0.91, 2.27, -0.9)
+      const leg = this.rounded(0.62, 1.4, 0.68, 0.11, this.sandstoneLight)
+      leg.position.set(side * 0.42, 1.5, -0.86)
+      group.add(leg)
+      group.add(this.rounded(0.72, 0.22, 1.15, 0.06, this.sandstone).translateX(side * 0.42).translateY(0.76).translateZ(-1.05))
+      group.add(this.box(0.16, 1.1, 0.08, side * 1.37, 2.4, 0.18, this.lapis, false, false))
+    }
+    return group
+  }
+
+  private buildReliefGallery(): void {
+    const reliefs = new THREE.Group()
+    reliefs.name = 'Hieroglyphic relief gallery'
+    reliefs.add(this.makeReliefPanel(-7.65, 5.9, -14.18, 0, 6.1))
+    reliefs.add(this.makeReliefPanel(7.65, 5.9, -14.18, 0, 6.1))
+    reliefs.add(this.makeReliefPanel(-23.02, 6.3, -2.4, Math.PI / 2, 13.0))
+    reliefs.add(this.makeReliefPanel(23.02, 6.3, -2.4, -Math.PI / 2, 13.0))
+    this.scene.add(mergeStaticGroup(reliefs))
+  }
+
+  private makeReliefPanel(x: number, y: number, z: number, rotationY: number, width = 15.5): THREE.Group {
+    const panel = new THREE.Group()
+    panel.name = 'Deep-carved hieroglyphic relief'
+    panel.position.set(x, y, z)
+    panel.rotation.y = rotationY
+    const innerWidth = width - 1.0
+    const dividerWidth = width - 2.0
+    const borderX = width / 2 - 1.05
+    panel.add(this.rounded(width, 6.4, 0.28, 0.06, this.sandstoneDark))
+    panel.add(this.rounded(innerWidth, 5.55, 0.16, 0.04, this.sandstoneLight).translateZ(0.14))
+    for (const yy of [-2.15, -0.72, 0.72, 2.15]) panel.add(this.box(dividerWidth, 0.055, 0.08, 0, yy, 0.22, this.sandstoneDark, false, false))
+    for (const xx of [-borderX, borderX]) panel.add(this.box(0.16, 5.75, 0.08, xx, 0, 0.22, this.sandstoneDark, false, false))
+    const cols = Math.max(3, Math.floor((width - 2.3) / 1.3))
+    const colSpacing = Math.min(1.28, (width - 2.6) / Math.max(1, cols - 1))
+    for (let row = 0; row < 4; row += 1) for (let col = 0; col < cols; col += 1) {
+      const glyph = this.makeGlyph(glyphs[(row * 3 + col) % glyphs.length])
+      const colX = (col - (cols - 1) / 2) * colSpacing
+      glyph.position.set(colX, -2.1 + row * 1.42, 0.22)
+      panel.add(glyph)
+    }
+    const sunDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 18), this.gold)
+    sunDisk.rotation.x = Math.PI / 2
+    sunDisk.position.set(0, 2.83, 0.16)
+    panel.add(sunDisk)
+    for (const side of [-1, 1]) for (let i = 0; i < 6; i += 1) {
+      const feather = this.box(0.65 - i * 0.08, 0.18, 0.1, side * (0.7 + i * 0.42), 2.82 - i * 0.1, 0.14, this.gold, false, false)
+      feather.rotation.z = -side * (0.18 + i * 0.04)
+      panel.add(feather)
+    }
+    return panel
+  }
+
+  private makeGlyph(kind: typeof glyphs[number]): THREE.Group {
+    const g = new THREE.Group()
+    const m = this.sandstoneDark
+    if (kind === 'eye') {
+      const eye = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.06, 6, 12), m)
+      eye.scale.y = 0.65
+      g.add(eye, this.box(0.45, 0.05, 0.06, 0, -0.2, 0, m, false, false))
+    } else if (kind === 'reed') g.add(this.box(0.08, 0.52, 0.07, 0, 0, 0, m, false, false), this.box(0.28, 0.08, 0.07, 0, 0.1, 0, m, false, false))
+    else if (kind === 'ankh') {
+      const loop = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.05, 6, 12), m)
+      loop.position.y = 0.18
+      g.add(loop, this.box(0.08, 0.5, 0.06, 0, -0.05, 0, m, false, false), this.box(0.44, 0.08, 0.06, 0, 0.02, 0, m, false, false))
+    } else if (kind === 'bird') {
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), m), this.box(0.1, 0.26, 0.07, 0, -0.18, 0, m, false, false))
+      const wing = this.box(0.34, 0.14, 0.05, 0.18, 0.02, 0, m, false, false)
+      wing.rotation.z = 0.5
+      g.add(wing)
+    } else if (kind === 'lotus') {
+      for (const side of [-1, 0, 1]) {
+        const petal = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.46, 5), m)
+        petal.position.set(side * 0.17, 0.08 - Math.abs(side) * 0.03, 0)
+        petal.rotation.z = -side * 0.42
+        g.add(petal)
+      }
+      g.add(this.box(0.06, 0.24, 0.06, 0, -0.25, 0, m, false, false))
+    } else {
+      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 10), m)
+      sun.rotation.x = Math.PI / 2
+      g.add(sun)
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2
+        const ray = this.box(0.04, 0.16, 0.04, Math.sin(a) * 0.22, Math.cos(a) * 0.22, 0, m, false, false)
+        ray.rotation.z = -a
+        g.add(ray)
+      }
+    }
+    return g
+  }
+
+  private buildArtifacts(): void {
+    const basaltTopY = 1.55
+    for (const x of [10.6, 15.5]) {
+      const stand = new THREE.Group()
+      stand.name = `East gallery artifact stand ${x}`
+      stand.position.set(x, 0, -2.5)
+      stand.add(this.rounded(2.8, 0.24, 2.8, 0.06, this.sandstoneDark).translateY(0.16))
+      stand.add(this.rounded(2.25, 0.34, 2.25, 0.06, this.sandstoneLight).translateY(0.46))
+      stand.add(this.box(1.4, 1.0, 0.9, 0, 1.05, 0, this.basalt, true, true))
+
+      const bronzeAmphora = this.buildBronzeAmphoraVessel()
+      bronzeAmphora.position.set(0, basaltTopY, 0)
+      stand.add(bronzeAmphora)
+
+      const goldJar = this.buildGoldUnguentJar()
+      goldJar.position.set(-0.45, basaltTopY, -0.2)
+      stand.add(goldJar)
+
+      const lapisJar = this.buildLapisCanopicJar()
+      lapisJar.position.set(0.5, basaltTopY, -0.2)
+      stand.add(lapisJar)
+
+      this.scene.add(
+        mergeStaticGroup(
+          stand,
+          obj =>
+            obj.name === 'Bronze amphora vessel' ||
+            obj.name === 'Gold unguent jar' ||
+            obj.name === 'Lapis stone vessel',
+        ),
+      )
+      this.addCollider(x, -2.5, 1.4, 1.4)
+    }
+    const table = new THREE.Group()
+    table.name = 'East gallery display table'
+    table.position.set(12.2, 0, 6.8)
+    table.add(this.rounded(5.0, 0.32, 2.2, 0.07, this.sandstoneDark).translateY(0.2))
+    table.add(this.rounded(4.4, 0.4, 1.7, 0.07, this.sandstoneLight).translateY(0.56))
+    for (const x of [-1.5, 1.5]) {
+      table.add(this.box(0.48, 1.5, 0.48, x, 1.36, 0, this.sandstone, true, true))
+      const ewer = this.buildTableCeremonialEwer()
+      ewer.position.set(x, 2.11, 0)
+      table.add(ewer)
+    }
+    this.scene.add(mergeStaticGroup(table))
+    this.addCollider(12.2, 6.8, 2.5, 1.1)
+  }
+
+  private buildTableCeremonialEwer(): THREE.Group {
+    const ewer = new THREE.Group()
+    ewer.name = 'Table ceremonial gold ewer'
+    const profile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.16, 0.0),
+      new THREE.Vector2(0.17, 0.028),
+      new THREE.Vector2(0.12, 0.075),
+      new THREE.Vector2(0.095, 0.13),
+      new THREE.Vector2(0.18, 0.25),
+      new THREE.Vector2(0.23, 0.42),
+      new THREE.Vector2(0.215, 0.56),
+      new THREE.Vector2(0.14, 0.68),
+      new THREE.Vector2(0.092, 0.76),
+      new THREE.Vector2(0.096, 0.92),
+      new THREE.Vector2(0.145, 1.02),
+      new THREE.Vector2(0.152, 1.06),
+      new THREE.Vector2(0.128, 1.07),
+      new THREE.Vector2(0.076, 1.04),
+      new THREE.Vector2(0.068, 0.88),
+      new THREE.Vector2(0.064, 0.72),
+      new THREE.Vector2(0.0, 0.72),
+    ]
+    const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 28), this.vesselGold)
+    body.castShadow = true
+    body.receiveShadow = true
+    ewer.add(body)
+    const cavity = new THREE.Mesh(new THREE.CircleGeometry(0.064, 16), this.vesselCavity)
+    cavity.rotation.x = -Math.PI / 2
+    cavity.position.y = 0.725
+    ewer.add(cavity)
+    for (const [y, r, tube] of [
+      [0.56, 0.216, 0.008],
+      [0.76, 0.094, 0.009],
+      [0.92, 0.098, 0.008],
+    ] as Array<[number, number, number]>) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, 22), this.vesselGoldBand)
+      band.rotation.x = Math.PI / 2
+      band.position.y = y
+      ewer.add(band)
+    }
+    return ewer
+  }
+
+  private buildFutureGateways(): void {
+    const labels: Array<'الأرض' | 'الاقتصاد' | 'المملكة'> = ['الأرض', 'الاقتصاد', 'المملكة']
+    const xs = [-15.3, 0, 15.3]
+    for (let i = 0; i < labels.length; i += 1) {
+      const gate = new THREE.Group()
+      gate.name = `بوابة مستقبلية مختومة: ${labels[i]}`
+      gate.position.set(xs[i], 0, -13.65)
+      gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(-2.8).translateY(3.25))
+      gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(2.8).translateY(3.25))
+      gate.add(this.box(7.8, 1.35, 1.15, 0, 7.0, 0, this.sandstone, true, true))
+      gate.add(this.box(5.7, 0.16, 0.24, 0, 6.24, 0.56, this.gold, false, false))
+      if (labels[i] === 'الأرض') {
+        const moving = new THREE.Group()
+        const left = new THREE.Group()
+        const right = new THREE.Group()
+        left.position.x = -1.56
+        right.position.x = 1.56
+        left.add(this.box(3.08, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
+        right.add(this.box(3.08, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
+        left.add(this.makeGatewayEmblem(labels[i]))
+        moving.add(left, right)
+        this.landDoorLeaves = [left, right]
+        moving.position.set(xs[i], 0, -13.65)
+        this.scene.add(mergeStaticGroup(gate), moving)
+        this.landGatewayCollider = { x: xs[i], z: -13.65, hx: 3.9, hz: 0.55, cos: 1, sin: 0, active: true }
+        this.colliders.push(this.landGatewayCollider)
+      } else {
+        gate.add(this.box(6.25, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
+        gate.add(this.makeGatewayEmblem(labels[i]))
+        this.scene.add(mergeStaticGroup(gate))
+        this.addCollider(xs[i], -13.65, 3.9, 0.55)
+      }
+    }
+  }
+
+  private makeGatewayEmblem(kind: 'الأرض' | 'الاقتصاد' | 'المملكة'): THREE.Group {
+    const emblem = new THREE.Group()
+    emblem.position.set(0, 3.4, -0.43)
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), this.vesselGold)
+    emblem.add(ring)
+    const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.04, 24), this.basalt)
+    backDisc.rotation.x = Math.PI / 2
+    backDisc.position.z = -0.02
+    emblem.add(backDisc)
+
+    if (kind === 'الأرض') {
+      // Land: horizon mound + solar disc + lotus shoots
+      emblem.add(this.box(0.84, 0.1, 0.07, 0, -0.22, 0.02, this.gold, false, false))
+      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18), this.vesselGold)
+      sun.rotation.x = Math.PI / 2
+      sun.position.set(0, 0.08, 0.03)
+      emblem.add(sun)
+      for (const s of [-1, 0, 1]) {
+        const stem = this.box(0.055, 0.36, 0.06, s * 0.22, -0.02, 0.02, this.gold, false, false)
+        stem.rotation.z = -s * 0.28
+        emblem.add(stem)
+      }
+    } else if (kind === 'الاقتصاد') {
+      // Economy: balanced temple scales / grain measure
+      emblem.add(this.box(0.07, 0.72, 0.07, 0, 0.0, 0.02, this.gold, false, false))
+      emblem.add(this.box(0.76, 0.065, 0.07, 0, 0.26, 0.02, this.gold, false, false))
+      for (const s of [-1, 1]) {
+        emblem.add(this.box(0.035, 0.32, 0.05, s * 0.34, 0.08, 0.02, this.gold, false, false))
+        emblem.add(this.box(0.24, 0.06, 0.08, s * 0.34, -0.09, 0.03, this.vesselGold, false, false))
+      }
+      emblem.add(this.box(0.32, 0.08, 0.08, 0, -0.36, 0.02, this.gold, false, false))
+    } else {
+      // Kingdom: royal cartouche + flanking protective feathers + solar crown
+      const cartouche = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 8, 20), this.vesselGold)
+      cartouche.scale.set(0.75, 1.35, 1)
+      cartouche.position.set(0, -0.02, 0.03)
+      emblem.add(cartouche)
+      emblem.add(this.box(0.38, 0.06, 0.07, 0, -0.38, 0.03, this.gold, false, false))
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16), this.vesselGold)
+      crown.rotation.x = Math.PI / 2
+      crown.position.set(0, 0.38, 0.03)
+      emblem.add(crown)
+      for (const s of [-1, 1]) {
+        const wing = this.box(0.26, 0.07, 0.06, s * 0.34, 0.1, 0.02, this.gold, false, false)
+        wing.rotation.z = -s * 0.32
+        emblem.add(wing)
+      }
+    }
+    return emblem
+  }
+
+  private buildBronzeAmphoraVessel(): THREE.Group {
+    const vessel = new THREE.Group()
+    vessel.name = 'Bronze amphora vessel'
+
+    // Outer-to-inner continuous hollow profile grounded cleanly at local y = 0.
+    const profile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.162, 0.0),
+      new THREE.Vector2(0.17, 0.022),
+      new THREE.Vector2(0.155, 0.048),
+      new THREE.Vector2(0.122, 0.082),
+      new THREE.Vector2(0.104, 0.118),
+      new THREE.Vector2(0.118, 0.16),
+      new THREE.Vector2(0.172, 0.245),
+      new THREE.Vector2(0.228, 0.365),
+      new THREE.Vector2(0.262, 0.495),
+      new THREE.Vector2(0.266, 0.585),
+      new THREE.Vector2(0.248, 0.665),
+      new THREE.Vector2(0.212, 0.725),
+      new THREE.Vector2(0.145, 0.772),
+      new THREE.Vector2(0.114, 0.805),
+      new THREE.Vector2(0.102, 0.885),
+      new THREE.Vector2(0.10, 0.985),
+      new THREE.Vector2(0.108, 1.06),
+      new THREE.Vector2(0.138, 1.12),
+      new THREE.Vector2(0.162, 1.148),
+      new THREE.Vector2(0.164, 1.17),
+      new THREE.Vector2(0.15, 1.18),
+      new THREE.Vector2(0.124, 1.18),
+      new THREE.Vector2(0.108, 1.16),
+      new THREE.Vector2(0.092, 1.095),
+      new THREE.Vector2(0.085, 0.96),
+      new THREE.Vector2(0.08, 0.82),
+      new THREE.Vector2(0.0, 0.82),
+    ]
+    const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 32), this.vesselBronze)
+    body.castShadow = true
+    body.receiveShadow = true
+    vessel.add(body)
+
+    // Deep throat shadow disc so the inner neck opening reads clearly hollow.
+    const cavityCap = new THREE.Mesh(new THREE.CircleGeometry(0.08, 20), this.vesselCavity)
+    cavityCap.rotation.x = -Math.PI / 2
+    cavityCap.position.y = 0.825
+    vessel.add(cavityCap)
+
+    // Decorative bronze collar bands at the foot, shoulder, and neck.
+    for (const [y, r, tube] of [
+      [0.082, 0.122, 0.009],
+      [0.726, 0.21, 0.01],
+      [0.806, 0.113, 0.011],
+      [1.062, 0.11, 0.01],
+    ] as Array<[number, number, number]>) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, 24), this.vesselBronzeTrim)
+      band.rotation.x = Math.PI / 2
+      band.position.y = y
+      vessel.add(band)
+    }
+
+    // Twin arched loop handles sweeping from upper shoulder to neck collar without touching neighbor vessels.
+    for (const side of [-1, 1] as const) {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.195, 0.7, 0),
+        new THREE.Vector3(side * 0.278, 0.78, 0),
+        new THREE.Vector3(side * 0.302, 0.9, 0),
+        new THREE.Vector3(side * 0.258, 1.02, 0),
+        new THREE.Vector3(side * 0.172, 1.075, 0),
+        new THREE.Vector3(side * 0.104, 1.06, 0),
+      ])
+      const handle = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.02, 8, false), this.vesselBronzeTrim)
+      handle.castShadow = true
+      vessel.add(handle)
+
+      const lowerBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.024, 12), this.vesselBronzeTrim)
+      lowerBoss.position.set(side * 0.205, 0.708, 0)
+      lowerBoss.rotation.z = side * -0.58
+      vessel.add(lowerBoss)
+    }
+
+    return mergeStaticGroup(vessel)
+  }
+
+  private buildGoldUnguentJar(): THREE.Group {
+    const vessel = new THREE.Group()
+    vessel.name = 'Gold unguent jar'
+
+    // Rounded pear-shaped Egyptian unguent jar with slender collared neck and wide beveled rim.
+    const profile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.112, 0.0),
+      new THREE.Vector2(0.118, 0.02),
+      new THREE.Vector2(0.106, 0.042),
+      new THREE.Vector2(0.145, 0.095),
+      new THREE.Vector2(0.184, 0.18),
+      new THREE.Vector2(0.194, 0.265),
+      new THREE.Vector2(0.182, 0.35),
+      new THREE.Vector2(0.152, 0.43),
+      new THREE.Vector2(0.112, 0.5),
+      new THREE.Vector2(0.082, 0.542),
+      new THREE.Vector2(0.074, 0.585),
+      new THREE.Vector2(0.076, 0.65),
+      new THREE.Vector2(0.096, 0.7),
+      new THREE.Vector2(0.136, 0.735),
+      new THREE.Vector2(0.138, 0.766),
+      new THREE.Vector2(0.128, 0.78),
+      new THREE.Vector2(0.076, 0.78),
+      new THREE.Vector2(0.066, 0.752),
+      new THREE.Vector2(0.056, 0.665),
+      new THREE.Vector2(0.052, 0.5),
+      new THREE.Vector2(0.0, 0.5),
+    ]
+    const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 32), this.vesselGold)
+    body.castShadow = true
+    body.receiveShadow = true
+    vessel.add(body)
+
+    const cavityCap = new THREE.Mesh(new THREE.CircleGeometry(0.052, 18), this.vesselCavity)
+    cavityCap.rotation.x = -Math.PI / 2
+    cavityCap.position.y = 0.505
+    vessel.add(cavityCap)
+
+    // Raised decorative neck collar rings and subtle engraved gold bands around the upper belly.
+    for (const [y, r, tube, mat] of [
+      [0.37, 0.175, 0.0055, this.vesselGoldBand],
+      [0.41, 0.16, 0.0055, this.vesselGoldBand],
+      [0.546, 0.083, 0.0085, this.vesselGold],
+      [0.59, 0.078, 0.0075, this.vesselGoldBand],
+    ] as Array<[number, number, number, THREE.Material]>) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 6, 24), mat)
+      band.rotation.x = Math.PI / 2
+      band.position.y = y
+      vessel.add(band)
+    }
+
+    return mergeStaticGroup(vessel)
+  }
+
+  private buildLapisCanopicJar(): THREE.Group {
+    const vessel = new THREE.Group()
+    vessel.name = 'Lapis stone vessel'
+
+    // Rounded carved lapis stone jar body with recessed lip collar and hollow interior.
+    const bodyProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.12, 0.0),
+      new THREE.Vector2(0.126, 0.024),
+      new THREE.Vector2(0.114, 0.046),
+      new THREE.Vector2(0.15, 0.115),
+      new THREE.Vector2(0.178, 0.21),
+      new THREE.Vector2(0.184, 0.295),
+      new THREE.Vector2(0.168, 0.378),
+      new THREE.Vector2(0.136, 0.434),
+      new THREE.Vector2(0.098, 0.456),
+      new THREE.Vector2(0.104, 0.478),
+      new THREE.Vector2(0.114, 0.492),
+      new THREE.Vector2(0.088, 0.492),
+      new THREE.Vector2(0.076, 0.458),
+      new THREE.Vector2(0.072, 0.34),
+      new THREE.Vector2(0.0, 0.34),
+    ]
+    const body = new THREE.Mesh(new THREE.LatheGeometry(bodyProfile, 32), this.vesselLapis)
+    body.castShadow = true
+    body.receiveShadow = true
+    vessel.add(body)
+
+    // Fitted domed stone lid with collar overhang and sculpted lotus-bud finial.
+    const lidProfile = [
+      new THREE.Vector2(0.084, 0.476),
+      new THREE.Vector2(0.125, 0.476),
+      new THREE.Vector2(0.128, 0.496),
+      new THREE.Vector2(0.122, 0.526),
+      new THREE.Vector2(0.102, 0.558),
+      new THREE.Vector2(0.066, 0.585),
+      new THREE.Vector2(0.028, 0.6),
+      new THREE.Vector2(0.025, 0.614),
+      new THREE.Vector2(0.039, 0.626),
+      new THREE.Vector2(0.028, 0.64),
+      new THREE.Vector2(0.046, 0.664),
+      new THREE.Vector2(0.041, 0.688),
+      new THREE.Vector2(0.02, 0.708),
+      new THREE.Vector2(0.0, 0.72),
+    ]
+    const lid = new THREE.Mesh(new THREE.LatheGeometry(lidProfile, 32), this.vesselLapis)
+    lid.castShadow = true
+    lid.receiveShadow = true
+    vessel.add(lid)
+
+    // Subtle Egyptian-inspired carved lotus collar & gold-inlaid neck/finial rings.
+    const collarInlay = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.006, 6, 24), this.vesselGoldBand)
+    collarInlay.rotation.x = Math.PI / 2
+    collarInlay.position.y = 0.436
+    vessel.add(collarInlay)
+
+    const finialCollar = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.005, 6, 18), this.vesselGoldBand)
+    finialCollar.rotation.x = Math.PI / 2
+    finialCollar.position.y = 0.612
+    vessel.add(finialCollar)
+
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2
+      const petal = new THREE.Mesh(new THREE.SphereGeometry(0.017, 6, 5), this.vesselLapis)
+      petal.scale.set(0.85, 1.55, 0.45)
+      petal.position.set(Math.sin(a) * 0.156, 0.396, Math.cos(a) * 0.156)
+      petal.rotation.y = a
+      petal.rotation.x = 0.38
+      vessel.add(petal)
+    }
+
+    return mergeStaticGroup(vessel)
+  }
+
+  private buildTorches(): void {
+    // Shared stepped sandstone & bronze geometries across all four torches for Chromebook performance.
+    const lowerBaseGeo = new RoundedBoxGeometry(0.96, 0.16, 0.96, 1, 0.03)
+    const upperBaseGeo = new RoundedBoxGeometry(0.72, 0.14, 0.72, 1, 0.03)
+    const cornerTabGeo = new THREE.BoxGeometry(0.15, 0.11, 0.15)
+    const basePlateGeo = new RoundedBoxGeometry(0.54, 0.045, 0.54, 1, 0.015)
+    const baseTrimGeo = new RoundedBoxGeometry(0.44, 0.028, 0.44, 1, 0.01)
+
+    const shaftProfile = [
+      new THREE.Vector2(0.0, 0.31),
+      new THREE.Vector2(0.195, 0.31),
+      new THREE.Vector2(0.188, 0.35),
+      new THREE.Vector2(0.156, 0.39),
+      new THREE.Vector2(0.126, 0.43),
+      new THREE.Vector2(0.106, 0.52),
+      new THREE.Vector2(0.094, 0.92),
+      new THREE.Vector2(0.088, 1.36),
+      new THREE.Vector2(0.096, 1.74),
+      new THREE.Vector2(0.118, 1.86),
+      new THREE.Vector2(0.15, 1.95),
+      new THREE.Vector2(0.172, 2.0),
+      new THREE.Vector2(0.135, 2.02),
+      new THREE.Vector2(0.0, 2.02),
+    ]
+    const shaftGeo = new THREE.LatheGeometry(shaftProfile, 16)
+    const ribGeo = new THREE.BoxGeometry(0.024, 1.28, 0.024)
+    const footBandGeo = new THREE.TorusGeometry(0.128, 0.012, 5, 16)
+    const midBandGeo = new THREE.TorusGeometry(0.095, 0.011, 5, 16)
+    const engravedRingGeo = new THREE.TorusGeometry(0.092, 0.006, 4, 16)
+    const neckBandGeo = new THREE.TorusGeometry(0.12, 0.012, 5, 16)
+    const lotusPetalGeo = new THREE.CylinderGeometry(0.026, 0.012, 0.11, 5)
+
+    // Hollow bronze brazier bowl with flared belly, rolled rim, and recessed charcoal chamber.
+    const brazierProfile = [
+      new THREE.Vector2(0.0, 2.0),
+      new THREE.Vector2(0.135, 2.0),
+      new THREE.Vector2(0.23, 2.05),
+      new THREE.Vector2(0.325, 2.15),
+      new THREE.Vector2(0.365, 2.26),
+      new THREE.Vector2(0.376, 2.32),
+      new THREE.Vector2(0.405, 2.35),
+      new THREE.Vector2(0.408, 2.38),
+      new THREE.Vector2(0.36, 2.38),
+      new THREE.Vector2(0.34, 2.34),
+      new THREE.Vector2(0.315, 2.27),
+      new THREE.Vector2(0.23, 2.18),
+      new THREE.Vector2(0.12, 2.14),
+      new THREE.Vector2(0.0, 2.14),
+    ]
+    const brazierGeo = new THREE.LatheGeometry(brazierProfile, 22)
+    const rimRingGeo = new THREE.TorusGeometry(0.395, 0.013, 5, 20)
+    const bowlLugGeo = new THREE.BoxGeometry(0.044, 0.068, 0.036)
+    const emberMoundGeo = new THREE.CylinderGeometry(0.23, 0.14, 0.055, 10)
+    const emberChunkGeo = new THREE.DodecahedronGeometry(0.052, 0)
+
+    const emberBedMat = new THREE.MeshStandardMaterial({
+      color: '#1b0c06',
+      emissive: '#b82805',
+      emissiveIntensity: 0.68,
+      roughness: 0.94,
+      metalness: 0.04,
+    })
+    const emberCoalMat = new THREE.MeshStandardMaterial({
+      color: '#240f07',
+      emissive: '#ff4d0d',
+      emissiveIntensity: 1.05,
+      roughness: 0.88,
+      metalness: 0.04,
+    })
+
+    // Curved, overlapping flame-veil geometries (zero cone/spike tips; shader carves turbulent tongues).
+    const coreFlameVeilGeo = makeCurvedFlameVeilGeometry(0.4, 0.94, 2.2, 0.1, 0.035, 0.025)
+    const midFlameVeilGeo = makeCurvedFlameVeilGeometry(0.46, 0.8, 1.95, 0.085, 0.06, -0.035)
+    const outerFlameVeilGeo = makeCurvedFlameVeilGeometry(0.4, 0.68, 1.75, 0.075, -0.05, 0.04)
+    const glowHaloGeo = new THREE.IcosahedronGeometry(0.6, 3)
+    const emberPointsGeo = makeRisingEmbersGeometry(6)
+
+    const positions: Array<[number, number]> = [
+      [-20.6, -8.6],
+      [20.6, -8.6],
+      [-20.6, 8.1],
+      [20.6, 8.1],
+    ]
+
+    positions.forEach(([x, z], torchIdx) => {
+      const group = new THREE.Group()
+      group.name = 'Ancient Egyptian standing torch'
+      group.position.set(x, 0, z)
+
+      const staticTorch = new THREE.Group()
+      staticTorch.name = 'Torch architectural structure'
+
+      // 1. Stepped sandstone pedestal base flush on floor at y = -0.05
+      const lowerBase = new THREE.Mesh(lowerBaseGeo, this.sandstone)
+      lowerBase.position.y = 0.03
+      lowerBase.castShadow = true
+      lowerBase.receiveShadow = true
+      staticTorch.add(lowerBase)
+
+      const upperBase = new THREE.Mesh(upperBaseGeo, this.sandstoneLight)
+      upperBase.position.y = 0.18
+      upperBase.castShadow = true
+      upperBase.receiveShadow = true
+      staticTorch.add(upperBase)
+
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const tab = new THREE.Mesh(cornerTabGeo, this.sandstone)
+          tab.position.set(sx * 0.28, 0.255, sz * 0.28)
+          tab.castShadow = true
+          tab.receiveShadow = true
+          staticTorch.add(tab)
+        }
+      }
+
+      const basePlate = new THREE.Mesh(basePlateGeo, this.vesselBronze)
+      basePlate.position.y = 0.272
+      basePlate.castShadow = true
+      basePlate.receiveShadow = true
+      staticTorch.add(basePlate)
+
+      const baseTrim = new THREE.Mesh(baseTrimGeo, this.vesselBronzeTrim)
+      baseTrim.position.y = 0.305
+      baseTrim.castShadow = true
+      staticTorch.add(baseTrim)
+
+      // 2. Refined bronze shaft with tapered waist, vertical flutes, engraved rings & lotus collar
+      const shaft = new THREE.Mesh(shaftGeo, this.vesselBronze)
+      shaft.castShadow = true
+      shaft.receiveShadow = true
+      staticTorch.add(shaft)
+
+      for (let i = 0; i < 4; i += 1) {
+        const angle = (i / 4) * Math.PI * 2 + Math.PI / 4
+        const rib = new THREE.Mesh(ribGeo, this.vesselBronzeTrim)
+        rib.position.set(Math.cos(angle) * 0.092, 1.13, Math.sin(angle) * 0.092)
+        rib.rotation.y = -angle
+        rib.castShadow = true
+        staticTorch.add(rib)
+      }
+
+      for (const [bandGeo, bandMat, bandY] of [
+        [footBandGeo, this.vesselBronzeTrim, 0.43],
+        [engravedRingGeo, this.vesselGoldBand, 1.11],
+        [midBandGeo, this.vesselBronzeTrim, 1.15],
+        [engravedRingGeo, this.vesselGoldBand, 1.19],
+        [neckBandGeo, this.vesselBronzeTrim, 1.85],
+      ] as Array<[THREE.BufferGeometry, THREE.Material, number]>) {
+        const band = new THREE.Mesh(bandGeo, bandMat)
+        band.rotation.x = Math.PI / 2
+        band.position.y = bandY
+        staticTorch.add(band)
+      }
+
+      for (let i = 0; i < 8; i += 1) {
+        const angle = (i / 8) * Math.PI * 2
+        const petal = new THREE.Mesh(lotusPetalGeo, this.vesselBronzeTrim)
+        petal.position.set(Math.sin(angle) * 0.145, 1.95, Math.cos(angle) * 0.145)
+        petal.rotation.y = angle
+        petal.rotation.x = 0.36
+        staticTorch.add(petal)
+      }
+
+      // 3. Open bronze brazier bowl & glowing ember bed
+      const brazier = new THREE.Mesh(brazierGeo, this.vesselBronze)
+      brazier.castShadow = true
+      brazier.receiveShadow = true
+      staticTorch.add(brazier)
+
+      const rimRing = new THREE.Mesh(rimRingGeo, this.vesselBronzeTrim)
+      rimRing.rotation.x = Math.PI / 2
+      rimRing.position.y = 2.36
+      staticTorch.add(rimRing)
+
+      for (let i = 0; i < 4; i += 1) {
+        const angle = (i / 4) * Math.PI * 2
+        const lug = new THREE.Mesh(bowlLugGeo, this.vesselBronzeTrim)
+        lug.position.set(Math.sin(angle) * 0.368, 2.26, Math.cos(angle) * 0.368)
+        lug.rotation.y = angle
+        staticTorch.add(lug)
+      }
+
+      const emberMound = new THREE.Mesh(emberMoundGeo, emberBedMat)
+      emberMound.position.y = 2.17
+      staticTorch.add(emberMound)
+
+      for (let c = 0; c < 5; c += 1) {
+        const ca = (c / 5) * Math.PI * 2 + torchIdx * 0.5
+        const cr = c === 0 ? 0.02 : 0.115
+        const chunk = new THREE.Mesh(emberChunkGeo, emberCoalMat)
+        chunk.scale.set(1.1, 0.55, 0.9)
+        chunk.position.set(Math.cos(ca) * cr, 2.205, Math.sin(ca) * cr)
+        chunk.rotation.set(c * 0.4, ca, c * 0.3)
+        staticTorch.add(chunk)
+      }
+
+      group.add(mergeStaticGroup(staticTorch, undefined, false))
+
+      // 4. Soft warm glow aura around the flame heart
+      const haloMat = makeTorchGlowMaterial(torchIdx * 2.1 + 0.7)
+      this.torchFireMaterials.push(haloMat)
+      const halo = new THREE.Mesh(glowHaloGeo, haloMat)
+      halo.position.y = 2.5
+      halo.renderOrder = 1
+      halo.userData.isTorchGlow = true
+      group.add(halo)
+
+      // 5. Overlapping turbulent curved flame veils rising organically from inside the brazier
+      const flameSpecs: Array<{
+        geo: THREE.BufferGeometry
+        pos: [number, number, number]
+        scale: [number, number, number]
+        rot: [number, number, number]
+        seed: number
+        speed: number
+        sway: number
+        stretch: number
+        opacity: number
+        coreHeat: number
+        order: number
+      }> = [
+        {
+          geo: coreFlameVeilGeo,
+          pos: [0.0, 2.18, 0.0],
+          scale: [1.0, 1.0, 1.0],
+          rot: [0.02, 0.35 + torchIdx * 0.85, -0.02],
+          seed: 1.3 + torchIdx * 3.7,
+          speed: 3.6,
+          sway: 0.065,
+          stretch: 0.14,
+          opacity: 0.96,
+          coreHeat: 1.0,
+          order: 3,
+        },
+        {
+          geo: coreFlameVeilGeo,
+          pos: [0.02, 2.18, -0.02],
+          scale: [0.9, 0.88, 0.9],
+          rot: [-0.04, 1.92 + torchIdx * 0.7, 0.05],
+          seed: 4.9 + torchIdx * 3.1,
+          speed: 4.1,
+          sway: 0.075,
+          stretch: 0.16,
+          opacity: 0.92,
+          coreHeat: 0.94,
+          order: 3,
+        },
+        {
+          geo: midFlameVeilGeo,
+          pos: [-0.05, 2.17, 0.03],
+          scale: [1.06, 0.96, 1.02],
+          rot: [0.06, 0.15 + torchIdx * 0.63, 0.08],
+          seed: 7.4 + torchIdx * 2.9,
+          speed: 3.3,
+          sway: 0.09,
+          stretch: 0.18,
+          opacity: 0.86,
+          coreHeat: 0.56,
+          order: 2,
+        },
+        {
+          geo: midFlameVeilGeo,
+          pos: [0.06, 2.17, 0.02],
+          scale: [0.96, 0.88, 0.96],
+          rot: [0.04, 2.48 + torchIdx * 0.75, -0.09],
+          seed: 10.8 + torchIdx * 2.3,
+          speed: 3.9,
+          sway: 0.095,
+          stretch: 0.17,
+          opacity: 0.84,
+          coreHeat: 0.52,
+          order: 2,
+        },
+        {
+          geo: outerFlameVeilGeo,
+          pos: [-0.07, 2.17, -0.05],
+          scale: [1.08, 1.04, 1.02],
+          rot: [-0.09, 3.74 + torchIdx * 0.52, 0.1],
+          seed: 14.1 + torchIdx * 4.1,
+          speed: 4.4,
+          sway: 0.11,
+          stretch: 0.2,
+          opacity: 0.82,
+          coreHeat: 0.3,
+          order: 2,
+        },
+        {
+          geo: outerFlameVeilGeo,
+          pos: [0.05, 2.17, -0.06],
+          scale: [0.96, 0.92, 0.96],
+          rot: [-0.08, 4.92 + torchIdx * 0.68, -0.09],
+          seed: 18.6 + torchIdx * 3.3,
+          speed: 4.7,
+          sway: 0.105,
+          stretch: 0.19,
+          opacity: 0.8,
+          coreHeat: 0.28,
+          order: 2,
+        },
+        {
+          geo: midFlameVeilGeo,
+          pos: [-0.01, 2.17, 0.06],
+          scale: [0.88, 0.78, 0.88],
+          rot: [0.11, 5.65 + torchIdx * 0.57, 0.02],
+          seed: 22.2 + torchIdx * 2.7,
+          speed: 4.9,
+          sway: 0.1,
+          stretch: 0.18,
+          opacity: 0.82,
+          coreHeat: 0.38,
+          order: 2,
+        },
+      ]
+
+      for (const spec of flameSpecs) {
+        const mat = makeTurbulentFlameMaterial(
+          spec.seed,
+          spec.speed,
+          spec.sway,
+          spec.stretch,
+          spec.opacity,
+          spec.coreHeat,
+        )
+        this.torchFireMaterials.push(mat)
+        const mesh = new THREE.Mesh(spec.geo, mat)
+        mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2])
+        mesh.scale.set(spec.scale[0], spec.scale[1], spec.scale[2])
+        mesh.rotation.set(spec.rot[0], spec.rot[1], spec.rot[2])
+        mesh.renderOrder = spec.order
+        mesh.userData.isTorchFlame = true
+        group.add(mesh)
+        this.torchFlames.push({
+          mesh,
+          baseScaleX: spec.scale[0],
+          baseScaleY: spec.scale[1],
+          baseScaleZ: spec.scale[2],
+          baseRotX: spec.rot[0],
+          baseRotY: spec.rot[1],
+          baseRotZ: spec.rot[2],
+          phase: spec.seed,
+          speed: spec.speed * 1.4,
+        })
+      }
+
+      // 6. Occasional glowing embers rising above the brazier
+      const embersMat = makeRisingEmbersMaterial(torchIdx * 2.9 + 1.1)
+      this.torchFireMaterials.push(embersMat)
+      const embers = new THREE.Points(emberPointsGeo, embersMat)
+      embers.position.y = 2.22
+      embers.renderOrder = 4
+      embers.frustumCulled = false
+      group.add(embers)
+
+      const light = new THREE.PointLight('#ffad63', 1.5, 13, 2)
+      light.position.set(x, 2.7, z)
+      light.userData.baseX = x
+      light.userData.baseZ = z
+      light.castShadow = false
+      this.torches.push(light)
+      this.scene.add(group, light)
+      this.addCollider(x, z, 0.48, 0.48)
+    })
+  }
+
+  private box(width: number, height: number, depth: number, x: number, y: number, z: number, material: THREE.Material, castShadow: boolean, receiveShadow: boolean): THREE.Mesh {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = castShadow
+    mesh.receiveShadow = receiveShadow
+    return mesh
+  }
+
+  private rounded(width: number, height: number, depth: number, radius: number, material: THREE.Material): THREE.Mesh {
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(width, height, depth, 2, radius), material)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    return mesh
+  }
+
+  dispose(): void {
+    const geometries = new Set<THREE.BufferGeometry>()
+    const materials = new Set<THREE.Material>()
+    const textures = new Set<THREE.Texture>()
+    this.scene.traverse((obj) => {
+      const renderable = obj as THREE.Mesh
+      if (renderable.geometry) geometries.add(renderable.geometry)
+      const mats = renderable.material ? (Array.isArray(renderable.material) ? renderable.material : [renderable.material]) : []
+      for (const mat of mats) {
+        materials.add(mat)
+        const std = mat as THREE.MeshStandardMaterial
+        for (const tex of [std.map, std.bumpMap, std.roughnessMap, std.envMap]) {
+          if (tex) textures.add(tex)
+        }
+      }
+    })
+    for (const geo of geometries) geo.dispose()
+    for (const mat of materials) mat.dispose()
+    for (const tex of textures) tex.dispose()
+    this.unitBoxGeo.dispose()
+  }
+}
+
+function mergeStaticGroup(
+  group: THREE.Group,
+  skipPredicate?: (obj: THREE.Object3D) => boolean,
+  disposeSources = true,
+): THREE.Group {
+  group.updateMatrixWorld(true)
+  const groupInv = group.matrixWorld.clone().invert()
+  const isSkipped = (obj: THREE.Object3D): boolean => {
+    if (!skipPredicate) return false
+    let cur: THREE.Object3D | null = obj
+    while (cur) {
+      if (skipPredicate(cur)) return true
+      if (cur === group) break
+      cur = cur.parent
+    }
+    return false
+  }
+
+  type Bucket = {
+    material: THREE.Material
+    castShadow: boolean
+    receiveShadow: boolean
+    geos: THREE.BufferGeometry[]
+  }
+  const buckets = new Map<string, Bucket>()
+  const toRemove: THREE.Mesh[] = []
+  const sourceGeos = new Set<THREE.BufferGeometry>()
+  const relMatrix = new THREE.Matrix4()
+
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh || Array.isArray(mesh.material) || isSkipped(mesh)) return
+    const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = {
+        material: mesh.material,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        geos: [],
+      }
+      buckets.set(key, bucket)
+    }
+
+    const baseGeo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+    if (!baseGeo.getAttribute('normal')) baseGeo.computeVertexNormals()
+    const pos = baseGeo.getAttribute('position')
+    if (!baseGeo.getAttribute('uv')) {
+      baseGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2))
+    }
+    for (const attrName of Object.keys(baseGeo.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        baseGeo.deleteAttribute(attrName)
+      }
+    }
+    relMatrix.multiplyMatrices(groupInv, mesh.matrixWorld)
+    baseGeo.applyMatrix4(relMatrix)
+    bucket.geos.push(baseGeo)
+    toRemove.push(mesh)
+    sourceGeos.add(mesh.geometry)
+  })
+
+  for (const mesh of toRemove) {
+    mesh.parent?.remove(mesh)
+  }
+  if (disposeSources) {
+    for (const geo of sourceGeos) geo.dispose()
+  }
+
+  const pruneEmpty = (node: THREE.Object3D) => {
+    for (const child of [...node.children]) {
+      pruneEmpty(child)
+      if (child instanceof THREE.Group && child.children.length === 0 && !isSkipped(child)) {
+        node.remove(child)
+      }
+    }
+  }
+  pruneEmpty(group)
+
+  let bucketIndex = 0
+  for (const bucket of buckets.values()) {
+    const mergedGeo = mergeGeometries(bucket.geos, false)
+    for (const g of bucket.geos) g.dispose()
+    if (!mergedGeo) continue
+    const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material)
+    mergedMesh.name = `${group.name || 'Static'} (${bucketIndex})`
+    mergedMesh.castShadow = bucket.castShadow
+    mergedMesh.receiveShadow = bucket.receiveShadow
+    group.add(mergedMesh)
+    bucketIndex += 1
+  }
+
+  return group
+}
+
+function makeNoiseTexture(size: number, base: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')!
+  const image = context.createImageData(size, size)
+  for (let i = 0; i < image.data.length; i += 4) {
+    const p = (Math.sin(i * 12.9898) * 43758.5453) % 1
+    const value = Math.round(255 * THREE.MathUtils.clamp(base + p * 0.2, 0.1, 0.96))
+    image.data[i] = value
+    image.data[i + 1] = value
+    image.data[i + 2] = value
+    image.data[i + 3] = 255
+  }
+  context.putImageData(image, 0, 0)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.NoColorSpace
+  texture.anisotropy = 4
+  return texture
+}
+
+function makeBasaltStoneTextures(size: number): {
+  colorMap: THREE.CanvasTexture
+  bumpMap: THREE.CanvasTexture
+  roughnessMap: THREE.CanvasTexture
+} {
+  const colorCanvas = document.createElement('canvas')
+  colorCanvas.width = size
+  colorCanvas.height = size
+  const colorCtx = colorCanvas.getContext('2d')!
+  const colorImg = colorCtx.createImageData(size, size)
+
+  const bumpCanvas = document.createElement('canvas')
+  bumpCanvas.width = size
+  bumpCanvas.height = size
+  const bumpCtx = bumpCanvas.getContext('2d')!
+  const bumpImg = bumpCtx.createImageData(size, size)
+
+  const roughCanvas = document.createElement('canvas')
+  roughCanvas.width = size
+  roughCanvas.height = size
+  const roughCtx = roughCanvas.getContext('2d')!
+  const roughImg = roughCtx.createImageData(size, size)
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size
+      const idx = (y * size + x) * 4
+      const vein = Math.sin(u * 12 + Math.cos(v * 8) * 1.4) * 0.5 + 0.5
+      const grain = Math.abs((Math.sin(x * 17.13 + y * 91.7) * 43758.5453) % 1)
+      const baseLum = 34 + vein * 14 + (grain - 0.5) * 12
+      const fleck = grain > 0.985 ? 24 : 0
+      colorImg.data[idx] = THREE.MathUtils.clamp(Math.round(baseLum + fleck), 24, 96)
+      colorImg.data[idx + 1] = THREE.MathUtils.clamp(Math.round(baseLum * 0.94 + fleck * 0.9), 22, 90)
+      colorImg.data[idx + 2] = THREE.MathUtils.clamp(Math.round(baseLum * 0.89 + fleck * 0.8), 20, 86)
+      colorImg.data[idx + 3] = 255
+
+      const bumpVal = Math.round(255 * THREE.MathUtils.clamp(0.46 + vein * 0.22 + (grain - 0.5) * 0.24, 0.1, 0.95))
+      bumpImg.data[idx] = bumpVal
+      bumpImg.data[idx + 1] = bumpVal
+      bumpImg.data[idx + 2] = bumpVal
+      bumpImg.data[idx + 3] = 255
+
+      const roughVal = Math.round(255 * THREE.MathUtils.clamp(0.68 + (0.5 - vein) * 0.14 + (grain - 0.5) * 0.12, 0.45, 0.92))
+      roughImg.data[idx] = roughVal
+      roughImg.data[idx + 1] = roughVal
+      roughImg.data[idx + 2] = roughVal
+      roughImg.data[idx + 3] = 255
+    }
+  }
+  colorCtx.putImageData(colorImg, 0, 0)
+  bumpCtx.putImageData(bumpImg, 0, 0)
+  roughCtx.putImageData(roughImg, 0, 0)
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas)
+  colorMap.colorSpace = THREE.SRGBColorSpace
+  colorMap.wrapS = colorMap.wrapT = THREE.RepeatWrapping
+  colorMap.anisotropy = 4
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas)
+  bumpMap.colorSpace = THREE.NoColorSpace
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping
+  bumpMap.anisotropy = 4
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas)
+  roughnessMap.colorSpace = THREE.NoColorSpace
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.anisotropy = 4
+
+  return { colorMap, bumpMap, roughnessMap }
+}
+
+function makePatinaRoughnessTexture(size: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')!
+  const image = context.createImageData(size, size)
+  for (let y = 0; y < size; y += 1) {
+    const band = Math.sin((y / size) * Math.PI * 18) * 0.06
+    for (let x = 0; x < size; x += 1) {
+      const idx = (y * size + x) * 4
+      const grain = ((Math.sin(x * 19.3 + y * 73.1) * 43758.5453) % 1) * 0.14
+      const val = Math.round(255 * THREE.MathUtils.clamp(0.76 + band + grain, 0.5, 0.98))
+      image.data[idx] = val
+      image.data[idx + 1] = val
+      image.data[idx + 2] = val
+      image.data[idx + 3] = 255
+    }
+  }
+  context.putImageData(image, 0, 0)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.NoColorSpace
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+  texture.repeat.set(2, 2)
+  texture.anisotropy = 4
+  return texture
+}
+
+function makeLapisStoneTextures(size: number): { colorMap: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  const colorCanvas = document.createElement('canvas')
+  colorCanvas.width = size
+  colorCanvas.height = size
+  const colorCtx = colorCanvas.getContext('2d')!
+  const colorImg = colorCtx.createImageData(size, size)
+
+  const bumpCanvas = document.createElement('canvas')
+  bumpCanvas.width = size
+  bumpCanvas.height = size
+  const bumpCtx = bumpCanvas.getContext('2d')!
+  const bumpImg = bumpCtx.createImageData(size, size)
+
+  for (let y = 0; y < size; y += 1) {
+    const u = y / size
+    for (let x = 0; x < size; x += 1) {
+      const v = x / size
+      const idx = (y * size + x) * 4
+      const wave = Math.sin(u * 14 + Math.cos(v * 9) * 1.6) * 0.5 + 0.5
+      const hash = Math.abs((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1)
+
+      // Deep natural lapis blue with subtle pale mineral streaks and rare tiny warm flecks.
+      let r = 28 + wave * 18
+      let g = 58 + wave * 28
+      let b = 104 + wave * 34
+      if (hash > 0.985) {
+        r = 165; g = 148; b = 102
+      } else if (hash < 0.04) {
+        r += 24; g += 26; b += 22
+      }
+      colorImg.data[idx] = Math.min(255, Math.round(r))
+      colorImg.data[idx + 1] = Math.min(255, Math.round(g))
+      colorImg.data[idx + 2] = Math.min(255, Math.round(b))
+      colorImg.data[idx + 3] = 255
+
+      const bumpVal = Math.round(255 * THREE.MathUtils.clamp(0.45 + wave * 0.25 + (hash - 0.5) * 0.2, 0.1, 0.95))
+      bumpImg.data[idx] = bumpVal
+      bumpImg.data[idx + 1] = bumpVal
+      bumpImg.data[idx + 2] = bumpVal
+      bumpImg.data[idx + 3] = 255
+    }
+  }
+  colorCtx.putImageData(colorImg, 0, 0)
+  bumpCtx.putImageData(bumpImg, 0, 0)
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas)
+  colorMap.colorSpace = THREE.SRGBColorSpace
+  colorMap.wrapS = colorMap.wrapT = THREE.RepeatWrapping
+  colorMap.anisotropy = 4
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas)
+  bumpMap.colorSpace = THREE.NoColorSpace
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping
+  bumpMap.anisotropy = 4
+
+  return { colorMap, bumpMap }
+}
+
+function makeWarmTempleEnvTexture(): THREE.CanvasTexture {
+  const w = 64
+  const h = 32
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const context = canvas.getContext('2d')!
+  const image = context.createImageData(w, h)
+  for (let y = 0; y < h; y += 1) {
+    const t = y / (h - 1)
+    for (let x = 0; x < w; x += 1) {
+      const idx = (y * w + x) * 4
+      const az = Math.sin((x / w) * Math.PI * 2 + 0.8) * 0.5 + 0.5
+      // Top = warm sandstone ceiling bounce, horizon = sunlit amber/torch glow, bottom = dark basalt.
+      const horizon = Math.exp(-Math.pow((t - 0.48) * 3.8, 2))
+      const top = Math.max(0, 1 - t * 1.7)
+      const r = THREE.MathUtils.clamp(58 + top * 110 + horizon * (120 + az * 45), 35, 245)
+      const g = THREE.MathUtils.clamp(40 + top * 78 + horizon * (84 + az * 32), 25, 205)
+      const b = THREE.MathUtils.clamp(28 + top * 46 + horizon * (42 + az * 18), 18, 145)
+      image.data[idx] = Math.round(r)
+      image.data[idx + 1] = Math.round(g)
+      image.data[idx + 2] = Math.round(b)
+      image.data[idx + 3] = 255
+    }
+  }
+  context.putImageData(image, 0, 0)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.mapping = THREE.EquirectangularReflectionMapping
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+function makeTurbulentFlameMaterial(
+  seed: number,
+  speed: number,
+  swayAmp: number,
+  stretchAmp: number,
+  opacity: number,
+  coreHeat: number,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+      uSpeed: { value: speed },
+      uSwayAmp: { value: swayAmp },
+      uStretchAmp: { value: stretchAmp },
+      uOpacity: { value: opacity },
+      uCoreHeat: { value: coreHeat },
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uSpeed;
+      uniform float uSwayAmp;
+      uniform float uStretchAmp;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float h = uv.y;
+        float anchor = h * h;
+
+        float stretch = 1.0 + uStretchAmp * (
+          sin(uTime * uSpeed * 0.85 + uSeed) * 0.6 +
+          sin(uTime * uSpeed * 1.73 + uSeed * 2.1) * 0.4
+        );
+        pos.y *= mix(1.0, stretch, h);
+
+        float widthPulse = 1.0 + 0.14 * sin(uTime * uSpeed * 1.15 + h * 3.8 + uSeed) * h;
+        pos.x *= widthPulse;
+        pos.z *= widthPulse;
+
+        float wave1 = sin(h * 4.6 - uTime * uSpeed * 1.35 + uSeed);
+        float wave2 = cos(h * 7.4 - uTime * uSpeed * 2.05 + uSeed * 1.7);
+        pos.x += anchor * uSwayAmp * (wave1 * 0.72 + wave2 * 0.28);
+        pos.z += anchor * uSwayAmp * 0.78 * (
+          cos(h * 4.1 - uTime * uSpeed * 1.18 + uSeed * 0.9) * 0.7 +
+          sin(h * 6.7 - uTime * uSpeed * 1.85) * 0.3
+        );
+
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        vViewPos = mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uSpeed;
+      uniform float uOpacity;
+      uniform float uCoreHeat;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int i = 0; i < 3; i++) {
+          v += a * vnoise(p);
+          p = p * 2.12 + vec2(1.7, 9.2);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 nUv = vec2(vUv.x * 2.6 + uSeed * 0.37, vUv.y * 2.3 - uTime * (uSpeed * 0.44));
+        float n1 = fbm(nUv);
+        float n2 = fbm(nUv * 1.9 + vec2(3.1, -uTime * 0.98));
+
+        float xNorm = (vUv.x - 0.5) * 2.0;
+        float xWobble = xNorm + (n1 - 0.5) * (0.36 + 0.96 * vUv.y);
+        float widthAtY = mix(1.04, 0.28, pow(vUv.y, 0.66));
+        float radialShape = 1.0 - smoothstep(0.0, widthAtY, abs(xWobble));
+
+        float baseAnchor = smoothstep(0.0, 0.09, vUv.y);
+        float topBreakup = smoothstep(1.0, 0.22, vUv.y + (n2 - 0.44) * 0.64);
+        float density = clamp(radialShape * baseAnchor * topBreakup * (0.76 + 0.66 * n1), 0.0, 1.0);
+
+        vec3 n = normalize(vNormal);
+        if (!gl_FrontFacing) n = -n;
+        float viewDot = abs(dot(n, normalize(-vViewPos)));
+        float viewFade = smoothstep(0.04, 0.34, viewDot);
+        density *= viewFade;
+
+        float heat = clamp(density * mix(0.54, 1.15, uCoreHeat) * (1.0 - 0.58 * vUv.y), 0.0, 1.0);
+        vec3 deepRedOrange = vec3(0.73, 0.12, 0.01);
+        vec3 richOrange    = vec3(0.97, 0.32, 0.02);
+        vec3 yellowOrange  = vec3(1.00, 0.70, 0.12);
+        vec3 goldenWhite   = vec3(1.00, 0.96, 0.76);
+
+        vec3 col = mix(deepRedOrange, richOrange, smoothstep(0.03, 0.26, heat));
+        col = mix(col, yellowOrange, smoothstep(0.24, 0.58, heat));
+        col = mix(col, goldenWhite, smoothstep(0.56, 0.88, heat));
+
+        float alpha = smoothstep(0.02, 0.26, density) * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+}
+
+function makeCurvedFlameVeilGeometry(
+  width: number,
+  height: number,
+  arcAngle: number,
+  cupDepth: number,
+  curveX: number,
+  curveZ: number,
+): THREE.BufferGeometry {
+  const wSegs = 6
+  const hSegs = 10
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+
+  for (let row = 0; row <= hSegs; row += 1) {
+    const v = row / hSegs
+    const y = v * height
+    const spineX = curveX * Math.sin(v * Math.PI * 1.15)
+    const spineZ = curveZ * Math.sin(v * Math.PI * 0.9)
+    const taper = 1.0 - 0.32 * v * v
+
+    for (let col = 0; col <= wSegs; col += 1) {
+      const u = col / wSegs
+      const angle = (u - 0.5) * arcAngle
+      const px = spineX + Math.sin(angle) * (width * 0.5) * taper
+      const pz = spineZ + (1.0 - Math.cos(angle)) * cupDepth * taper - cupDepth * 0.45
+      positions.push(px, y, pz)
+      uvs.push(u, v)
+    }
+  }
+
+  for (let row = 0; row < hSegs; row += 1) {
+    const r0 = row * (wSegs + 1)
+    const r1 = (row + 1) * (wSegs + 1)
+    for (let col = 0; col < wSegs; col += 1) {
+      indices.push(r0 + col, r0 + col + 1, r1 + col + 1)
+      indices.push(r0 + col, r1 + col + 1, r1 + col)
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+function makeTorchGlowMaterial(seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        float facing = clamp(dot(normalize(vNormal), normalize(-vViewPos)), 0.0, 1.0);
+        float rimSoft = smoothstep(0.18, 0.72, facing);
+        float pulse = 0.88 + 0.12 * sin(uTime * 5.6 + uSeed);
+        float alpha = pow(facing, 4.8) * rimSoft * 0.16 * pulse;
+        if (alpha < 0.003) discard;
+        gl_FragColor = vec4(1.0, 0.5, 0.1, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+}
+
+function makeRisingEmbersGeometry(count: number): THREE.BufferGeometry {
+  const positions = new Float32Array(count * 3)
+  const seeds = new Float32Array(count)
+  const radii = new Float32Array(count)
+  for (let i = 0; i < count; i += 1) {
+    seeds[i] = (i + 0.37) / count
+    radii[i] = 0.06 + ((i * 7) % count) * 0.022
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+  geometry.setAttribute('aRadius', new THREE.BufferAttribute(radii, 1))
+  return geometry
+}
+
+function makeRisingEmbersMaterial(torchSeed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uTorchSeed: { value: torchSeed },
+    },
+    vertexShader: `
+      attribute float aSeed;
+      attribute float aRadius;
+      uniform float uTime;
+      uniform float uTorchSeed;
+      varying float vLife;
+      void main() {
+        float speed = 0.28 + aSeed * 0.18;
+        float life = fract(uTime * speed + aSeed * 5.3 + uTorchSeed);
+        vLife = life;
+        float angle = uTime * (1.8 + aSeed) + aSeed * 12.56 + uTorchSeed;
+        float r = aRadius * (0.65 + life * 1.15);
+        vec3 pos = vec3(
+          cos(angle) * r,
+          life * (0.85 + aSeed * 0.35),
+          sin(angle) * r
+        );
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = clamp((15.0 * (1.0 - 0.55 * life)) / max(-mvPosition.z, 0.6), 2.0, 8.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      varying float vLife;
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+        if (d > 1.0) discard;
+        float radial = pow(1.0 - d, 1.8);
+        float fade = smoothstep(0.0, 0.12, vLife) * smoothstep(1.0, 0.55, vLife);
+        vec3 col = mix(vec3(1.0, 0.88, 0.42), vec3(0.95, 0.28, 0.02), smoothstep(0.15, 0.85, vLife));
+        gl_FragColor = vec4(col, radial * fade * 0.9);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+}
