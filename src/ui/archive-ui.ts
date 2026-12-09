@@ -36,6 +36,8 @@ export type ArchiveUiState = {
   nearby?: EvidenceRecord
   nearbyStatue?: StatueInfo
   nearbyGateway?: string
+  nearbyAction?: string
+  gatewayUnlocked?: boolean
   zone?: string
   progress: number
   total: number
@@ -232,18 +234,24 @@ export class ArchiveUi {
       ? `ev:${state.nearby.id}`
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
-        : state.nearbyGateway
+        : state.nearbyAction
+          ? `action:${state.nearbyAction}`
+          : state.nearbyGateway
           ? `gw:${state.nearbyGateway}`
           : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
-      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyGateway))
+      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyGateway || state.nearbyAction))
       if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
       } else if (state.nearbyStatue) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>تمثال ${this.escape(state.nearbyStatue.title)}</b></span>`
+      } else if (state.nearbyAction) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>تفاعل مع <b>${this.escape(state.nearbyAction)}</b></span>`
       } else if (state.nearbyGateway) {
-        this.promptEl.innerHTML = `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
+        this.promptEl.innerHTML = state.gatewayUnlocked
+          ? `<span class="prompt-key" dir="ltr">E</span><span>ادخل فصل <b>${this.escape(state.nearbyGateway)}</b></span>`
+          : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> مختومة — اجمع الأدلة الثلاثة أولاً</span>`
       } else {
         this.promptEl.innerHTML = '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
       }
@@ -375,6 +383,22 @@ export class ArchiveUi {
         <h3>المرجع في الكتاب المدرسي</h3>
         <p>${this.escape(statue.reference)}</p>
       </section>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+  }
+
+  showChapterLesson(kicker: string, title: string, body: string): void {
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'statue'
+    this.inspectionModeBadge.textContent = 'الحياة الاجتماعية في مصر الفرعونية'
+    this.inspectionSavedPill.textContent = 'الوحدة الثانية · الدرس الرابع'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = kicker
+    this.inspection.querySelector('.inspection-title')!.textContent = title
+    this.inspectionBody.innerHTML = `<section class="edu-section statue-fact-section"><h3>من الدرس</h3><p class="inspection-description">${this.escape(body)}</p></section><section class="edu-section edu-reference"><h3>للتفاعل</h3><p>اضغط Escape أو زر الإغلاق للعودة إلى الاستكشاف.</p></section>`
     this.backToNotebookBtn.hidden = true
     this.inspectionPanel.scrollTop = 0
   }

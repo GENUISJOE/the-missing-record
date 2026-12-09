@@ -5,13 +5,14 @@ import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import type { Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
+import { KingdomScene } from './game/kingdom'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
 
-type SaveData = { collected: EvidenceId[] }
+type SaveData = { collected: EvidenceId[]; kingdomVisited?: boolean }
 
 function loadProgress(): EvidenceId[] {
   try {
@@ -33,6 +34,10 @@ function saveProgress(collected: EvidenceId[]): void {
   } catch {
     // Local progress is a convenience feature; a blocked storage context should not stop play.
   }
+}
+
+function saveKingdomVisit(collected: EvidenceId[]): void {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ collected: Array.from(new Set(collected)), kingdomVisited: true, savedAt: new Date().toISOString() })) } catch { /* keep play available if storage is blocked */ }
 }
 
 function loadMuted(): boolean {
@@ -63,6 +68,8 @@ async function boot(): Promise<void> {
   let muted = loadMuted()
   let renderer: Renderer | undefined
   let scene: ArchiveScene | undefined
+  let kingdom: KingdomScene | undefined
+  let inKingdom = false
   let ui: ArchiveUi | undefined
   let live = false
   let manualQualityOverride = false
@@ -125,6 +132,7 @@ async function boot(): Promise<void> {
     ui?.closeInspection()
     ui?.closeNotebook()
     scene?.setInputLocked(false)
+    kingdom?.setInputLocked(false)
   }
 
   const enter = () => {
@@ -139,7 +147,7 @@ async function boot(): Promise<void> {
 
   const toggleCamera = () => {
     if (!live || !scene || !ui || ui.isBlockingInput) return
-    ui.setCameraMode(scene.toggleCameraMode())
+    ui.setCameraMode(inKingdom ? kingdom!.toggleCameraMode() : scene.toggleCameraMode())
     audio?.play('ui')
   }
 
@@ -147,7 +155,8 @@ async function boot(): Promise<void> {
     if (!live || !ui) return
     input.unlockPointer()
     const open = ui.toggleNotebook()
-    scene?.setInputLocked(open)
+    scene?.setInputLocked(!inKingdom && open)
+    kingdom?.setInputLocked(inKingdom && open)
     audio?.play('ui')
   }
 
@@ -157,7 +166,8 @@ async function boot(): Promise<void> {
     ui.closeInspection()
     if (!ui.isBlockingInput) {
       const open = ui.toggleNotebook()
-      scene?.setInputLocked(open)
+      scene?.setInputLocked(!inKingdom && open)
+    kingdom?.setInputLocked(inKingdom && open)
     }
     audio?.play('ui')
   }
@@ -232,8 +242,37 @@ async function boot(): Promise<void> {
     beforeFrame: seconds => input.update(seconds),
     step: dt => {
       if (!live || !scene || !ui) return
+      if (inKingdom && kingdom) {
+        kingdom.step(dt)
+        if (!ui.isBlockingInput) {
+          const id = kingdom.consumeInteraction()
+          if (id === 'return') {
+            inKingdom = false
+            kingdom.setInputLocked(true)
+            scene.setInputLocked(false)
+            saveKingdomVisit(scene.collectedIds)
+            ui.clearPrompt()
+          } else if (id) {
+            const lesson = kingdom.getLesson(id)
+            if (lesson) { input.unlockPointer(); kingdom.setInputLocked(true); ui.showChapterLesson(lesson.location, lesson.title, lesson.body); audio?.play('ui') }
+          }
+        }
+        const action = kingdom.getNearbyAction()
+        ui.sync({ objective: kingdom.getObjective(), nearbyAction: action?.label, zone: kingdom.getZoneLabel(), progress: scene.progressCount, total: scene.getMapState().total, map: { ...scene.getMapState(), cameraMode: kingdom.cameraModeLabel === 'منظور الشخص الأول' ? 'first' : 'third' }, collected: scene.collectedIds })
+        return
+      }
       scene.step(dt)
-      if (!ui.isBlockingInput) {
+      const gateway = scene.getNearbyGateway()
+      if (!ui.isBlockingInput && gateway === 'المملكة' && scene.progressComplete && input.consume('interact')) {
+        kingdom ??= new KingdomScene(renderer!, input)
+        inKingdom = true
+        scene.setInputLocked(true)
+        kingdom.setInputLocked(false)
+        saveKingdomVisit(scene.collectedIds)
+        ui.setObjective(kingdom.getObjective())
+        ui.clearPrompt()
+      }
+      if (!ui.isBlockingInput && !inKingdom) {
         const target = scene.consumeInteractable()
         if (target?.kind === 'evidence') collectAndOpenDiscovery(target.record)
         else if (target?.kind === 'statue') openStatueInfo(target.statue)
@@ -247,6 +286,7 @@ async function boot(): Promise<void> {
         nearby,
         nearbyStatue,
         nearbyGateway,
+        gatewayUnlocked: scene.progressComplete,
         zone: scene.getZoneLabel(),
         progress: scene.progressCount,
         total: scene.getMapState().total,
@@ -262,7 +302,8 @@ async function boot(): Promise<void> {
       idleRenderTimer += frameSeconds
       if (!blocking || stateChanged || idleRenderTimer >= 0.25) {
         idleRenderTimer = 0
-        scene?.render()
+        if (inKingdom) kingdom?.render()
+        else scene?.render()
         if (!blocking && renderer?.quality === 'high' && !manualQualityOverride) {
           activeFrames += 1
           activeFrameTimeSum += frameSeconds
