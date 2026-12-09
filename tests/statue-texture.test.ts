@@ -167,9 +167,9 @@ describe('Gallery GLB validation, Chromebook texture limits, and fallback safety
       expect(report.loadedIds).toContain('senusret-iii')
       expect(report.loadedIds).toContain('narmer-palette')
       expect(report.missingOrFailedPaths).toEqual([
-        'models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
+        'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
         'models/thutmose-iii/thutmose_iii_statue_from_karnak_temple_egypt.glb',
-        'models/horemheb/horemheb-before-amun.glb',
+        'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/horemheb/horemheb-before-amun.glb',
       ])
       expect(galleryGroup.children).toHaveLength(2)
       expect(errorSpy).not.toHaveBeenCalled()

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
 import { ArchiveScene, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
-import { getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
+import { cloneHoremhebOriginalMaterial, getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ISLANDS, planStones, rng } from '../src/game/world'
@@ -499,6 +499,48 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(marker!.visible).toBe(true)
     expect(scene.collectEvidence('missing-cartouche')).toBe(true)
     expect(marker!.visible).toBe(false)
+  })
+
+  it('adds shadowless, short-range Horemheb fill SpotLights without altering global lights or spilling to neighbors', () => {
+    const { scene } = createTestScene()
+    const horemheb = STATUE_PLACEMENTS.find((s) => s.id === 'horemheb')!
+    const senusret = STATUE_PLACEMENTS.find((s) => s.id === 'senusret-iii')!
+
+    // Global HemisphereLight and sun/bounce DirectionalLights remain untouched
+    const dirLights = scene.scene.children.filter((obj) => (obj as THREE.DirectionalLight).isDirectionalLight)
+    const hemiLights = scene.scene.children.filter((obj) => (obj as THREE.HemisphereLight).isHemisphereLight)
+    expect(dirLights).toHaveLength(2)
+    expect(hemiLights).toHaveLength(1)
+
+    const horemhebFills = scene.scene.children.filter(
+      (obj): obj is THREE.SpotLight =>
+        (obj as THREE.SpotLight).isSpotLight && obj.name.startsWith('Horemheb statue'),
+    )
+    expect(horemhebFills).toHaveLength(5)
+
+    const neighborTargets = [
+      new THREE.Vector3(NARMER_PALETTE_DISPLAY.x, 1.8, NARMER_PALETTE_DISPLAY.z),
+      new THREE.Vector3(senusret.x, 1.8, senusret.z),
+    ]
+    const coneDir = new THREE.Vector3()
+    const toNeighbor = new THREE.Vector3()
+
+    for (const light of horemhebFills) {
+      expect(light.castShadow).toBe(false)
+      expect(light.decay).toBe(2)
+      expect(light.distance).toBeGreaterThanOrEqual(2)
+      expect(light.distance).toBeLessThanOrEqual(4.5)
+      expect(light.target.position.distanceTo(new THREE.Vector3(horemheb.x, 2, horemheb.z))).toBeLessThan(1.2)
+
+      coneDir.copy(light.target.position).sub(light.position).normalize()
+      for (const neighborPos of neighborTargets) {
+        const dist = light.position.distanceTo(neighborPos)
+        toNeighbor.copy(neighborPos).sub(light.position).normalize()
+        const outsideDistance = dist >= light.distance
+        const outsideCone = coneDir.dot(toNeighbor) < Math.cos(light.angle)
+        expect(outsideDistance || outsideCone).toBe(true)
+      }
+    }
   })
 })
 
@@ -1202,4 +1244,412 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
       expect(narmerTris.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
     }
   })
+
+  it('normalizes Horemheb with opt-in precise vertex bounds, -X orientation, min.y = 0 grounding, 3.2m height, and pedestal containment without altering other statues', () => {
+    const horemheb = STATUE_PLACEMENTS.find((s) => s.id === 'horemheb')!
+    expect(horemheb.yaw).toBeCloseTo(Math.PI / 2, 5)
+    expect(horemheb.localYawOffset).toBeCloseTo(Math.PI / 2, 5)
+    expect(horemheb.usePreciseVertexBounds).toBe(true)
+    expect(horemheb.targetHeight).toBe(3.2)
+    expect(horemheb.plinthHeight).toBe(0.55)
+    expect(horemheb.plinthWidth).toBe(2.15)
+    expect(horemheb.plinthDepth).toBe(2.55)
+
+    // Other statues preserve their existing normalization configuration
+    const hatshepsut = STATUE_PLACEMENTS.find((s) => s.id === 'hatshepsut')!
+    const thutmose = STATUE_PLACEMENTS.find((s) => s.id === 'thutmose-iii')!
+    const senusret = STATUE_PLACEMENTS.find((s) => s.id === 'senusret-iii')!
+    expect(hatshepsut.localYawOffset).toBeCloseTo(0, 5)
+    expect(thutmose.localYawOffset).toBeCloseTo(Math.PI - (23 * Math.PI) / 180, 5)
+    expect(senusret.localYawOffset).toBeCloseTo(Math.PI, 5)
+    for (const other of STATUE_PLACEMENTS.filter((s) => s.id !== 'horemheb')) {
+      expect(other.usePreciseVertexBounds).toBeUndefined()
+    }
+
+    // Build an unbaked-quaternion sculpture matching Horemheb's coordinate layout:
+    // after node transform, raw vertices span [-4.1..4.5] in X (kneeling front at +X, tall Amun back at -X),
+    // [0..16.45] in Y, and [-2.9..2.9] in Z, while the unbaked node quaternion inflates Box3.setFromObject().
+    const qNode = new THREE.Quaternion(0.0757, -0.8143, 0.5650, 0.1091).normalize()
+    const qInv = qNode.clone().invert()
+    const rawTranslation = new THREE.Vector3(-1.338, 7.495, -0.399)
+
+    const targetPoints: Array<[number, number, number]> = [
+      // Base corners (height 0..2) spanning X: [-4.1..4.5], Z: [-2.9..2.9]
+      [-4.1, 0, -2.9], [-4.1, 0, 2.9], [4.5, 0, -2.9], [4.5, 0, 2.9],
+      [-4.1, 2, -2.9], [-4.1, 2, 2.9], [4.5, 2, -2.9], [4.5, 2, 2.9],
+      // Tall rear figure (Amun crown at -X, height 16.45)
+      [-3.5, 16.45, -1.2], [-3.5, 16.45, 1.2], [-1.8, 16.45, 0],
+      // Kneeling front figure (Horemheb facing +X in raw world, lower height ~8.5)
+      [4.5, 8.5, -1.0], [4.5, 8.5, 1.0], [2.5, 8.5, 0],
+    ]
+    const localPositions = new Float32Array(targetPoints.length * 3)
+    const localColors = new Float32Array(targetPoints.length * 3)
+    const localUvs = new Float32Array(targetPoints.length * 2)
+    const p = new THREE.Vector3()
+    targetPoints.forEach(([tx, ty, tz], idx) => {
+      p.set(tx, ty, tz).sub(rawTranslation).applyQuaternion(qInv)
+      localPositions[idx * 3] = p.x
+      localPositions[idx * 3 + 1] = p.y
+      localPositions[idx * 3 + 2] = p.z
+      localColors[idx * 3] = 0.42
+      localColors[idx * 3 + 1] = 0.34
+      localColors[idx * 3 + 2] = 0.28
+      localUvs[idx * 2] = idx / targetPoints.length
+      localUvs[idx * 2 + 1] = 0.5
+    })
+
+    const makeSculpture = () => {
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(localPositions.slice(), 3))
+      geo.setAttribute('color', new THREE.BufferAttribute(localColors.slice(), 3))
+      geo.setAttribute('uv', new THREE.BufferAttribute(localUvs.slice(), 2))
+      geo.computeVertexNormals()
+      const mat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.name = 'horemheb3'
+      mesh.position.copy(rawTranslation)
+      mesh.quaternion.copy(qNode)
+      const root = new THREE.Group()
+      root.add(mesh)
+      return { root, mesh }
+    }
+
+    const measureTightVertexBounds = (root: THREE.Object3D) => {
+      root.updateMatrixWorld(true)
+      const box = new THREE.Box3()
+      const v = new THREE.Vector3()
+      root.traverse((obj) => {
+        const m = obj as THREE.Mesh
+        if (!m.isMesh) return
+        const pos = m.geometry.attributes.position
+        for (let i = 0; i < pos.count; i += 1) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld)
+          box.expandByPoint(v)
+        }
+      })
+      return box
+    }
+
+    // 1. Default normalization (usePreciseVertexBounds omitted) stays unchanged and reflects Box3.setFromObject behavior
+    const legacyModel = makeSculpture()
+    const legacyTemplate = normalizeModelTemplate(legacyModel.root, {
+      name: 'King statue (legacy)',
+      targetHeight: horemheb.targetHeight,
+      localYawOffset: horemheb.localYawOffset,
+      maxFootprintX: horemheb.plinthWidth * 0.84,
+      maxFootprintZ: horemheb.plinthDepth * 0.84,
+    })
+    const legacyTightBounds = measureTightVertexBounds(legacyTemplate)
+    expect(legacyTightBounds.min.y).toBeGreaterThan(0.1)
+    expect(legacyTightBounds.max.y - legacyTightBounds.min.y).toBeLessThan(2.5)
+
+    // 2. Opt-in precise vertex bounds normalization grounds min.y at 0, preserves original geometry/node transforms, and hits 3.2m height
+    const preciseModel = makeSculpture()
+    const preciseTemplate = normalizeModelTemplate(preciseModel.root, {
+      name: 'King statue (horemheb)',
+      targetHeight: horemheb.targetHeight,
+      localYawOffset: horemheb.localYawOffset,
+      maxFootprintX: horemheb.plinthWidth * 0.84,
+      maxFootprintZ: horemheb.plinthDepth * 0.84,
+      usePreciseVertexBounds: horemheb.usePreciseVertexBounds,
+    })
+
+    // Original node transform & vertex attributes were NOT baked or altered
+    expect(preciseModel.mesh.position.distanceTo(rawTranslation)).toBeLessThan(1e-6)
+    expect(preciseModel.mesh.quaternion.angleTo(qNode)).toBeLessThan(1e-6)
+    expect(Array.from(preciseModel.mesh.geometry.attributes.position.array)).toEqual(Array.from(localPositions))
+    expect(Array.from(preciseModel.mesh.geometry.attributes.color.array)).toEqual(Array.from(localColors))
+    expect(Array.from(preciseModel.mesh.geometry.attributes.uv.array)).toEqual(Array.from(localUvs))
+
+    const prePlaceBounds = measureTightVertexBounds(preciseTemplate)
+    const prePlaceCenter = prePlaceBounds.getCenter(new THREE.Vector3())
+    const prePlaceSize = prePlaceBounds.getSize(new THREE.Vector3())
+    expect(prePlaceBounds.min.y).toBeCloseTo(0, 5)
+    expect(prePlaceCenter.x).toBeCloseTo(0, 5)
+    expect(prePlaceCenter.z).toBeCloseTo(0, 5)
+    expect(prePlaceSize.y).toBeCloseTo(horemheb.targetHeight, 4)
+
+    // 3. Place at Horemheb's plinth world coordinates and verify orientation toward -X and footprint containment
+    const topY = getStatuePlinthTopY(horemheb)
+    preciseTemplate.position.set(horemheb.x, topY, horemheb.z)
+    preciseTemplate.rotation.y = horemheb.yaw
+    preciseTemplate.updateMatrixWorld(true)
+
+    const worldBounds = measureTightVertexBounds(preciseTemplate)
+    const worldCenter = worldBounds.getCenter(new THREE.Vector3())
+    expect(worldBounds.min.y).toBeCloseTo(topY, 5)
+    expect(worldCenter.x).toBeCloseTo(horemheb.x, 5)
+    expect(worldCenter.z).toBeCloseTo(horemheb.z, 5)
+    expect(worldBounds.max.y - worldBounds.min.y).toBeCloseTo(horemheb.targetHeight, 4)
+
+    // Tall rear Amun vertices (indices 8..10) must sit on the +X (east) side, and kneeling Horemheb front vertices (11..13) on -X (west, facing the central hall)
+    const vTmp = new THREE.Vector3()
+    const posAttr = preciseModel.mesh.geometry.attributes.position
+    const amunWorldX = vTmp.fromBufferAttribute(posAttr, 10).applyMatrix4(preciseModel.mesh.matrixWorld).x
+    const kneelingWorldX = vTmp.fromBufferAttribute(posAttr, 13).applyMatrix4(preciseModel.mesh.matrixWorld).x
+    expect(kneelingWorldX).toBeLessThan(horemheb.x)
+    expect(amunWorldX).toBeGreaterThan(horemheb.x)
+
+    // Footprint stays strictly within Horemheb's plinth boundaries (plinthWidth rotated PI/2 aligns along world Z; plinthDepth along world X)
+    const halfPlinthWorldX = horemheb.plinthDepth * 0.5
+    const halfPlinthWorldZ = horemheb.plinthWidth * 0.5
+    expect(worldBounds.min.x).toBeGreaterThan(horemheb.x - halfPlinthWorldX)
+    expect(worldBounds.max.x).toBeLessThan(horemheb.x + halfPlinthWorldX)
+    expect(worldBounds.min.z).toBeGreaterThan(horemheb.z - halfPlinthWorldZ)
+    expect(worldBounds.max.z).toBeLessThan(horemheb.z + halfPlinthWorldZ)
+  })
+
+  it('clones Horemheb GLTF MeshPhysicalMaterial without artificial recoloring while preserving texture, UVs, COLOR_0 data, and PBR stone properties', () => {
+    const baseTexture = new THREE.Texture()
+    const originalMat = new THREE.MeshPhysicalMaterial({
+      name: 'horemheb3',
+      color: '#ffffff',
+      map: baseTexture,
+      roughness: 1,
+      metalness: 0,
+      specularIntensity: 0,
+      ior: 1.45,
+      vertexColors: true,
+    })
+
+    const uvValues = new Float32Array([0, 0, 1, 0, 0.5, 1])
+    const colorValues = new Float32Array([0.1, 0.05, 0.02, 0.2, 0.1, 0.04, 0.15, 0.07, 0.03])
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvValues, 2))
+    geometry.setAttribute('color', new THREE.BufferAttribute(colorValues, 3))
+
+    const horemhebGroup = new THREE.Group()
+    const horemhebMesh = new THREE.Mesh(geometry, originalMat)
+    horemhebGroup.add(horemhebMesh)
+
+    const otherMesh = new THREE.Mesh(geometry, originalMat)
+
+    cloneHoremhebOriginalMaterial(horemhebGroup)
+
+    const clonedMat = horemhebMesh.material as THREE.MeshPhysicalMaterial
+    expect(clonedMat).not.toBe(originalMat)
+    expect(otherMesh.material).toBe(originalMat)
+    expect(otherMesh.material.vertexColors).toBe(true)
+    expect(clonedMat.map).toBe(baseTexture)
+    expect(clonedMat.color.getHexString()).toBe('ffffff')
+    expect(clonedMat.roughness).toBe(1)
+    expect(clonedMat.metalness).toBe(0)
+    expect(clonedMat.specularIntensity).toBe(0)
+    expect(clonedMat.ior).toBeCloseTo(1.45, 5)
+    expect(clonedMat.vertexColors).toBe(false)
+    expect(Array.from(horemhebMesh.geometry.attributes.uv.array)).toEqual(Array.from(uvValues))
+    expect(Array.from(horemhebMesh.geometry.attributes.color.array)).toEqual(Array.from(colorValues))
+
+    const mockShader = {
+      uniforms: {},
+      vertexShader: '',
+      fragmentShader: '#include <map_fragment>\n#include <color_fragment>\n#include <opaque_fragment>',
+    }
+    clonedMat.onBeforeCompile(mockShader as never, {} as never)
+    expect(mockShader.fragmentShader).toBe('#include <map_fragment>\n#include <color_fragment>\n#include <opaque_fragment>')
+  })
+
+  it('orients all four gallery statues inward toward the central hall (West wing East +X, East wing West -X)', async () => {
+    const byId = new Map(STATUE_PLACEMENTS.map((s) => [s.id, s]))
+    const thutmose = byId.get('thutmose-iii')!
+    const horemheb = byId.get('horemheb')!
+    const hatshepsut = byId.get('hatshepsut')!
+    const senusret = byId.get('senusret-iii')!
+
+    // Top-left (1): Thutmose III, Top-right (2): Horemheb, Bottom-left (3): Hatshepsut, Bottom-right (4): Senusret III
+    expect(thutmose.x).toBeLessThan(0)
+    expect(thutmose.z).toBeLessThan(0)
+    expect(horemheb.x).toBeGreaterThan(0)
+    expect(horemheb.z).toBeLessThan(0)
+    expect(hatshepsut.x).toBeLessThan(0)
+    expect(hatshepsut.z).toBeGreaterThan(0)
+    expect(senusret.x).toBeGreaterThan(0)
+    expect(senusret.z).toBeGreaterThan(0)
+
+    const measureUpperFacing = (root: THREE.Object3D, centerX: number, minY: number, height: number) => {
+      let eastNormals = 0
+      let westNormals = 0
+      let upperSumX = 0
+      let upperCount = 0
+      const v = new THREE.Vector3()
+      const n = new THREE.Vector3()
+      const normalMatrix = new THREE.Matrix3()
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh || !mesh.geometry.attributes.position) return
+        const pos = mesh.geometry.attributes.position
+        const nrm = mesh.geometry.attributes.normal
+        normalMatrix.getNormalMatrix(mesh.matrixWorld)
+        for (let i = 0; i < pos.count; i += 4) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+          if (v.y < minY + height * 0.7 || v.y > minY + height * 0.94) continue
+          upperSumX += v.x - centerX
+          upperCount += 1
+          if (nrm) {
+            n.fromBufferAttribute(nrm, i).applyMatrix3(normalMatrix).normalize()
+            if (n.x > 0.5) eastNormals += 1
+            else if (n.x < -0.5) westNormals += 1
+          }
+        }
+      })
+      return {
+        eastNormals,
+        westNormals,
+        upperCentroidOffsetX: upperCount > 0 ? upperSumX / upperCount : 0,
+      }
+    }
+
+    // 1. Thutmose III (Top-left): real local GLB must face East (+X)
+    const thutmoseBuffer = await buildTextureStrippedGlbFromBinary(
+      new URL('../public/models/thutmose-iii/thutmose_iii_statue_from_karnak_temple_egypt.glb', import.meta.url),
+    )
+    const thutmoseGltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+      new GLTFLoader().parse(thutmoseBuffer, '', resolve, reject)
+    })
+    const thutmoseTemplate = normalizeModelTemplate(thutmoseGltf.scene, {
+      name: 'King statue (thutmose-iii)',
+      targetHeight: thutmose.targetHeight,
+      localYawOffset: thutmose.localYawOffset,
+      maxFootprintX: thutmose.plinthWidth * 0.84,
+      maxFootprintZ: thutmose.plinthDepth * 0.84,
+    })
+    const thutmoseTopY = getStatuePlinthTopY(thutmose)
+    thutmoseTemplate.position.set(thutmose.x, thutmoseTopY, thutmose.z)
+    thutmoseTemplate.rotation.y = thutmose.yaw
+    thutmoseTemplate.updateMatrixWorld(true)
+    const thutmoseBounds = new THREE.Box3().setFromObject(thutmoseTemplate)
+    const thutmoseFacing = measureUpperFacing(
+      thutmoseTemplate,
+      thutmose.x,
+      thutmoseTopY,
+      thutmoseBounds.max.y - thutmoseBounds.min.y,
+    )
+    expect(thutmoseFacing.upperCentroidOffsetX).toBeLessThan(-0.3) // Throne/head sits West (-X); knees/face project East (+X)
+    // Verify front half of the upper head (East of upper centroid) has facial normals pointing East (+X),
+    // the upper body is centered on Z (no residual scan twist), and the flat back pillar points due West (-X).
+    let thutmoseFaceEast = 0
+    let thutmoseFaceWest = 0
+    let bodyOffsetZSum = 0
+    let bodyOffsetZCount = 0
+    let backNormalXSum = 0
+    let backNormalZSum = 0
+    let backNormalCount = 0
+    const tv = new THREE.Vector3()
+    const tn = new THREE.Vector3()
+    const tNormalMat = new THREE.Matrix3()
+    const tHeight = thutmoseBounds.max.y - thutmoseBounds.min.y
+    const upperCentroidWorldX = thutmose.x + thutmoseFacing.upperCentroidOffsetX
+    thutmoseTemplate.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry.attributes.normal) return
+      const pos = mesh.geometry.attributes.position
+      const nrm = mesh.geometry.attributes.normal
+      tNormalMat.getNormalMatrix(mesh.matrixWorld)
+      for (let i = 0; i < pos.count; i += 4) {
+        tv.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        const relY = (tv.y - thutmoseTopY) / tHeight
+        if (relY >= 0.2 && relY <= 0.95) {
+          bodyOffsetZSum += tv.z - thutmose.z
+          bodyOffsetZCount += 1
+        }
+        tn.fromBufferAttribute(nrm, i).applyMatrix3(tNormalMat).normalize()
+        if (relY >= 0.55 && relY <= 0.85 && Math.abs(tn.y) < 0.2 && tn.x < -0.85) {
+          backNormalXSum += tn.x
+          backNormalZSum += tn.z
+          backNormalCount += 1
+        }
+        if (relY < 0.7 || relY > 0.94 || tv.x <= upperCentroidWorldX) continue
+        if (tn.x > 0.5) thutmoseFaceEast += 1
+        else if (tn.x < -0.5) thutmoseFaceWest += 1
+      }
+    })
+    expect(thutmoseFaceEast).toBeGreaterThan(thutmoseFaceWest)
+    expect(Math.abs(bodyOffsetZSum / bodyOffsetZCount)).toBeLessThan(0.02)
+    expect(backNormalCount).toBeGreaterThan(100)
+    const backMeanAngleDeg = Math.abs((Math.atan2(backNormalZSum, backNormalXSum) * 180) / Math.PI)
+    expect(backMeanAngleDeg).toBeGreaterThan(178) // Due West (180°), so statue faces due East (0°)
+
+    // 4. Senusret III (Bottom-right): real local GLB must face West (-X)
+    const senusretBuffer = await buildTextureStrippedGlbFromBinary(
+      new URL('../public/models/senusret-iii/senwosret_iii_seated.glb', import.meta.url),
+    )
+    const senusretGltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+      new GLTFLoader().parse(senusretBuffer, '', resolve, reject)
+    })
+    const senusretTemplate = normalizeModelTemplate(senusretGltf.scene, {
+      name: 'King statue (senusret-iii)',
+      targetHeight: senusret.targetHeight,
+      localYawOffset: senusret.localYawOffset,
+      maxFootprintX: senusret.plinthWidth * 0.84,
+      maxFootprintZ: senusret.plinthDepth * 0.84,
+    })
+    const senusretTopY = getStatuePlinthTopY(senusret)
+    senusretTemplate.position.set(senusret.x, senusretTopY, senusret.z)
+    senusretTemplate.rotation.y = senusret.yaw
+    senusretTemplate.updateMatrixWorld(true)
+    const senusretBounds = new THREE.Box3().setFromObject(senusretTemplate)
+    const senusretFacing = measureUpperFacing(
+      senusretTemplate,
+      senusret.x,
+      senusretTopY,
+      senusretBounds.max.y - senusretBounds.min.y,
+    )
+    expect(senusretFacing.westNormals).toBeGreaterThan(senusretFacing.eastNormals)
+    expect(senusretFacing.upperCentroidOffsetX).toBeGreaterThan(0) // Throne/back pillar sits East (+X)
+
+    // 3. Hatshepsut (Bottom-left): remote GLB has baked Sketchfab root rotation.x = -PI so raw +Z maps to upright -Z front;
+    // with yaw = -PI/2 and localYawOffset = 0, front (-Z local) must face East (+X) and back pillar (+Z local) West (-X).
+    const hatshepsutGeo = new THREE.BufferGeometry()
+    // Pre-root-rotation vertices: Y is inverted (-Y is up) and front is +Z before rx = -PI
+    hatshepsutGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(
+        new Float32Array([
+          // Front knees/fists at +Z (post-rx = -Z)
+          -0.3, -0.4, 0.7,
+          0.3, -0.4, 0.7,
+          0.0, 0.0, 0.5,
+          // Tall back pillar at -Z (post-rx = +Z)
+          -0.25, -2.5, -0.5,
+          0.25, -2.5, -0.5,
+          0.0, -2.2, -0.4,
+        ]),
+        3,
+      ),
+    )
+    const hatshepsutMesh = new THREE.Mesh(hatshepsutGeo, new THREE.MeshStandardMaterial())
+    const sketchfabRoot = new THREE.Group()
+    sketchfabRoot.rotation.x = -Math.PI
+    sketchfabRoot.add(hatshepsutMesh)
+    const hatshepsutRoot = new THREE.Group()
+    hatshepsutRoot.add(sketchfabRoot)
+
+    const hatshepsutTemplate = normalizeModelTemplate(hatshepsutRoot, {
+      name: 'King statue (hatshepsut)',
+      targetHeight: hatshepsut.targetHeight,
+      localYawOffset: hatshepsut.localYawOffset,
+      maxFootprintX: hatshepsut.plinthWidth * 0.84,
+      maxFootprintZ: hatshepsut.plinthDepth * 0.84,
+    })
+    const hatshepsutTopY = getStatuePlinthTopY(hatshepsut)
+    hatshepsutTemplate.position.set(hatshepsut.x, hatshepsutTopY, hatshepsut.z)
+    hatshepsutTemplate.rotation.y = hatshepsut.yaw
+    hatshepsutTemplate.updateMatrixWorld(true)
+
+    const hv = new THREE.Vector3()
+    const hPos = hatshepsutMesh.geometry.attributes.position
+    const hatshepsutFrontWorldX = hv.fromBufferAttribute(hPos, 0).applyMatrix4(hatshepsutMesh.matrixWorld).x
+    const hatshepsutBackWorldX = hv.fromBufferAttribute(hPos, 3).applyMatrix4(hatshepsutMesh.matrixWorld).x
+    expect(hatshepsutFrontWorldX).toBeGreaterThan(hatshepsut.x) // Front faces East (+X)
+    expect(hatshepsutBackWorldX).toBeLessThan(hatshepsut.x) // Back pillar sits West (-X)
+
+    // 2. Horemheb (Top-right): combined world rotation (yaw + localYawOffset = PI) faces West (-X)
+    const combinedAngle = (vec: THREE.Vector3, placement: typeof horemheb) =>
+      vec.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), placement.yaw + placement.localYawOffset)
+    // Horemheb raw GLB has kneeling figure front on +X; after PI Y-rotation it faces West (-X)
+    expect(combinedAngle(new THREE.Vector3(1, 0, 0), horemheb).x).toBeCloseTo(-1, 5)
+  })
 })
+
+

@@ -245,6 +245,7 @@ export type ArchiveOptions = {
   initialCollected: EvidenceId[]
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
+  previewNarmerRestoration?: boolean
 }
 
 export type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
@@ -276,6 +277,7 @@ export type StatuePlacement = {
   plinthWidth: number
   plinthDepth: number
   localYawOffset: number
+  usePreciseVertexBounds?: boolean
 }
 
 export type StatueInfo = {
@@ -292,7 +294,7 @@ export type StatueInfo = {
 export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
   {
     id: 'hatshepsut',
-    modelPath: 'models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
+    modelPath: 'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
     x: -11.4,
     z: 2.2,
     yaw: -Math.PI / 2,
@@ -301,7 +303,7 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
     plinthHeight: 0.72,
     plinthWidth: 2.0,
     plinthDepth: 2.3,
-    localYawOffset: Math.PI,
+    localYawOffset: 0,
   },
   {
     id: 'thutmose-iii',
@@ -314,7 +316,7 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
     plinthHeight: 0.55,
     plinthWidth: 2.0,
     plinthDepth: 2.3,
-    localYawOffset: Math.PI,
+    localYawOffset: Math.PI - (23 * Math.PI) / 180,
   },
   {
     id: 'senusret-iii',
@@ -331,7 +333,7 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
   },
   {
     id: 'horemheb',
-    modelPath: 'models/horemheb/horemheb-before-amun.glb',
+    modelPath: 'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/horemheb/horemheb-before-amun.glb',
     x: 10.2,
     z: -6.8,
     yaw: Math.PI / 2,
@@ -340,7 +342,8 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
     plinthHeight: 0.55,
     plinthWidth: 2.15,
     plinthDepth: 2.55,
-    localYawOffset: Math.PI,
+    localYawOffset: Math.PI / 2,
+    usePreciseVertexBounds: true,
   },
 ] as const
 
@@ -350,9 +353,9 @@ export const NARMER_PALETTE_DISPLAY = {
   z: -2.3,
   yaw: Math.PI / 2,
   targetHeight: 1.55,
-  plinthHeight: 1.18,
-  plinthWidth: 1.38,
-  plinthDepth: 0.96,
+  plinthHeight: 0.69,
+  plinthWidth: 2.36,
+  plinthDepth: 1.16,
   localYawOffset: 0,
 } as const
 

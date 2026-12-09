@@ -6,8 +6,11 @@ import type { Input } from '../engine/input'
 import type { Renderer } from '../engine/renderer'
 import type { ArchiveMaterials } from './archive/materials'
 import {
+  NARMER_RESTORATION_ANCHOR_NAME,
   buildNarmerPalettePlinth,
   buildStatueDisplayPlinth,
+  getNarmerPlinthTopY,
+  getNarmerRestorationTransform,
   loadGalleryModels,
   normalizeModelTemplate,
   type LoadedGalleryReport,
@@ -34,9 +37,12 @@ import {
 export {
   EVIDENCE,
   NARMER_PALETTE_DISPLAY,
+  NARMER_RESTORATION_ANCHOR_NAME,
   STATUE_INFOS,
   STATUE_PLACEMENTS,
   VESSEL_STAND_POSITIONS,
+  getNarmerPlinthTopY,
+  getNarmerRestorationTransform,
   normalizeModelTemplate,
   type CameraMode,
   type EvidenceArchiveContent,
@@ -67,6 +73,7 @@ type ArchiveOptions = {
   initialCollected: EvidenceId[]
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
+  previewNarmerRestoration?: boolean
 }
 
 type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
@@ -1285,7 +1292,9 @@ export class ArchiveScene {
     }
 
     const { group: narmerPlinth } = buildNarmerPalettePlinth(mats)
-    this.scene.add(mergeStaticGroup(narmerPlinth))
+    this.scene.add(
+      mergeStaticGroup(narmerPlinth, (obj) => obj.name === NARMER_RESTORATION_ANCHOR_NAME),
+    )
     this.addCollider(
       NARMER_PALETTE_DISPLAY.x,
       NARMER_PALETTE_DISPLAY.z,
@@ -1308,12 +1317,66 @@ export class ArchiveScene {
       enableShadows,
       () => loadToken !== this.statueLoadToken,
       () => this.renderer.invalidateShadows?.(),
+      { includeNarmerPalette: Boolean(this.options.previewNarmerRestoration) },
     ).then((report) => {
       if (loadToken === this.statueLoadToken) this.galleryLoadReport = report
     })
 
     this.buildStonePaletteDisplay()
+    this.addHoremhebFillLighting()
     return ready
+  }
+
+  private addHoremhebFillLighting(): void {
+    const horemheb = STATUE_PLACEMENTS.find((s) => s.id === 'horemheb')
+    if (!horemheb) return
+
+    // Five tightly bounded, shadowless statue-specific SpotLights calibrated for the restored
+    // Sketchfab GLTF `baseColorTexture`, providing soft neutral-museum illumination so Amun,
+    // Horemheb, facial features, and throne reliefs remain clearly legible in muted dark
+    // brown-grey stone without copper/orange cast or washed-out highlights.
+    const frontalKey = new THREE.SpotLight('#e6ebe8', 30, 4.35, 0.36, 0.86, 2)
+    frontalKey.name = 'Horemheb statue frontal key'
+    frontalKey.position.set(horemheb.x - 2.35, 2.25, horemheb.z + 1.05)
+    frontalKey.target.position.set(horemheb.x - 0.1, 2.08, horemheb.z)
+    frontalKey.castShadow = false
+
+    const amunFaceFill = new THREE.SpotLight('#dce4e6', 36, 3.15, 0.24, 0.78, 2)
+    amunFaceFill.name = 'Horemheb statue Amun face fill'
+    amunFaceFill.position.set(horemheb.x - 1.55, 2.24, horemheb.z - 0.2)
+    amunFaceFill.target.position.set(horemheb.x + 0.14, 2.5, horemheb.z)
+    amunFaceFill.castShadow = false
+
+    const lowerFrontFill = new THREE.SpotLight('#dce4e6', 44, 2.35, 0.32, 0.82, 2)
+    lowerFrontFill.name = 'Horemheb statue lower front fill'
+    lowerFrontFill.position.set(horemheb.x - 1.65, 1.52, horemheb.z - 0.32)
+    lowerFrontFill.target.position.set(horemheb.x - 0.48, 1.56, horemheb.z)
+    lowerFrontFill.castShadow = false
+
+    const southSideFill = new THREE.SpotLight('#e2e7e4', 42, 3.9, 0.34, 0.88, 2)
+    southSideFill.name = 'Horemheb statue south flank fill'
+    southSideFill.position.set(horemheb.x - 0.55, 1.55, horemheb.z + 2.2)
+    southSideFill.target.position.set(horemheb.x - 0.1, 1.66, horemheb.z)
+    southSideFill.castShadow = false
+
+    const northReliefFill = new THREE.SpotLight('#e2e7e4', 42, 3.95, 0.34, 0.88, 2)
+    northReliefFill.name = 'Horemheb statue north relief fill'
+    northReliefFill.position.set(horemheb.x - 0.55, 1.58, horemheb.z - 2.35)
+    northReliefFill.target.position.set(horemheb.x - 0.1, 1.66, horemheb.z)
+    northReliefFill.castShadow = false
+
+    this.scene.add(
+      frontalKey,
+      frontalKey.target,
+      amunFaceFill,
+      amunFaceFill.target,
+      lowerFrontFill,
+      lowerFrontFill.target,
+      southSideFill,
+      southSideFill.target,
+      northReliefFill,
+      northReliefFill.target,
+    )
   }
 
   private buildStonePaletteDisplay(): void {
