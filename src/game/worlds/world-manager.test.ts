@@ -1,0 +1,227 @@
+import * as THREE from 'three'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Input } from '../src/engine/input'
+import type { Renderer } from '../src/engine/renderer'
+import type { ArchiveScene } from '../src/game/archive'
+import { ExplorerController } from '../src/game/worlds/explorer-controller'
+import { LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
+import { WorldManager } from '../src/game/worlds/world-manager'
+
+function createFixture(options: {
+  detachThrows?: boolean
+  attachThrows?: boolean
+  transitionCallback?: (phase: string, world: string) => void
+  initialLandCollected?: string[]
+  onLandProgress?: (collected: string[]) => void
+} = {}) {
+  vi.useFakeTimers()
+  vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
+  const pressed = new Set<string>()
+  const input = {
+    move: { x: 0, y: 0 },
+    look: { x: 0, y: 0 },
+    held: () => false,
+    consume: (action: string) => pressed.delete(action),
+    takeLook: () => ({ x: 0, y: 0 }),
+    unlockPointer: vi.fn(),
+  } as unknown as Input
+  const renderer = {
+    shadowMapSize: 128,
+    render: vi.fn(),
+    invalidateShadows: vi.fn(),
+  } as unknown as Renderer
+  const controller = new ExplorerController(renderer, input)
+  const archiveScene = new THREE.Scene()
+  let inputLocked = false
+  const archive = {
+    scene: archiveScene,
+    getController: () => controller,
+    step: vi.fn(),
+    render: vi.fn(),
+    getHudState: () => ({ world: 'archive', identity: 'Archive', progress: 0, total: 0, collected: [], archiveControls: true }),
+    consumeWorldInteraction: () => undefined,
+    getEvidence: () => undefined,
+    isEvidenceCollected: () => false,
+    collectEvidence: () => false,
+    setInputLocked: (locked: boolean) => { inputLocked = locked },
+    refreshQualitySettings: vi.fn(),
+    openLandGateway: vi.fn(),
+    resetLandGateway: vi.fn(),
+    attachPlayer: () => {
+      if (options.attachThrows) throw new Error('injected Archive attachment failure')
+      controller.attachTo(archiveScene)
+    },
+    detachPlayer: () => {
+      if (options.detachThrows) throw new Error('injected LAND detachment failure')
+      controller.detach()
+    },
+    getSpawn: () => ({ position: new THREE.Vector3(0, 0, 11.2), yaw: Math.PI }),
+  } as unknown as ArchiveScene
+  controller.attachTo(archiveScene)
+  const phases: Array<[string, string]> = []
+  const manager = new WorldManager(renderer, input, archive, (phase, world) => {
+    phases.push([phase, world])
+    options.transitionCallback?.(phase, world)
+  }, {
+    initialLandCollected: options.initialLandCollected,
+    onLandProgress: options.onLandProgress,
+  })
+  return { manager, controller, archive, input, pressed, phases, get inputLocked() { return inputLocked } }
+}
+
+async function enterLand(fixture: ReturnType<typeof createFixture>): Promise<void> {
+  const request = fixture.manager.request({ type: 'enter-world', worldId: 'land' })
+  await vi.advanceTimersByTimeAsync(1050)
+  await request
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('WorldManager transition lifecycle', () => {
+  it('starts in Archive and completes Archive-to-Land sequencing', async () => {
+    const fixture = createFixture()
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+
+    await enterLand(fixture)
+
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).not.toBe(fixture.archive.scene)
+    expect(fixture.phases.map(([phase]) => phase)).toEqual(['opening', 'fade-out', 'loading', 'fade-in', 'complete'])
+    expect(fixture.input.unlockPointer).toHaveBeenCalled()
+    expect(fixture.inputLocked).toBe(false)
+  })
+
+  it('preserves LAND evidence through Archive return and re-entry', async () => {
+    const saved: string[][] = []
+    const fixture = createFixture({ onLandProgress: collected => saved.push(collected) })
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    fixture.controller.player.position.set(6.5, 0, -2)
+    expect(fixture.manager.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
+    expect(fixture.manager.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    expect(saved).toEqual([[LAND_EVIDENCE_ID]])
+
+    fixture.controller.player.position.set(0, 0, 9)
+    land.setInputLocked(false)
+    fixture.pressed.add('interact')
+    const returnInteraction = land.consumeInteraction()
+    const returnRequest = fixture.manager.request(returnInteraction!)
+    for (let i = 0; i < 40; i += 1) land.step(0.05)
+    await returnRequest
+    expect(fixture.manager.activeWorldId).toBe('archive')
+
+    await enterLand(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 1, collected: [LAND_EVIDENCE_ID] })
+    expect(fixture.manager.getHudState().nearbyEvidence).toBeUndefined()
+  })
+
+  it('keeps the player in LAND until the return-opening interval completes', async () => {
+    const fixture = createFixture()
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    fixture.controller.player.position.set(0, 0, 9)
+    land.setInputLocked(false)
+    fixture.pressed.add('interact')
+    const interaction = land.consumeInteraction()
+    expect(interaction?.type).toBe('return-to-archive')
+    const gateway = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === 9)!
+
+    const request = fixture.manager.request(interaction!)
+    land.step(0.05)
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).toBe(land.scene)
+    expect(gateway.active).toBe(true)
+    expect(fixture.manager.isTransitioning).toBe(true)
+
+    for (let i = 0; i < 40; i += 1) land.step(0.05)
+    expect(gateway.active).toBe(false)
+    await request
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+    expect(fixture.manager.isTransitioning).toBe(false)
+  })
+
+  it('ignores duplicate requests while a transition is active', async () => {
+    const fixture = createFixture()
+    const first = fixture.manager.request({ type: 'enter-world', worldId: 'land' })
+    const second = fixture.manager.request({ type: 'enter-world', worldId: 'land' })
+    await vi.advanceTimersByTimeAsync(1050)
+    await Promise.all([first, second])
+    expect(fixture.archive.openLandGateway).toHaveBeenCalledTimes(1)
+    expect(fixture.manager.activeWorldId).toBe('land')
+  })
+
+  it('recovers to LAND when detachment fails during return', async () => {
+    const fixture = createFixture()
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    const detachSpy = vi.spyOn(land, 'detachPlayer').mockImplementation(() => { throw new Error('injected LAND detachment failure') })
+    fixture.controller.player.position.set(0, 0, 9)
+    land.setInputLocked(false)
+    fixture.pressed.add('interact')
+    const interaction = land.consumeInteraction()
+    expect(interaction?.type).toBe('return-to-archive')
+    const request = fixture.manager.request(interaction!)
+    for (let i = 0; i < 40; i += 1) land.step(0.05)
+    await request
+    expect(detachSpy).toHaveBeenCalled()
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).toBe(land.scene)
+    expect(fixture.inputLocked).toBe(false)
+    expect(fixture.manager.isTransitioning).toBe(false)
+  })
+
+  it('keeps parent and active-world state consistent when Archive attachment fails', async () => {
+    const fixture = createFixture({ attachThrows: true })
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    fixture.controller.player.position.set(0, 0, 9)
+    land.setInputLocked(false)
+    fixture.pressed.add('interact')
+    const interaction = land.consumeInteraction()
+    expect(interaction?.type).toBe('return-to-archive')
+    const request = fixture.manager.request(interaction!)
+    for (let i = 0; i < 40; i += 1) land.step(0.05)
+    await request
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).toBe(land.scene)
+    expect(fixture.controller.player.parent).not.toBe(fixture.archive.scene)
+  })
+
+  it('reports callback failures without leaving the manager locked or mismatched', async () => {
+    const fixture = createFixture({ transitionCallback: () => { throw new Error('injected callback failure') } })
+    await enterLand(fixture)
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).not.toBe(fixture.archive.scene)
+    expect(fixture.inputLocked).toBe(false)
+    expect(fixture.manager.isTransitioning).toBe(false)
+  })
+
+  it('retains a valid attached world when pose restoration fails repeatedly', async () => {
+    const fixture = createFixture()
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    const poseSpy = vi.spyOn(fixture.controller, 'setPose').mockImplementation(() => {
+      throw new Error('injected pose failure')
+    })
+    fixture.controller.player.position.set(0, 0, 9)
+    land.setInputLocked(false)
+    fixture.pressed.add('interact')
+    const interaction = land.consumeInteraction()
+    expect(interaction?.type).toBe('return-to-archive')
+    const request = fixture.manager.request(interaction!)
+    for (let i = 0; i < 40; i += 1) land.step(0.05)
+    await request
+    expect(poseSpy).toHaveBeenCalled()
+    expect(fixture.manager.activeWorldId).toBe('land')
+    expect(fixture.controller.player.parent).toBe(land.scene)
+    expect(fixture.controller.player.parent).not.toBeNull()
+    expect(fixture.inputLocked).toBe(false)
+    expect(fixture.manager.isTransitioning).toBe(false)
+  })
+})
