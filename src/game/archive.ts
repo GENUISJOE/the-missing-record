@@ -310,6 +310,7 @@ export class ArchiveScene {
     this.buildReliefGallery()
     this.buildArtifacts()
     this.buildFutureGateways()
+    if (this.progressComplete) this.openLandGateway()
     this.buildTorches()
 
     this.controller.setPose(new THREE.Vector3(0, 0, 11.2), Math.PI)
@@ -380,7 +381,7 @@ export class ArchiveScene {
   }
 
   getObjective(): string {
-    if (this.progressComplete) return 'اكتملت إعادة بناء السجل المتخيّل. ثلاث بوابات مختومة بانتظار الفصول القادمة.'
+    if (this.progressComplete) return 'اتجه إلى البوابة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
     if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي وافحص صلاية نعرمر غير المكتملة لتكتشف دليلها.'
     return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
@@ -451,6 +452,7 @@ export class ArchiveScene {
     this.collected.add(id)
     const marker = this.evidenceMarkers.get(id)
     if (marker) marker.visible = false
+    if (this.progressComplete) this.openLandGateway()
     return true
   }
 
@@ -523,6 +525,7 @@ export class ArchiveScene {
 
   openLandGateway(): void {
     if (!this.progressComplete || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
+    if (this.landGatewayOpening || this.landGatewayCollider.active === false) return
     this.landGatewayOpening = true
   }
 

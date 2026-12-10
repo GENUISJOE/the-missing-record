@@ -134,7 +134,7 @@ describe('ArchiveScene solid environment collisions', () => {
     ;(globalThis as unknown as { document: unknown }).document = prevDocument
   })
 
-  function createTestScene() {
+  function createTestScene(initialCollected: typeof EVIDENCE[number]['id'][] = []) {
     const held = new Set<string>()
     const pressed = new Set<string>()
     const input = {
@@ -146,7 +146,7 @@ describe('ArchiveScene solid environment collisions', () => {
     } as unknown as Input
     const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
     const controller = new ExplorerController(renderer, input)
-    const scene = new ArchiveScene(renderer, input, { initialCollected: [] }, controller)
+    const scene = new ArchiveScene(renderer, input, { initialCollected }, controller)
     const player = scene.player
     const walkSteps = (mx: number, my: number, steps: number, opts: { sprint?: boolean; jump?: boolean } = {}) => {
       input.move.x = mx
@@ -202,12 +202,21 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(collider.active).not.toBe(false)
     expect(leftDoor.rotation.y).toBe(0)
 
-    for (const record of EVIDENCE) scene.collectEvidence(record.id)
-    scene.openLandGateway()
+    for (const record of EVIDENCE.slice(0, 2)) scene.collectEvidence(record.id)
+    expect(scene.getObjective()).not.toBe('اتجه إلى البوابة.')
+    expect(collider.active).not.toBe(false)
+
+    scene.collectEvidence(EVIDENCE[2].id)
+    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
     scene.step(0.05)
     expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(0)
     expect(rightDoor.rotation.y).toBeGreaterThan(0)
     expect(collider.active).not.toBe(false)
+
+    const openingAngle = leftDoor.rotation.y
+    scene.openLandGateway()
+    scene.step(0.05)
+    expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(Math.abs(openingAngle))
 
     for (let i = 0; i < 40; i += 1) scene.step(0.05)
     expect(leftDoor.rotation.y).toBeCloseTo(-1.35)
@@ -218,6 +227,20 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(leftDoor.rotation.y).toBe(0)
     expect(rightDoor.rotation.y).toBe(0)
     expect(collider.active).toBe(true)
+  })
+
+  it('opens the LAND gate and exposes the gate objective when a completed save is loaded', () => {
+    const { scene, player } = createTestScene(EVIDENCE.map(record => record.id))
+    const collider = scene.getCollisionContext().colliders.find(box => box.x === -15.3 && box.z === -13.65)!
+    const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
+
+    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
+    expect(collider.active).not.toBe(false)
+    scene.step(0.05)
+    expect(leftDoor.rotation.y).toBeLessThan(0)
+
+    player.position.set(-15.3, 0, -13.65)
+    expect(scene.getHudState().objective).toBe('اتجه إلى البوابة.')
   })
 
   it('leaves interaction available to the existing statue-inspection path', () => {
@@ -693,7 +716,7 @@ describe('Arabic localization & RTL audit', () => {
     expect(scene.collectEvidence('stone-palette-fragment')).toBe(true)
     expect(scene.getObjective()).toContain('النقوش الهيروغليفية')
     expect(scene.collectEvidence('missing-cartouche')).toBe(true)
-    expect(scene.getObjective()).toContain('ثلاث بوابات مختومة')
+    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
 
     const paletteRecord = scene.getEvidence('stone-palette-fragment')
     expect(paletteRecord?.title).toBe('دليل صلاية نعرمر')
