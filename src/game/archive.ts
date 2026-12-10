@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Input } from '../engine/input'
 import type { Renderer } from '../engine/renderer'
 import type { ArchiveMaterials } from './archive/materials'
+import { ExplorerController } from './worlds/explorer-controller'
+import type { WorldCollisionContext, WorldHudState, WorldInteraction } from './worlds/types'
 import {
   buildNarmerPalettePlinth,
   buildStatueDisplayPlinth,
@@ -15,8 +17,10 @@ import {
 } from './archive/statues'
 
 import {
+  ARCHIVE_ROOM_BOUNDS,
   EVIDENCE,
   NARMER_PALETTE_DISPLAY,
+  PLAYER_COLLISION_RADIUS,
   STATUE_INFOS,
   STATUE_PLACEMENTS,
   VESSEL_STAND_POSITIONS,
@@ -30,17 +34,24 @@ import {
   type StatueInfo,
   type StatuePlacement,
   type StatueSide,
+  type BoxCollider,
 } from './archive/types'
+import { computeCameraArmFraction, resolveCircleBoxCollisions } from './archive/collision'
 
 export {
+  ARCHIVE_ROOM_BOUNDS,
   EVIDENCE,
   NARMER_PALETTE_DISPLAY,
+  PLAYER_COLLISION_RADIUS,
   STATUE_INFOS,
   STATUE_PLACEMENTS,
   VESSEL_STAND_POSITIONS,
   getNarmerPlinthTopY,
   normalizeModelTemplate,
+  computeCameraArmFraction,
+  resolveCircleBoxCollisions,
   type CameraMode,
+  type BoxCollider,
   type EvidenceArchiveContent,
   type EvidenceDiscoveryContent,
   type EvidenceId,
@@ -73,135 +84,13 @@ type ArchiveOptions = {
 
 type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
 
-export type BoxCollider = {
-  x: number
-  z: number
-  hx: number
-  hz: number
-  cos: number
-  sin: number
-}
-
-export const PLAYER_COLLISION_RADIUS = 0.38
-export const ARCHIVE_ROOM_BOUNDS = { minX: -21.3, maxX: 21.3, minZ: -12.6, maxZ: 13.1 } as const
-
-export function resolveCircleBoxCollisions(
-  pos: { x: number; z: number },
-  radius: number,
-  colliders: readonly BoxCollider[],
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number } = ARCHIVE_ROOM_BOUNDS,
-): void {
-  for (let pass = 0; pass < 4; pass += 1) {
-    let moved = false
-    for (const box of colliders) {
-      const dx = pos.x - box.x
-      const dz = pos.z - box.z
-      const lx = dx * box.cos - dz * box.sin
-      const lz = dx * box.sin + dz * box.cos
-      const clx = THREE.MathUtils.clamp(lx, -box.hx, box.hx)
-      const clz = THREE.MathUtils.clamp(lz, -box.hz, box.hz)
-      const ox = lx - clx
-      const oz = lz - clz
-      const distSq = ox * ox + oz * oz
-      if (distSq >= radius * radius) continue
-
-      let pushLocalX = 0
-      let pushLocalZ = 0
-      if (distSq > 1e-10) {
-        const dist = Math.sqrt(distSq)
-        const push = radius - dist
-        pushLocalX = (ox / dist) * push
-        pushLocalZ = (oz / dist) * push
-      } else {
-        const penX = box.hx - Math.abs(lx)
-        const penZ = box.hz - Math.abs(lz)
-        if (penX < penZ) pushLocalX = (lx >= 0 ? 1 : -1) * (penX + radius)
-        else pushLocalZ = (lz >= 0 ? 1 : -1) * (penZ + radius)
-      }
-
-      pos.x += pushLocalX * box.cos + pushLocalZ * box.sin
-      pos.z += -pushLocalX * box.sin + pushLocalZ * box.cos
-      moved = true
-    }
-
-    const clampedX = THREE.MathUtils.clamp(pos.x, bounds.minX, bounds.maxX)
-    const clampedZ = THREE.MathUtils.clamp(pos.z, bounds.minZ, bounds.maxZ)
-    if (clampedX !== pos.x || clampedZ !== pos.z) {
-      pos.x = clampedX
-      pos.z = clampedZ
-      moved = true
-    }
-
-    if (!moved) break
-  }
-}
-
-export function computeCameraArmFraction(
-  originX: number,
-  originZ: number,
-  armX: number,
-  armZ: number,
-  colliders: readonly BoxCollider[],
-  margin = 0.24,
-): number {
-  const maxZ = Math.abs(originX) < 5.4 ? 14.55 : 13.75
-  let t = 1
-  if (originX + armX < -22.2 && armX < -1e-4) t = Math.min(t, (-22.2 - originX) / armX)
-  if (originX + armX > 22.2 && armX > 1e-4) t = Math.min(t, (22.2 - originX) / armX)
-  if (originZ + armZ < -13.6 && armZ < -1e-4) t = Math.min(t, (-13.6 - originZ) / armZ)
-  if (originZ + armZ > maxZ && armZ > 1e-4) t = Math.min(t, (maxZ - originZ) / armZ)
-
-  for (const box of colliders) {
-    const dx = originX - box.x
-    const dz = originZ - box.z
-    const lx0 = dx * box.cos - dz * box.sin
-    const lz0 = dx * box.sin + dz * box.cos
-    const dax = armX * box.cos - armZ * box.sin
-    const daz = armX * box.sin + armZ * box.cos
-    const hx = box.hx + margin
-    const hz = box.hz + margin
-
-    let tMin = 0
-    let tMax = t
-    const axes: Array<[number, number, number]> = [
-      [lx0, dax, hx],
-      [lz0, daz, hz],
-    ]
-    let hit = true
-    for (const [o, d, h] of axes) {
-      if (Math.abs(d) < 1e-8) {
-        if (o < -h || o > h) {
-          hit = false
-          break
-        }
-      } else {
-        let s0 = (-h - o) / d
-        let s1 = (h - o) / d
-        if (s0 > s1) {
-          const tmp = s0
-          s0 = s1
-          s1 = tmp
-        }
-        tMin = Math.max(tMin, s0)
-        tMax = Math.min(tMax, s1)
-        if (tMin > tMax) {
-          hit = false
-          break
-        }
-      }
-    }
-    if (hit && tMin > 0.02 && tMin < t) {
-      t = Math.max(0.22, tMin - 0.02)
-    }
-  }
-
-  return THREE.MathUtils.clamp(t, 0.22, 1)
-}
-
-
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
-  readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 180)
+  readonly controller: ExplorerController
+  readonly player: ExplorerController['player']
+  readonly playerVisual: ExplorerController['playerVisual']
+  readonly playerShadow: ExplorerController['playerShadow']
+  readonly camera: ExplorerController['camera']
   private readonly sandstone: THREE.MeshStandardMaterial
   private readonly sandstoneLight: THREE.MeshStandardMaterial
   private readonly sandstoneDark: THREE.MeshStandardMaterial
@@ -232,18 +121,14 @@ export class ArchiveScene {
   }> = []
   private readonly torchFireMaterials: THREE.ShaderMaterial[] = []
   private readonly torches: THREE.PointLight[] = []
-  private readonly player = new THREE.Group()
-  private readonly playerVisual = new THREE.Group()
-  private readonly playerShadow: THREE.Mesh
   private readonly evidenceMarkers = new Map<EvidenceId, THREE.Group>()
   private readonly collected = new Set<EvidenceId>()
   private readonly interactableById = new Map<EvidenceId, EvidenceRecord>()
   private readonly colliders: BoxCollider[] = []
-  private readonly tempForward = new THREE.Vector3()
-  private readonly tempRight = new THREE.Vector3()
-  private readonly tempMove = new THREE.Vector3()
-  private readonly tempTarget = new THREE.Vector3()
-  private readonly tempCamera = new THREE.Vector3()
+  private landGatewayCollider?: BoxCollider
+  private landGatewayLeftDoor?: THREE.Group
+  private landGatewayRightDoor?: THREE.Group
+  private landGatewayOpening = false
   private readonly gltfLoader = new GLTFLoader()
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
   private readonly sun: THREE.DirectionalLight
@@ -262,16 +147,16 @@ export class ArchiveScene {
   }
   private readonly options: ArchiveOptions
   private elapsed = 0
+  private explorerElapsed = 0
   private shadowRefreshTimer = 0
   private wasExplorerActive = false
-  private yaw = Math.PI
-  private pitch = -0.06
-  private verticalVelocity = 0
-  private grounded = true
-  private cameraMode: CameraMode = 'first'
-  private inputLocked = false
 
-  constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions) {
+  constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
+    this.controller = controller ?? new ExplorerController(renderer, input)
+    this.player = this.controller.player
+    this.playerVisual = this.controller.playerVisual
+    this.playerShadow = this.controller.playerShadow
+    this.camera = this.controller.camera
     this.options = options
     for (const id of options.initialCollected) this.collected.add(id)
 
@@ -427,19 +312,11 @@ export class ArchiveScene {
     this.buildFutureGateways()
     this.buildTorches()
 
-    this.player.position.set(0, 0, 11.2)
-    this.player.name = 'Explorer logical root'
-    this.player.add(this.playerVisual)
-    this.playerShadow = new THREE.Mesh(new THREE.CircleGeometry(0.48, 20), new THREE.MeshBasicMaterial({ color: '#17100c', transparent: true, opacity: 0.28, depthWrite: false }))
-    this.playerShadow.rotation.x = -Math.PI / 2
-    this.playerShadow.position.y = 0.025
-    this.player.add(this.playerShadow)
-    this.scene.add(this.player)
+    this.controller.setPose(new THREE.Vector3(0, 0, 11.2), Math.PI)
+    this.attachPlayer()
     this.buildFallbackExplorer()
     this.registerEvidence()
     this.setCameraMode('first')
-    this.camera.position.set(0, 1.7, 11.2)
-    this.updateCamera(1)
     const explorerReady = this.loadExplorer()
     this.ready = Promise.all([statueReady, explorerReady]).then(() => {
       this.renderer.invalidateShadows?.()
@@ -447,18 +324,40 @@ export class ArchiveScene {
     this.renderer.invalidateShadows?.()
   }
 
-  get cameraModeLabel(): string { return this.cameraMode === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث' }
+  get cameraModeLabel(): string { return this.controller.cameraModeLabel }
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
 
-  setInputLocked(locked: boolean): void { this.inputLocked = locked }
+  getController(): ExplorerController { return this.controller }
+
+  getCollisionContext(): WorldCollisionContext {
+    return {
+      colliders: this.colliders,
+      bounds: ARCHIVE_ROOM_BOUNDS,
+      cameraBounds: {
+        minX: -22.2,
+        maxX: 22.2,
+        minZ: -13.6,
+        maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75,
+        minY: 0.65,
+        maxY: 11.0,
+      },
+    }
+  }
+
+  getSpawn(): { position: THREE.Vector3; yaw: number } {
+    return { position: new THREE.Vector3(0, 0, 11.2), yaw: Math.PI }
+  }
+
+  attachPlayer(): void { this.controller.attachTo(this.scene) }
+
+  detachPlayer(): void { this.controller.detach() }
+
+  setInputLocked(locked: boolean): void { this.controller.setInputLocked(locked) }
 
   setCameraMode(mode: CameraMode): void {
-    this.cameraMode = mode
-    if (mode === 'first') this.playerVisual.visible = false
-    else this.playerVisual.visible = true
-    this.renderer.invalidateShadows?.()
+    this.controller.setCameraMode(mode)
   }
 
   refreshQualitySettings(): void {
@@ -477,14 +376,13 @@ export class ArchiveScene {
   }
 
   toggleCameraMode(): CameraMode {
-    this.setCameraMode(this.cameraMode === 'first' ? 'third' : 'first')
-    return this.cameraMode
+    return this.controller.toggleCameraMode()
   }
 
   getObjective(): string {
     if (this.progressComplete) return 'اكتملت إعادة بناء السجل المتخيّل. ثلاث بوابات مختومة بانتظار الفصول القادمة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
-    if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي بحثًا عن الجزء المفقود من اللوحة الحجرية.'
+    if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي وافحص صلاية نعرمر غير المكتملة لتكتشف دليلها.'
     return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
   }
 
@@ -591,6 +489,50 @@ export class ArchiveScene {
     return nearest
   }
 
+  getHudState(): WorldHudState {
+    return {
+      world: 'archive',
+      identity: 'قاعة الأرشيف / ARCHIVE HALL',
+      objective: this.getObjective(),
+      nearbyEvidence: this.getNearbyEvidence(),
+      nearbyGateway: this.getNearbyGateway(),
+      zone: this.getZoneLabel(),
+      progress: this.progressCount,
+      total: EVIDENCE.length,
+      map: this.getMapState(),
+      collected: this.collectedIds,
+      archiveControls: true,
+    }
+  }
+
+  consumeWorldInteraction(): WorldInteraction | undefined {
+    const nearby = this.getNearbyInteractable()
+    // Leave the key available to the established Archive statue-inspection handler.
+    if (nearby?.kind === 'statue') return undefined
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
+    if (nearby?.kind === 'evidence') return { type: 'evidence', evidenceId: nearby.record.id }
+
+    const gateway = this.getNearbyGateway()
+    if (gateway === 'الأرض') {
+      return this.progressComplete ? { type: 'enter-world', worldId: 'land' } : undefined
+    }
+    if (gateway === 'الاقتصاد') return { type: 'sealed-gateway', worldId: 'economy' }
+    if (gateway === 'المملكة') return { type: 'sealed-gateway', worldId: 'kingdom' }
+    return undefined
+  }
+
+  openLandGateway(): void {
+    if (!this.progressComplete || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
+    this.landGatewayOpening = true
+  }
+
+  resetLandGateway(): void {
+    this.landGatewayOpening = false
+    if (this.landGatewayCollider) this.landGatewayCollider.active = true
+    if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = 0
+    if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 0
+  }
+
   getMapState(): {
     x: number
     z: number
@@ -603,8 +545,8 @@ export class ArchiveScene {
     return {
       x: THREE.MathUtils.clamp((this.player.position.x + 22) / 44, 0, 1),
       z: THREE.MathUtils.clamp((this.player.position.z + 14) / 28, 0, 1),
-      yaw: this.yaw,
-      cameraMode: this.cameraMode,
+      yaw: this.controller.playerYaw,
+      cameraMode: this.controller.cameraMode,
       progress: this.progressCount,
       total: EVIDENCE.length,
       evidencePins: EVIDENCE.map(record => ({
@@ -618,120 +560,48 @@ export class ArchiveScene {
 
   step(dt: number): void {
     this.elapsed += dt
-    const look = this.input.takeLook()
-    if (!this.inputLocked) {
-      this.yaw -= look.x
-      // Pointer movementY is positive when the mouse moves down. A positive pitch looks down,
-      // therefore subtracting the input makes mouse-up look up and mouse-down look down.
-      this.pitch = THREE.MathUtils.clamp(this.pitch - look.y, -0.78, 0.68)
-      this.movePlayer(dt)
-    }
-    this.updateCamera(dt)
-    this.updateExplorer(dt)
+    this.controller.step(dt, this.getCollisionContext(), this.options.onAudioEvent)
+    this.updateExplorerAnimation(dt)
     this.updateWorld(dt)
   }
 
-  render(): void { this.renderer.render(this.scene, this.camera) }
-
-  private movePlayer(dt: number): void {
-    const moveLength = Math.hypot(this.input.move.x, this.input.move.y)
-    const moving = moveLength > 0.02
-    const sprinting = this.input.held('sprint') && moving
-    const speed = sprinting ? 7.4 : 4.2
-
-    this.tempForward.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
-    // This is the camera screen-right basis for the scene's +Z-forward yaw convention.
-    // At the default heading (yaw = PI), screen-right is +X, so A is -X and D is +X.
-    this.tempRight.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw))
-    this.tempMove.set(0, 0, 0)
-    this.tempMove.addScaledVector(this.tempForward, this.input.move.y * speed * dt)
-    this.tempMove.addScaledVector(this.tempRight, this.input.move.x * speed * dt)
-    this.player.position.x += this.tempMove.x
-    this.player.position.z += this.tempMove.z
-    this.resolveCollisions()
-
-    if (this.input.consume('jump') && this.grounded) {
-      this.verticalVelocity = 6.3
-      this.grounded = false
-      this.options.onAudioEvent?.('jump')
-    }
-    const wasGrounded = this.grounded
-    this.verticalVelocity -= 17.5 * dt
-    this.player.position.y += this.verticalVelocity * dt
-    if (this.player.position.y <= 0) {
-      this.player.position.y = 0
-      this.verticalVelocity = 0
-      this.grounded = true
-      if (!wasGrounded) this.options.onAudioEvent?.('land')
-    }
-
-    if (moving) {
-      const travelYaw = Math.atan2(this.tempMove.x, this.tempMove.z)
-      // The explorer visual faces -Z at local rotation zero. Offset the logical travel heading
-      // once so the character faces its movement direction instead of walking backwards.
-      const visualYaw = travelYaw - EXPLORER_LOCAL_FORWARD_OFFSET
-      const deltaYaw = Math.atan2(Math.sin(visualYaw - this.player.rotation.y), Math.cos(visualYaw - this.player.rotation.y))
-      this.player.rotation.y += deltaYaw * (1 - Math.exp(-10 * dt))
-    }
-    this.player.userData.moving = moving
-    this.player.userData.sprinting = sprinting
+  updateExplorerAnimation(dt: number): void {
+    this.explorerElapsed += dt
+    this.updateExplorer(dt)
   }
 
-  private resolveCollisions(): void {
-    resolveCircleBoxCollisions(this.player.position, PLAYER_COLLISION_RADIUS, this.colliders, ARCHIVE_ROOM_BOUNDS)
-  }
+  render(): void { this.renderer.render(this.scene, this.controller.camera) }
 
-  private addCollider(x: number, z: number, hx: number, hz: number, rotationY = 0): void {
-    this.colliders.push({
+  private addCollider(x: number, z: number, hx: number, hz: number, rotationY = 0): BoxCollider {
+    const collider: BoxCollider = {
       x,
       z,
       hx,
       hz,
       cos: Math.cos(rotationY),
       sin: Math.sin(rotationY),
-    })
-  }
-
-  private updateCamera(dt: number): void {
-    const forward = this.tempForward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
-    if (this.cameraMode === 'first') {
-      this.tempCamera.set(this.player.position.x, this.player.position.y + 1.7, this.player.position.z)
-      this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.0001, dt))
-      this.tempTarget.copy(this.camera.position).addScaledVector(forward, 7)
-    } else {
-      this.tempTarget.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z)
-      this.tempTarget.addScaledVector(forward, 1.2)
-      const armX = -Math.sin(this.yaw) * 5.2
-      const armZ = -Math.cos(this.yaw) * 5.2
-      const originX = this.player.position.x
-      const originZ = this.player.position.z
-      const t = computeCameraArmFraction(originX, originZ, armX, armZ, this.colliders)
-      this.tempCamera.set(
-        originX + armX * t,
-        THREE.MathUtils.clamp(this.player.position.y + 2.2 + (1 - t) * 0.45, 0.65, 11.0),
-        originZ + armZ * t,
-      )
-      this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.001, dt))
     }
-    this.camera.lookAt(this.tempTarget)
+    this.colliders.push(collider)
+    return collider
   }
 
   private updateExplorer(dt: number): void {
-    const moving = Boolean(this.player.userData.moving)
-    const sprinting = Boolean(this.player.userData.sprinting)
-    const state: ExplorerState = !this.grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
+    const moving = this.controller.moving
+    const sprinting = this.controller.sprinting
+    const grounded = this.controller.groundedState
+    const state: ExplorerState = !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
     this.playExplorerState(state)
-    const bob = moving && this.grounded ? Math.sin(this.elapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.035 : 0.02) : 0
+    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.035 : 0.02) : 0
     this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 12, dt)
     this.explorerMixer?.update(dt)
 
     if (!this.explorerMixer && this.fallbackLimbs) {
-      const targetSwing = !this.grounded
+      const targetSwing = !grounded
         ? 0.42
         : moving
-          ? Math.sin(this.elapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.58 : 0.36)
+          ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.58 : 0.36)
           : 0
-      const targetOpp = !this.grounded ? -0.32 : -targetSwing
+      const targetOpp = !grounded ? -0.32 : -targetSwing
       const k = 1 - Math.exp(-12 * dt)
       this.fallbackLimbs.leftLeg.rotation.x += (targetSwing - this.fallbackLimbs.leftLeg.rotation.x) * k
       this.fallbackLimbs.rightLeg.rotation.x += (targetOpp - this.fallbackLimbs.rightLeg.rotation.x) * k
@@ -739,8 +609,8 @@ export class ArchiveScene {
       this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.72 - this.fallbackLimbs.rightArm.rotation.x) * k
     }
 
-    if (this.cameraMode === 'third') {
-      const active = moving || !this.grounded
+    if (this.controller.cameraMode === 'third') {
+      const active = moving || !grounded
       this.shadowRefreshTimer += dt
       if (active && this.shadowRefreshTimer >= 0.08) {
         this.shadowRefreshTimer = 0
@@ -765,6 +635,18 @@ export class ArchiveScene {
   }
 
   private updateWorld(dt: number): void {
+    if (this.landGatewayOpening && this.landGatewayCollider?.active !== false) {
+      const current = Math.abs(this.landGatewayLeftDoor?.rotation.y ?? 0)
+      const opening = current + (1.35 - current) * (1 - Math.exp(-8 * dt))
+      if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -opening
+      if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = opening
+      if (Math.abs(1.35 - opening) <= 0.01) {
+        if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -1.35
+        if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 1.35
+        if (this.landGatewayCollider) this.landGatewayCollider.active = false
+        this.landGatewayOpening = false
+      }
+    }
     this.torches.forEach((light, i) => {
       const flicker =
         0.95 + Math.sin(this.elapsed * 5.2 + i * 1.9) * 0.036 + Math.sin(this.elapsed * 11.7 + i * 3.1) * 0.018
@@ -1756,11 +1638,38 @@ export class ArchiveScene {
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(-2.8).translateY(3.25))
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(2.8).translateY(3.25))
       gate.add(this.box(7.8, 1.35, 1.15, 0, 7.0, 0, this.sandstone, true, true))
-      gate.add(this.box(6.25, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
       gate.add(this.box(5.7, 0.16, 0.24, 0, 6.24, 0.56, this.gold, false, false))
-      gate.add(this.makeGatewayEmblem(labels[i]))
-      this.scene.add(mergeStaticGroup(gate))
-      this.addCollider(xs[i], -13.65, 3.9, 0.55)
+      if (i === 0) {
+        const halfWidth = 3.125
+        const leftDoor = new THREE.Group()
+        leftDoor.name = 'LAND gateway left door hinge'
+        leftDoor.position.set(-halfWidth, 0, -0.58)
+        const leftLeaf = this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.basalt, true, true)
+        leftLeaf.name = 'LAND gateway left door leaf'
+        leftLeaf.receiveShadow = true
+        leftDoor.add(leftLeaf)
+        this.landGatewayLeftDoor = leftDoor
+
+        const rightDoor = new THREE.Group()
+        rightDoor.name = 'LAND gateway right door hinge'
+        rightDoor.position.set(halfWidth, 0, -0.58)
+        const rightLeaf = this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, true, true)
+        rightLeaf.name = 'LAND gateway right door leaf'
+        rightLeaf.receiveShadow = true
+        rightDoor.add(rightLeaf)
+        this.landGatewayRightDoor = rightDoor
+
+        const emblem = this.makeGatewayEmblem(labels[i])
+        emblem.position.set(halfWidth, 3.4, 0.15)
+        leftDoor.add(emblem)
+        gate.add(leftDoor, rightDoor)
+      } else {
+        gate.add(this.box(6.25, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
+        gate.add(this.makeGatewayEmblem(labels[i]))
+      }
+      this.scene.add(i === 0 ? gate : mergeStaticGroup(gate))
+      const collider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
+      if (i === 0) this.landGatewayCollider = collider
     }
   }
 
@@ -3089,4 +2998,3 @@ function makeRisingEmbersMaterial(torchSeed: number): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
   })
 }
-

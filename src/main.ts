@@ -5,6 +5,9 @@ import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import type { Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
+import { loadLandProgress, saveLandProgress } from './game/worlds/land-progress'
+import { WorldManager } from './game/worlds/world-manager'
+import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
 
@@ -63,6 +66,7 @@ async function boot(): Promise<void> {
   let muted = loadMuted()
   let renderer: Renderer | undefined
   let scene: ArchiveScene | undefined
+  let worlds: WorldManager | undefined
   let ui: ArchiveUi | undefined
   let live = false
   let manualQualityOverride = false
@@ -70,7 +74,8 @@ async function boot(): Promise<void> {
   const applyQualitySetting = (next: Quality, persist = true) => {
     if (!renderer || !scene || !ui) return
     renderer.applyQuality(next)
-    scene.refreshQualitySettings()
+    if (worlds) worlds.refreshQualitySettings()
+    else scene.refreshQualitySettings()
     ui.setQuality(next)
     if (persist) saveQuality(next)
   }
@@ -96,27 +101,32 @@ async function boot(): Promise<void> {
   }
 
   const collectAndOpenDiscovery = (record: EvidenceRecord) => {
-    if (!ui || !scene) return
+    if (!ui || !scene || !worlds) return
     input.unlockPointer()
-    scene.setInputLocked(true)
-    const collectedNow = scene.collectEvidence(record.id)
+    worlds.setInputLocked(true)
+    const activeWorld = worlds.activeWorldId
+    const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
-      saveProgress(scene.collectedIds)
-      ui.setCollected(scene.collectedIds)
-      ui.setProgress(scene.progressCount, scene.getMapState().total)
-      ui.setObjective(scene.getObjective())
-      ui.clearPrompt()
-      audio?.play(scene.progressComplete ? 'win' : 'pickup')
+      if (activeWorld === 'archive') {
+        saveProgress(scene.collectedIds)
+        ui.setCollected(scene.collectedIds)
+      }
+      const state = worlds.getHudState()
+      ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : 'archive')
+      ui.setObjective(state.objective ?? '')
+      ui.clearPrompt(activeWorld === 'land' ? 'land' : 'archive')
+      audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
     }
-    ui.showDiscovery(record)
+    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : 'archive')
   }
 
   const openStatueInfo = (statue: StatueInfo) => {
     if (!ui || !scene) return
     input.unlockPointer()
-    scene.setInputLocked(true)
+    if (worlds) worlds.setInputLocked(true)
+    else scene.setInputLocked(true)
     audio?.play('ui')
     ui.showStatueInfo(statue)
   }
@@ -124,7 +134,8 @@ async function boot(): Promise<void> {
   const closeOverlay = () => {
     ui?.closeInspection()
     ui?.closeNotebook()
-    scene?.setInputLocked(false)
+    if (worlds) worlds.setInputLocked(false)
+    else scene?.setInputLocked(false)
   }
 
   const enter = () => {
@@ -139,42 +150,45 @@ async function boot(): Promise<void> {
 
   const toggleCamera = () => {
     if (!live || !scene || !ui || ui.isBlockingInput) return
-    ui.setCameraMode(scene.toggleCameraMode())
+    ui.setCameraMode(worlds ? worlds.toggleCameraMode() : scene.toggleCameraMode())
     audio?.play('ui')
   }
 
   const toggleNotebook = () => {
-    if (!live || !ui) return
+    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
     input.unlockPointer()
     const open = ui.toggleNotebook()
-    scene?.setInputLocked(open)
+    if (worlds) worlds.setInputLocked(open)
+    else scene?.setInputLocked(open)
     audio?.play('ui')
   }
 
   const backToNotebook = () => {
-    if (!live || !ui) return
+    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
     input.unlockPointer()
     ui.closeInspection()
     if (!ui.isBlockingInput) {
       const open = ui.toggleNotebook()
-      scene?.setInputLocked(open)
+      if (worlds) worlds.setInputLocked(open)
+      else scene?.setInputLocked(open)
     }
     audio?.play('ui')
   }
 
   const inspectCollected = (id: EvidenceId) => {
-    if (!scene || !ui || !scene.isEvidenceCollected(id)) return
+    if (!scene || !ui || worlds?.activeWorldId === 'land' || !scene.isEvidenceCollected(id)) return
     ui.closeNotebook()
     const record = scene.getEvidence(id)
     if (!record) return
     input.unlockPointer()
-    scene.setInputLocked(true)
+    if (worlds) worlds.setInputLocked(true)
+    else scene.setInputLocked(true)
     ui.showArchiveEntry(record)
     audio?.play('ui')
   }
 
   const resetProgress = () => {
-    if (!scene || !ui) return
+    if (!scene || !ui || worlds?.activeWorldId === 'land') return
     scene.resetProgress()
     saveProgress([])
     closeOverlay()
@@ -219,6 +233,48 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.78)
   await scene.ready
   ui.setBootProgress(1)
+
+  const syncWorldHud = () => {
+    if (!scene || !ui || !worlds) return
+    const state = worlds.getHudState()
+    const archiveActive = state.world === 'archive'
+    const archiveInteractable = archiveActive ? scene.getNearbyInteractable() : undefined
+    const nearbyStatue = archiveActive && archiveInteractable?.kind === 'statue'
+      ? archiveInteractable.statue
+      : undefined
+    ui.syncWorld(state, nearbyStatue)
+  }
+
+  const readLandProgress = (): string[] => {
+    try {
+      return loadLandProgress(localStorage)
+    } catch {
+      return []
+    }
+  }
+  worlds = new WorldManager(renderer!, input, scene, (phase, _world) => {
+    if (phase === 'complete' || phase === 'error') syncWorldHud()
+  }, {
+    initialLandCollected: readLandProgress(),
+    onLandProgress: collected => {
+      try {
+        saveLandProgress(localStorage, collected)
+      } catch {
+        // Blocked storage must not interrupt LAND gameplay.
+      }
+    },
+  })
+  const routeWorldInteraction = (interaction: WorldInteraction) => {
+    if (interaction.type === 'evidence') {
+      const record = worlds?.getEvidence(interaction.evidenceId)
+      if (record) collectAndOpenDiscovery(record as EvidenceRecord)
+    } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive') {
+      void worlds?.request(interaction)
+    } else if (interaction.type === 'sealed-gateway') {
+      audio?.play('ui')
+    }
+  }
+
   new TouchControls(document.getElementById('ui')!, input, () => live && !Boolean(ui?.isBlockingInput))
   ui.showReady()
 
@@ -231,28 +287,17 @@ async function boot(): Promise<void> {
   const loop = new GameLoop({
     beforeFrame: seconds => input.update(seconds),
     step: dt => {
-      if (!live || !scene || !ui) return
-      scene.step(dt)
+      if (!live || !scene || !ui || !worlds) return
+      worlds.step(dt)
       if (!ui.isBlockingInput) {
-        const target = scene.consumeInteractable()
-        if (target?.kind === 'evidence') collectAndOpenDiscovery(target.record)
-        else if (target?.kind === 'statue') openStatueInfo(target.statue)
+        const interaction = worlds.consumeInteraction()
+        if (interaction) routeWorldInteraction(interaction)
+        else if (worlds.activeWorldId === 'archive') {
+          const target = scene.consumeInteractable()
+          if (target?.kind === 'statue') openStatueInfo(target.statue)
+        }
       }
-      const interactable = ui.isBlockingInput ? undefined : scene.getNearbyInteractable()
-      const nearby = interactable?.kind === 'evidence' ? interactable.record : undefined
-      const nearbyStatue = interactable?.kind === 'statue' ? interactable.statue : undefined
-      const nearbyGateway = !ui.isBlockingInput && !interactable ? scene.getNearbyGateway() : undefined
-      ui.sync({
-        objective: scene.getObjective(),
-        nearby,
-        nearbyStatue,
-        nearbyGateway,
-        zone: scene.getZoneLabel(),
-        progress: scene.progressCount,
-        total: scene.getMapState().total,
-        map: scene.getMapState(),
-        collected: scene.collectedIds,
-      })
+      syncWorldHud()
     },
     render: (_alpha, frameSeconds) => {
       const blocking = !live || Boolean(ui?.isBlockingInput)
@@ -262,7 +307,7 @@ async function boot(): Promise<void> {
       idleRenderTimer += frameSeconds
       if (!blocking || stateChanged || idleRenderTimer >= 0.25) {
         idleRenderTimer = 0
-        scene?.render()
+        worlds?.render()
         if (!blocking && renderer?.quality === 'high' && !manualQualityOverride) {
           activeFrames += 1
           activeFrameTimeSum += frameSeconds
@@ -295,7 +340,7 @@ async function boot(): Promise<void> {
     if (live && !ui?.isBlockingInput) input.lockPointer()
   })
 
-  ;(window as unknown as { __game: unknown }).__game = { scene, ui, input, renderer }
+  ;(window as unknown as { __game: unknown }).__game = { scene, worlds, ui, input, renderer }
 }
 
 boot().catch(error => {

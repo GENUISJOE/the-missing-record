@@ -440,6 +440,25 @@ button {
   text-align: start;
 }
 
+.world-identity {
+  margin-bottom: 4px;
+  color: var(--ochre-bright);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+#ui[data-world='land'] .world-identity {
+  color: #e0bd88;
+}
+
+#ui[data-world='land'] .archive-map,
+#ui[data-world='land'] .archive-controls,
+#ui[data-world='land'] [data-action='notebook'],
+#ui[data-world='land'] .notebook-drawer {
+  display: none !important;
+}
+
 .objective-card p {
   margin: 8px 0 14px;
   color: #ecd1a7;

@@ -2,11 +2,12 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
-import { ArchiveScene, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
+import { ArchiveScene, computeCameraArmFraction, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
 import { applyNarmerMissingSectionFracture, cloneHoremhebOriginalMaterial, getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ISLANDS, planStones, rng } from '../src/game/world'
+import { ExplorerController } from '../src/game/worlds/explorer-controller'
 
 // Jump reach from config: apex height and flat walking distance.
 const apex = CONFIG.player.jumpSpeed ** 2 / (2 * -CONFIG.player.gravity)
@@ -81,6 +82,36 @@ describe('archive collision resolution', () => {
     expect(pos.x).toBe(21.3)
     expect(pos.z).toBe(-12.6)
   })
+
+  it('ignores only explicitly inactive colliders in player resolution', () => {
+    const inactive: BoxCollider = { x: 0, z: 0, hx: 0.5, hz: 0.5, cos: 1, sin: 0, active: false }
+    const active: BoxCollider = { ...inactive, active: true }
+    const inactivePos = { x: 0, z: 0 }
+    const activePos = { x: 0, z: 0 }
+
+    resolveCircleBoxCollisions(inactivePos, PLAYER_COLLISION_RADIUS, [inactive])
+    resolveCircleBoxCollisions(activePos, PLAYER_COLLISION_RADIUS, [active])
+
+    expect(inactivePos).toEqual({ x: 0, z: 0 })
+    expect(activePos).not.toEqual({ x: 0, z: 0 })
+  })
+
+  it('ignores inactive camera obstructions and applies explicit bounds independently of Archive limits', () => {
+    const obstruction: BoxCollider = { x: 2, z: 0, hx: 0.3, hz: 0.5, cos: 1, sin: 0 }
+    const inactiveObstruction: BoxCollider = { ...obstruction, active: false }
+
+    expect(computeCameraArmFraction(0, 0, 4, 0, [obstruction])).toBeLessThan(1)
+    expect(computeCameraArmFraction(0, 0, 4, 0, [inactiveObstruction])).toBe(1)
+    expect(computeCameraArmFraction(0, 0, 0, 10, [], 0.24, { minX: -100, maxX: 100, minZ: -100, maxZ: 5 })).toBeCloseTo(0.5)
+  })
+
+  it('preserves position-dependent Archive camera depth limits when explicit bounds are omitted', () => {
+    const central = computeCameraArmFraction(0, 14, 0, 2, [])
+    const side = computeCameraArmFraction(6, 14, 0, 2, [])
+
+    expect(central).toBeCloseTo((14.55 - 14) / 2)
+    expect(side).toBe(0.22)
+  })
 })
 
 describe('ArchiveScene solid environment collisions', () => {
@@ -114,8 +145,9 @@ describe('ArchiveScene solid environment collisions', () => {
       takeLook: () => ({ x: 0, y: 0 }),
     } as unknown as Input
     const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
-    const scene = new ArchiveScene(renderer, input, { initialCollected: [] })
-    const player = (scene as unknown as { player: { position: { x: number; y: number; z: number } } }).player
+    const controller = new ExplorerController(renderer, input)
+    const scene = new ArchiveScene(renderer, input, { initialCollected: [] }, controller)
+    const player = scene.player
     const walkSteps = (mx: number, my: number, steps: number, opts: { sprint?: boolean; jump?: boolean } = {}) => {
       input.move.x = mx
       input.move.y = my
@@ -127,8 +159,77 @@ describe('ArchiveScene solid environment collisions', () => {
       input.move.y = 0
       held.delete('sprint')
     }
-    return { scene, player, walkSteps }
+    const press = (action: string) => pressed.add(action)
+    return { scene, player, controller, walkSteps, press }
   }
+
+  it('uses the injected controller objects once and keeps locking and character animation on the shared player', () => {
+    const { scene, player, controller, walkSteps } = createTestScene()
+
+    expect(scene.getController()).toBe(controller)
+    expect(scene.player).toBe(controller.player)
+    expect(scene.playerVisual).toBe(controller.playerVisual)
+    expect(scene.playerShadow).toBe(controller.playerShadow)
+    expect(scene.camera).toBe(controller.camera)
+    expect(player.children.filter(child => child === controller.playerVisual)).toHaveLength(1)
+    expect(player.children.filter(child => child === controller.playerShadow)).toHaveLength(1)
+    expect(scene.playerVisual.children.length).toBeGreaterThan(0)
+
+    const start = player.position.clone()
+    scene.setInputLocked(true)
+    walkSteps(1, 0, 12)
+    expect(player.position.x).toBe(start.x)
+    expect(player.position.z).toBe(start.z)
+
+    scene.setInputLocked(false)
+    walkSteps(1, 0, 20)
+    expect(player.position.x).toBeGreaterThan(start.x)
+    expect(controller.moving).toBe(true)
+    expect(scene.playerVisual.position.y).not.toBe(0)
+  })
+
+  it('opens only the LAND double doors after all clues and keeps the collider until fully open, then resets it', () => {
+    const { scene } = createTestScene()
+    const collider = scene.getCollisionContext().colliders.find(box => box.x === -15.3 && box.z === -13.65)!
+    const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
+    const rightDoor = scene.scene.getObjectByName('LAND gateway right door hinge') as THREE.Group
+    expect(collider).toBeDefined()
+    expect(leftDoor).toBeDefined()
+    expect(rightDoor).toBeDefined()
+
+    scene.openLandGateway()
+    scene.step(0.05)
+    expect(collider.active).not.toBe(false)
+    expect(leftDoor.rotation.y).toBe(0)
+
+    for (const record of EVIDENCE) scene.collectEvidence(record.id)
+    scene.openLandGateway()
+    scene.step(0.05)
+    expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(0)
+    expect(rightDoor.rotation.y).toBeGreaterThan(0)
+    expect(collider.active).not.toBe(false)
+
+    for (let i = 0; i < 40; i += 1) scene.step(0.05)
+    expect(leftDoor.rotation.y).toBeCloseTo(-1.35)
+    expect(rightDoor.rotation.y).toBeCloseTo(1.35)
+    expect(collider.active).toBe(false)
+
+    scene.resetLandGateway()
+    expect(leftDoor.rotation.y).toBe(0)
+    expect(rightDoor.rotation.y).toBe(0)
+    expect(collider.active).toBe(true)
+  })
+
+  it('leaves interaction available to the existing statue-inspection path', () => {
+    const { scene, player, press } = createTestScene()
+    const placement = STATUE_PLACEMENTS.find(item => item.id === 'thutmose-iii')!
+    player.position.set(placement.x, 0, placement.z)
+    press('interact')
+
+    expect(scene.getNearbyInteractable()?.kind).toBe('statue')
+    expect(scene.consumeWorldInteraction()).toBeUndefined()
+    expect(scene.consumeInteractable()).toEqual({ kind: 'statue', statue: STATUE_INFOS['thutmose-iii'] })
+  })
 
   it('prevents passing through columns, pedestal, statues, stands, table, torches, entrance, and walls', () => {
     const { player, walkSteps } = createTestScene()
@@ -445,7 +546,7 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(plinthCenter.z).toBeCloseTo(-0.45, 1)
 
     // Keep clean breathing room beneath the floating stone-palette-fragment indicator at y = 1.92
-    const marker = scene.scene.getObjectByName('Evidence marker: الجزء المفقود من اللوحة الحجرية')
+    const marker = scene.scene.getObjectByName('Evidence marker: دليل صلاية نعرمر')
     expect(marker).toBeDefined()
     expect(getNarmerPlinthTopY() + NARMER_PALETTE_DISPLAY.targetHeight).toBeLessThan(marker!.position.y - 0.1)
 
@@ -587,7 +688,7 @@ describe('Arabic localization & RTL audit', () => {
     expect(scene.getObjective()).toContain('السجل الناقص')
     expect(scene.collectEvidence('record-fragment')).toBe(true)
     expect(scene.getObjective()).toContain('الجناح الغربي')
-    expect(scene.getObjective()).toContain('الجزء المفقود من اللوحة الحجرية')
+    expect(scene.getObjective()).toContain('صلاية نعرمر غير المكتملة')
     expect(scene.getObjective()).not.toContain('الختم الملكي المنقول')
     expect(scene.collectEvidence('stone-palette-fragment')).toBe(true)
     expect(scene.getObjective()).toContain('النقوش الهيروغليفية')
@@ -595,12 +696,14 @@ describe('Arabic localization & RTL audit', () => {
     expect(scene.getObjective()).toContain('ثلاث بوابات مختومة')
 
     const paletteRecord = scene.getEvidence('stone-palette-fragment')
-    expect(paletteRecord?.title).toBe('الجزء المفقود من اللوحة الحجرية')
+    expect(paletteRecord?.title).toBe('دليل صلاية نعرمر')
     expect(paletteRecord?.description).toContain('صلاية الملك نعرمر')
     expect(paletteRecord?.fictionalNote).toBe(
-      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+      'الجزء المفقود المتخيّل في اللعبة لا يعني أن صلاية نعرمر الحقيقية مفقودة.',
     )
-    expect(paletteRecord?.clue).toContain('صلاية الملك نعرمر')
+    expect(paletteRecord?.clue).toBe(
+      'يكشف فحص صلاية نعرمر غير المكتملة عن أثر جزء مفقود، وتساعد نقوشها الرمزية على ربط هذا الدليل بالسجل الناقص والخرطوش المفقود.',
+    )
     expect(scene.getEvidence('royal-seal' as never)).toBeUndefined()
   })
 
@@ -611,7 +714,7 @@ describe('Arabic localization & RTL audit', () => {
     expect(tpl).toContain('السجل المفقود')
     expect(tpl).toContain('دخول قاعة الأرشيف')
     expect(tpl).toContain('دفتر التحقيق')
-    expect(tpl).toContain('الجزء المفقود من اللوحة الحجرية')
+    expect(tpl).toContain('دليل صلاية نعرمر')
     expect(tpl).not.toContain('الختم الملكي المنقول')
     expect(tpl).not.toContain('data-action="collect-evidence"')
     expect(tpl).not.toContain('أرشفة هذا الدليل')
@@ -731,14 +834,14 @@ describe('Educational Collectibles & Archive content and collection behavior', (
     expect(palette.discovery.reference).toContain('ص 16')
     expect(palette.discovery.reference).toContain('ص 33–34')
     expect(palette.discovery.fictionalNote).toBe(
-      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+      'الجزء المفقود المتخيّل في اللعبة لا يعني أن صلاية نعرمر الحقيقية مفقودة.',
     )
     expect(palette.archive.sections).toHaveLength(3)
     expect(palette.archive.sections[1].body).toContain('وبنى مدينة منف المعروفة بالقلعة البيضاء')
     expect(palette.archive.sections[1].body).not.toContain('أصبحت مركزًا سياسيًا مهمًا')
     expect(palette.archive.textbookFacts).toContain('وبنى مدينة منف المعروفة بالقلعة البيضاء')
     expect(palette.archive.fictionalElements).toContain(
-      'الشظية الموجودة في اللعبة عنصر متخيّل، ولا يعني وجودها أن صلاية الملك نعرمر الحقيقية مفقودة.',
+      'الجزء الحجري المفقود المتخيّل الذي يُكتشف لاحقًا داخل قصر الملك في عالم المملكة',
     )
 
     for (const item of EVIDENCE) {
@@ -1679,5 +1782,3 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     expect(combinedAngle(new THREE.Vector3(1, 0, 0), horemheb).x).toBeCloseTo(-1, 5)
   })
 })
-
-
