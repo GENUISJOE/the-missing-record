@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { ARCHIVE_ROOM_BOUNDS, type BoxCollider } from './types'
 
+export type CameraBounds = { minX: number; maxX: number; minZ: number; maxZ: number }
+
 export function resolveCircleBoxCollisions(
   pos: { x: number; z: number },
   radius: number,
@@ -10,6 +12,7 @@ export function resolveCircleBoxCollisions(
   for (let pass = 0; pass < 4; pass += 1) {
     let moved = false
     for (const box of colliders) {
+      if (box.active === false) continue
       const dx = pos.x - box.x
       const dz = pos.z - box.z
       const lx = dx * box.cos - dz * box.sin
@@ -59,15 +62,22 @@ export function computeCameraArmFraction(
   armZ: number,
   colliders: readonly BoxCollider[],
   margin = 0.24,
+  cameraBounds?: CameraBounds,
 ): number {
-  const maxZ = Math.abs(originX) < 5.4 ? 14.55 : 13.75
+  const bounds = cameraBounds ?? {
+    minX: -22.2,
+    maxX: 22.2,
+    minZ: -13.6,
+    maxZ: Math.abs(originX) < 5.4 ? 14.55 : 13.75,
+  }
   let t = 1
-  if (originX + armX < -22.2 && armX < -1e-4) t = Math.min(t, (-22.2 - originX) / armX)
-  if (originX + armX > 22.2 && armX > 1e-4) t = Math.min(t, (22.2 - originX) / armX)
-  if (originZ + armZ < -13.6 && armZ < -1e-4) t = Math.min(t, (-13.6 - originZ) / armZ)
-  if (originZ + armZ > maxZ && armZ > 1e-4) t = Math.min(t, (maxZ - originZ) / armZ)
+  if (originX + armX < bounds.minX && armX < -1e-4) t = Math.min(t, (bounds.minX - originX) / armX)
+  if (originX + armX > bounds.maxX && armX > 1e-4) t = Math.min(t, (bounds.maxX - originX) / armX)
+  if (originZ + armZ < bounds.minZ && armZ < -1e-4) t = Math.min(t, (bounds.minZ - originZ) / armZ)
+  if (originZ + armZ > bounds.maxZ && armZ > 1e-4) t = Math.min(t, (bounds.maxZ - originZ) / armZ)
 
   for (const box of colliders) {
+    if (box.active === false) continue
     const dx = originX - box.x
     const dz = originZ - box.z
     const lx0 = dx * box.cos - dz * box.sin

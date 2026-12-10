@@ -1,5 +1,6 @@
 import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
+import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 
 export type ArchiveMapPin = {
   id: EvidenceId
@@ -32,15 +33,16 @@ export type ArchiveUiActions = {
 }
 
 export type ArchiveUiState = {
+  world?: 'archive' | 'land'
   objective: string
-  nearby?: EvidenceRecord
+  nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
   nearbyStatue?: StatueInfo
   nearbyGateway?: string
   zone?: string
   progress: number
   total: number
-  map: ArchiveMapState
-  collected: EvidenceId[]
+  map?: ArchiveMapState
+  collected?: EvidenceId[]
 }
 
 export class ArchiveUi {
@@ -59,6 +61,8 @@ export class ArchiveUi {
   private readonly promptEl: HTMLElement
   private readonly progressEl: HTMLElement
   private readonly progressBar: HTMLElement
+  private readonly identityEl: HTMLElement
+  private readonly brandIdentityEl: HTMLElement
   private readonly modeEl: HTMLElement
   private readonly settingsControl: HTMLElement
   private readonly settingsButton: HTMLButtonElement
@@ -80,6 +84,7 @@ export class ArchiveUi {
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
+  private activeWorld: 'archive' | 'land' = 'archive'
 
   constructor(private readonly actions: ArchiveUiActions) {
     this.root = document.getElementById('ui')!
@@ -98,6 +103,8 @@ export class ArchiveUi {
     this.promptEl = this.root.querySelector('.interaction-prompt')!
     this.progressEl = this.root.querySelector('.evidence-progress-copy')!
     this.progressBar = this.root.querySelector('.evidence-progress i')!
+    this.identityEl = this.root.querySelector('.world-identity')!
+    this.brandIdentityEl = this.root.querySelector('.brand-lockup small')!
     this.modeEl = this.root.querySelector('.mode-label')!
     this.settingsControl = this.root.querySelector('.settings-control')!
     this.settingsButton = this.root.querySelector<HTMLButtonElement>('.settings-button')!
@@ -109,6 +116,7 @@ export class ArchiveUi {
     this.setInert(this.inspection, true)
     this.setInert(this.notebook, true)
     this.setInert(this.settingsPanel, true)
+    this.root.dataset.world = 'archive'
     this.root.addEventListener('click', event => this.onClick(event))
     this.root.addEventListener('pointerdown', event => event.stopPropagation())
     document.addEventListener('pointerdown', event => {
@@ -164,11 +172,13 @@ export class ArchiveUi {
     if (!this.lastZone) this.characterStatusEl.textContent = status
   }
 
-  setProgress(progress: number, total: number): void {
-    const key = `${progress}/${total}`
+  setProgress(progress: number, total: number, world: 'archive' | 'land' = 'archive'): void {
+    const key = `${world}:${progress}/${total}`
     if (this.lastProgressKey === key) return
     this.lastProgressKey = key
-    this.progressEl.innerHTML = `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
+    this.progressEl.innerHTML = world === 'land'
+      ? `قرائن الأرض الموثقة <span dir="ltr">${progress} / ${total}</span>`
+      : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
@@ -178,11 +188,12 @@ export class ArchiveUi {
     this.objectiveEl.textContent = objective
   }
 
-  clearPrompt(): void {
-    if (this.lastPromptKey === 'idle') return
+  clearPrompt(world: 'archive' | 'land' = 'archive'): void {
     this.lastPromptKey = 'idle'
     this.promptEl.classList.remove('is-visible')
-    this.promptEl.innerHTML = '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+    this.promptEl.innerHTML = world === 'land'
+      ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
+      : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
   }
 
   sync(state: ArchiveUiState): void {
@@ -190,38 +201,41 @@ export class ArchiveUi {
 
     this.setObjective(state.objective)
 
-    this.setProgress(state.progress, state.total)
+    const world = state.world ?? 'archive'
+    this.setProgress(state.progress, state.total, world)
 
-    const mapPosKey = `${state.map.x.toFixed(3)},${state.map.z.toFixed(3)}`
-    if (this.lastMapPosKey !== mapPosKey) {
-      this.lastMapPosKey = mapPosKey
-      this.mapPlayer.style.left = `${state.map.x * 100}%`
-      this.mapPlayer.style.top = `${state.map.z * 100}%`
-    }
+    if (state.map) {
+      const mapPosKey = `${state.map.x.toFixed(3)},${state.map.z.toFixed(3)}`
+      if (this.lastMapPosKey !== mapPosKey) {
+        this.lastMapPosKey = mapPosKey
+        this.mapPlayer.style.left = `${state.map.x * 100}%`
+        this.mapPlayer.style.top = `${state.map.z * 100}%`
+      }
 
-    const yaw = state.map.yaw ?? Math.PI
-    const deg = Math.round((Math.atan2(Math.sin(yaw), -Math.cos(yaw)) * 180) / Math.PI)
-    if (this.lastMapYawDeg !== deg) {
-      this.lastMapYawDeg = deg
-      this.mapPlayer.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`
-    }
+      const yaw = state.map.yaw ?? Math.PI
+      const deg = Math.round((Math.atan2(Math.sin(yaw), -Math.cos(yaw)) * 180) / Math.PI)
+      if (this.lastMapYawDeg !== deg) {
+        this.lastMapYawDeg = deg
+        this.mapPlayer.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`
+      }
 
-    if (state.map.evidencePins) {
-      const pinsKey = state.map.evidencePins.map(p => `${p.id}:${p.collected ? 1 : 0}`).join('|')
-      if (this.lastMapPinsKey !== pinsKey) {
-        this.lastMapPinsKey = pinsKey
-        for (const pin of state.map.evidencePins) {
-          const pinEl = this.root.querySelector<HTMLElement>(`[data-map-pin="${pin.id}"]`)
-          if (pinEl) {
-            pinEl.style.left = `${pin.x * 100}%`
-            pinEl.style.top = `${pin.z * 100}%`
-            pinEl.classList.toggle('is-collected', pin.collected)
+      if (state.map.evidencePins) {
+        const pinsKey = state.map.evidencePins.map(p => `${p.id}:${p.collected ? 1 : 0}`).join('|')
+        if (this.lastMapPinsKey !== pinsKey) {
+          this.lastMapPinsKey = pinsKey
+          for (const pin of state.map.evidencePins) {
+            const pinEl = this.root.querySelector<HTMLElement>(`[data-map-pin="${pin.id}"]`)
+            if (pinEl) {
+              pinEl.style.left = `${pin.x * 100}%`
+              pinEl.style.top = `${pin.z * 100}%`
+              pinEl.classList.toggle('is-collected', pin.collected)
+            }
           }
         }
       }
-    }
 
-    this.setCameraMode(state.map.cameraMode)
+      this.setCameraMode(state.map.cameraMode)
+    }
 
     if (state.zone && this.lastZone !== state.zone) {
       this.lastZone = state.zone
@@ -243,13 +257,17 @@ export class ArchiveUi {
       } else if (state.nearbyStatue) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>تمثال ${this.escape(state.nearbyStatue.title)}</b></span>`
       } else if (state.nearbyGateway) {
-        this.promptEl.innerHTML = `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
+        this.promptEl.innerHTML = world === 'land'
+          ? `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`
+          : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
-        this.promptEl.innerHTML = '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+        this.promptEl.innerHTML = world === 'land'
+          ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
+          : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
       }
     }
 
-    this.setCollected(state.collected)
+    if (state.collected) this.setCollected(state.collected)
   }
 
   setCollected(collected: EvidenceId[]): void {
@@ -279,7 +297,7 @@ export class ArchiveUi {
       </section>`
   }
 
-  showDiscovery(record: EvidenceRecord | undefined): void {
+  showDiscovery(record: EvidenceRecord | undefined, world: 'archive' | 'land' = 'archive'): void {
     if (!record) return
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
@@ -288,7 +306,9 @@ export class ArchiveUi {
     this.inspection.setAttribute('aria-hidden', 'false')
     this.inspectionPanel.dataset.mode = 'discovery'
     this.inspectionModeBadge.textContent = 'اكتشاف جديد'
-    this.inspectionSavedPill.textContent = 'تم الحفظ تلقائيًا في الأرشيف'
+    this.inspectionSavedPill.textContent = world === 'land'
+      ? 'تم الحفظ تلقائيًا في سجل الأرض'
+      : 'تم الحفظ تلقائيًا في الأرشيف'
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
     const d = record.discovery
@@ -460,6 +480,40 @@ export class ArchiveUi {
     return value.replace(/[<>&"']/g, character => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
   }
 
+  syncWorld(state: WorldHudState, nearbyStatue?: StatueInfo): void {
+    const world = state.world === 'archive' ? 'archive' : 'land'
+    if (this.activeWorld !== world) {
+      this.activeWorld = world
+      this.root.dataset.world = world
+      this.closeInspection()
+      this.closeNotebook()
+      this.lastObjective = ''
+      this.lastProgressKey = ''
+      this.lastPromptKey = ''
+      this.lastZone = ''
+      this.lastMapPosKey = ''
+      this.lastMapYawDeg = Number.NaN
+    }
+    const identity = state.identity.split('/')[0].trim()
+    this.identityEl.textContent = identity
+    this.brandIdentityEl.textContent = identity
+    const collected = state.world === 'archive'
+      ? state.collected.filter((id): id is EvidenceId => EVIDENCE.some(record => record.id === id))
+      : undefined
+    this.sync({
+      world,
+      objective: state.objective ?? '',
+      nearby: nearbyStatue ? undefined : state.nearbyEvidence,
+      nearbyStatue: world === 'archive' ? nearbyStatue : undefined,
+      nearbyGateway: state.nearbyGateway,
+      zone: state.zone,
+      progress: state.progress,
+      total: state.total,
+      map: state.map,
+      collected,
+    })
+  }
+
   private template(): string {
     const evidenceRows = EVIDENCE.map(record => `
       <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
@@ -502,6 +556,7 @@ export class ArchiveUi {
           </div>
         </header>
         <section class="objective-card">
+          <div class="world-identity">قاعة الأرشيف</div>
           <div class="eyebrow">الهدف الحالي</div>
           <p class="objective-copy">ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.</p>
           <div class="evidence-progress"><span class="evidence-progress-copy">تم استرجاع <span dir="ltr">0 / 3</span> من الأدلة</span><i></i></div>
