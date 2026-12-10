@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
 import { ArchiveScene, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
-import { cloneHoremhebOriginalMaterial, getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
+import { applyNarmerMissingSectionFracture, cloneHoremhebOriginalMaterial, getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ISLANDS, planStones, rng } from '../src/game/world'
@@ -152,14 +152,18 @@ describe('ArchiveScene solid environment collisions', () => {
     walkSteps(-1, 0, 90)
     expect(player.position.x).toBeGreaterThanOrEqual(-11.4 + 1.15 + PLAYER_COLLISION_RADIUS - 0.01)
 
-    // 4. Right-side Senusret III plinth (10.2, 2.2), Narmer Palette plinth (10.2, -2.3), & Horemheb plinth (10.2, -6.8)
+    // 4. Right-side Senusret III plinth (10.2, 2.2) & Horemheb plinth (10.2, -6.8), open (10.2, -2.3) East walkway, & solid West Narmer Palette plinth (-10.8, -0.45)
     player.position.x = 7.8; player.position.z = 2.2
     walkSteps(1, 0, 90)
     expect(player.position.x).toBeLessThanOrEqual(10.2 - 1.375 - PLAYER_COLLISION_RADIUS + 0.01)
 
     player.position.x = 8.4; player.position.z = -2.3
     walkSteps(1, 0, 90)
-    expect(player.position.x).toBeLessThanOrEqual(10.2 - 0.48 - PLAYER_COLLISION_RADIUS + 0.01)
+    expect(player.position.x).toBeGreaterThan(10.6)
+
+    player.position.x = -9.0; player.position.z = -0.45
+    walkSteps(-1, 0, 90)
+    expect(player.position.x).toBeGreaterThanOrEqual(-10.8 + NARMER_PALETTE_DISPLAY.plinthDepth * 0.5 + PLAYER_COLLISION_RADIUS - 0.01)
 
     player.position.x = 7.8; player.position.z = -6.8
     walkSteps(1, 0, 90)
@@ -420,34 +424,35 @@ describe('ArchiveScene solid environment collisions', () => {
     }
   })
 
-  it('displays a grounded multi-material stone palette fragment in Statue Court instead of the old royal seal', () => {
-    const { scene } = createTestScene()
+  it('displays a single West-side Narmer Palette museum plinth with bronze cradle at (-10.8, -0.45) and removes old East stele & generic fragment', () => {
+    const { scene, player } = createTestScene()
     scene.scene.updateMatrixWorld(true)
 
-    const plinth = scene.scene.getObjectByName('Stone palette fragment plinth')
-    const display = scene.scene.getObjectByName('Stone palette fragment display')
+    expect(scene.scene.getObjectByName('Stone palette fragment plinth')).toBeUndefined()
+    expect(scene.scene.getObjectByName('Stone palette fragment display')).toBeUndefined()
+    expect(scene.scene.getObjectByName('Narmer Palette restoration anchor')).toBeUndefined()
+
+    const plinth = scene.scene.getObjectByName('Narmer Palette museum plinth')
     expect(plinth).toBeDefined()
-    expect(display).toBeDefined()
 
     const plinthBounds = new THREE.Box3().setFromObject(plinth!)
-    expect(plinthBounds.min.y).toBeCloseTo(-0.06, 2)
-    expect(plinthBounds.max.y).toBeCloseTo(1.2, 2)
+    expect(plinthBounds.min.y).toBeCloseTo(-0.05, 2)
+    expect(plinthBounds.max.y).toBeGreaterThan(getNarmerPlinthTopY() + 0.15)
+    expect(plinthBounds.max.y).toBeLessThan(getNarmerPlinthTopY() + 0.35)
 
-    const displayBounds = new THREE.Box3().setFromObject(display!)
-    expect(displayBounds.min.y).toBeGreaterThanOrEqual(1.19)
-    expect(displayBounds.max.y).toBeGreaterThan(1.65)
-    expect(displayBounds.max.y).toBeLessThan(1.88)
+    const plinthCenter = plinthBounds.getCenter(new THREE.Vector3())
+    expect(plinthCenter.x).toBeCloseTo(-10.8, 1)
+    expect(plinthCenter.z).toBeCloseTo(-0.45, 1)
 
-    const materialIds = new Set<string>()
-    let meshCount = 0
-    display!.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (!mesh.isMesh) return
-      meshCount += 1
-      if (!Array.isArray(mesh.material)) materialIds.add(mesh.material.uuid)
-    })
-    expect(meshCount).toBeGreaterThanOrEqual(3)
-    expect(materialIds.size).toBeGreaterThanOrEqual(3)
+    // Keep clean breathing room beneath the floating stone-palette-fragment indicator at y = 1.92
+    const marker = scene.scene.getObjectByName('Evidence marker: الجزء المفقود من اللوحة الحجرية')
+    expect(marker).toBeDefined()
+    expect(getNarmerPlinthTopY() + NARMER_PALETTE_DISPLAY.targetHeight).toBeLessThan(marker!.position.y - 0.1)
+
+    player.position.x = -9.5; player.position.z = -0.45
+    expect(scene.getZoneLabel()).toContain('صلاية نعرمر')
+    player.position.x = 9.5; player.position.z = -2.3
+    expect(scene.getZoneLabel()).not.toContain('صلاية نعرمر')
   })
 
   it('displays a grounded carved stone cartouche tablet directly beneath the missing-cartouche indicator with a visible gap', () => {
@@ -793,12 +798,13 @@ describe('Educational Collectibles & Archive content and collection behavior', (
       expect(s.yaw).toBeCloseTo(Math.PI / 2, 5)
     }
 
-    // Verify Narmer Palette display is centered cleanly between Senusret III and Horemheb on the right side
-    const senusret = STATUE_PLACEMENTS.find((s) => s.id === 'senusret-iii')!
-    const horemheb = STATUE_PLACEMENTS.find((s) => s.id === 'horemheb')!
-    expect(NARMER_PALETTE_DISPLAY.x).toBe(senusret.x)
-    expect(NARMER_PALETTE_DISPLAY.x).toBe(horemheb.x)
-    expect(NARMER_PALETTE_DISPLAY.z).toBeCloseTo((senusret.z + horemheb.z) * 0.5, 5)
+    // Verify the single Narmer Palette display sits in the West gallery matching stone-palette-fragment and faces East (+X)
+    expect(NARMER_PALETTE_DISPLAY.x).toBe(-10.8)
+    expect(NARMER_PALETTE_DISPLAY.z).toBe(-0.45)
+    expect(NARMER_PALETTE_DISPLAY.yaw).toBeCloseTo(-Math.PI / 2, 5)
+    const paletteEvidence = EVIDENCE.find((e) => e.id === 'stone-palette-fragment')!
+    expect(NARMER_PALETTE_DISPLAY.x).toBe(paletteEvidence.position.x)
+    expect(NARMER_PALETTE_DISPLAY.z).toBe(paletteEvidence.position.z)
 
     // Interacting with each of the 4 statues yields its unique textbook panel without touching 0/3 collectible progress
     for (const placement of STATUE_PLACEMENTS) {
@@ -816,12 +822,12 @@ describe('Educational Collectibles & Archive content and collection behavior', (
       expect(scene.collectedIds).toEqual([])
     }
 
-    // Standing beside the non-collectible Narmer Palette display does NOT trigger any collectible
-    player.position.set(NARMER_PALETTE_DISPLAY.x - 1.2, 0, NARMER_PALETTE_DISPLAY.z)
+    // Old East stele spot (10.2, -2.3) has no exhibit or collectible
+    player.position.set(10.2 - 1.2, 0, -2.3)
     expect(scene.getNearbyEvidence()).toBeUndefined()
     expect(scene.progressCount).toBe(0)
 
-    // Near Stone Palette Fragment pedestal -> collectible still takes priority and collects cleanly
+    // Near West Narmer Palette pedestal (-10.0, -0.45) -> stone-palette-fragment collectible triggers cleanly
     player.position.set(-10.0, 0, -0.45)
     const paletteTarget = scene.getNearbyInteractable()
     expect(paletteTarget?.kind).toBe('evidence')
@@ -1169,7 +1175,7 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     })
     expect(faceWest).toBeGreaterThan(faceEast)
 
-    // Parse Narmer Palette GLB (which omits normals in source file) and verify vertex normals are synthesized
+    // Parse Narmer Palette GLB, apply non-destructive missing-section fracture + cross-section stone wall, and ground on West plinth
     const narmerBuffer = await buildTextureStrippedGlbFromBinary(
       new URL('../public/models/narmer-palette/narmer-palette.glb', import.meta.url),
     )
@@ -1183,12 +1189,31 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
       maxFootprintX: NARMER_PALETTE_DISPLAY.plinthWidth * 0.8,
       maxFootprintZ: NARMER_PALETTE_DISPLAY.plinthDepth * 0.8,
     })
+    applyNarmerMissingSectionFracture(narmerTemplate, NARMER_PALETTE_DISPLAY.targetHeight)
+
     let narmerHasNormals = false
+    let intactLeftHornVerts = 0
+    let removedUpperRightVerts = 0
+    const pCheck = new THREE.Vector3()
     narmerTemplate.traverse((obj) => {
       const mesh = obj as THREE.Mesh
-      if (mesh.isMesh && mesh.geometry.attributes.normal) narmerHasNormals = true
+      if (!mesh.isMesh) return
+      if (mesh.geometry.attributes.normal) narmerHasNormals = true
+      if (mesh.name === 'Narmer Palette fracture wall') return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i += 1) {
+        pCheck.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (pCheck.x < -0.1 && pCheck.y > NARMER_PALETTE_DISPLAY.targetHeight * 0.82) intactLeftHornVerts += 1
+        if (pCheck.x > 0.15 && pCheck.y > NARMER_PALETTE_DISPLAY.targetHeight * 0.78) removedUpperRightVerts += 1
+      }
     })
     expect(narmerHasNormals).toBe(true)
+    expect(intactLeftHornVerts).toBeGreaterThan(200)
+    expect(removedUpperRightVerts).toBe(0)
+
+    const fractureWall = narmerTemplate.getObjectByName('Narmer Palette fracture wall') as THREE.Mesh | undefined
+    expect(fractureWall).toBeDefined()
+    expect(fractureWall!.geometry.attributes.position.count).toBeGreaterThan(150)
 
     const narmerTopY = getNarmerPlinthTopY()
     narmerTemplate.position.set(NARMER_PALETTE_DISPLAY.x, narmerTopY, NARMER_PALETTE_DISPLAY.z)
@@ -1198,7 +1223,7 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     const narmerWorldBounds = new THREE.Box3().setFromObject(narmerTemplate)
     expect(narmerWorldBounds.min.y).toBeCloseTo(narmerTopY, 4)
 
-    // Verify ArchiveScene sets up 'Central Hall royal gallery', removes old 'Amenhotep III statues', and models avoid paving strips
+    // Verify ArchiveScene sets up 'Central Hall royal gallery', removes old 'Amenhotep III statues', and models/plinth avoid paving strips
     const input = {
       move: { x: 0, y: 0 },
       look: { x: 0, y: 0 },
@@ -1214,7 +1239,8 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     for (const s of STATUE_PLACEMENTS) {
       expect(archiveScene.scene.getObjectByName(`Statue plinth (${s.id})`)).toBeDefined()
     }
-    expect(archiveScene.scene.getObjectByName('Narmer Palette museum plinth')).toBeDefined()
+    const narmerPlinthObj = archiveScene.scene.getObjectByName('Narmer Palette museum plinth')
+    expect(narmerPlinthObj).toBeDefined()
 
     const narmerTris = collectWorldTriangles(narmerTemplate)
     const containNarmer = countTriangleObbContainmentFailures(
@@ -1232,6 +1258,7 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     expect(pavingGroup).toBeDefined()
     archiveScene.scene.updateMatrixWorld(true)
 
+    const narmerPlinthBox = new THREE.Box3().setFromObject(narmerPlinthObj!)
     const stripBoxes: THREE.Box3[] = []
     pavingGroup?.traverse((obj) => {
       const mesh = obj as THREE.Mesh
@@ -1241,6 +1268,7 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
 
     for (const stripBox of stripBoxes) {
       expect(stripBox.intersectsBox(senusretWorldBounds)).toBe(false)
+      expect(stripBox.intersectsBox(narmerPlinthBox)).toBe(false)
       expect(narmerTris.some((t) => stripBox.intersectsTriangle(t))).toBe(false)
     }
   })

@@ -245,7 +245,6 @@ export type ArchiveOptions = {
   initialCollected: EvidenceId[]
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
-  previewNarmerRestoration?: boolean
 }
 
 export type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
@@ -349,13 +348,13 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
 
 export const NARMER_PALETTE_DISPLAY = {
   modelPath: 'models/narmer-palette/narmer-palette.glb',
-  x: 10.2,
-  z: -2.3,
-  yaw: Math.PI / 2,
-  targetHeight: 1.55,
-  plinthHeight: 0.69,
-  plinthWidth: 2.36,
-  plinthDepth: 1.16,
+  x: -10.8,
+  z: -0.45,
+  yaw: -Math.PI / 2,
+  targetHeight: 0.94,
+  plinthHeight: 0.85,
+  plinthWidth: 0.82,
+  plinthDepth: 0.72,
   localYawOffset: 0,
 } as const
 
