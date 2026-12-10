@@ -242,12 +242,13 @@ export class ArchiveUi {
       this.characterStatusEl.textContent = state.zone
     }
 
+    const archiveComplete = world === 'archive' && state.total > 0 && state.progress >= state.total
     const promptKey = state.nearby
       ? `ev:${state.nearby.id}`
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
         : state.nearbyGateway
-          ? `gw:${state.nearbyGateway}`
+          ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? 'open' : 'sealed'}`
           : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
@@ -259,7 +260,9 @@ export class ArchiveUi {
       } else if (state.nearbyGateway) {
         this.promptEl.innerHTML = world === 'land'
           ? `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`
-          : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
+          : archiveComplete && state.nearbyGateway === 'الأرض'
+            ? `<span class="prompt-key" dir="ltr">E</span><span>بوابة الأرض مفتوحة — اضغط <b dir="ltr">E</b> للدخول</span>`
+            : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
         this.promptEl.innerHTML = world === 'land'
           ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'

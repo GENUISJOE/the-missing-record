@@ -99,6 +99,35 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain(LAND_EVIDENCE.title)
   })
 
+  it('updates the nearby LAND gateway prompt at 3/3 while keeping other Archive gates sealed', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+    const archiveState: WorldHudState = {
+      world: 'archive',
+      identity: 'قاعة الأرشيف / ARCHIVE HALL',
+      objective: 'اتجه إلى البوابة.',
+      progress: 2,
+      total: 3,
+      collected: [],
+      archiveControls: true,
+    }
+
+    ui.syncWorld({ ...archiveState, nearbyGateway: 'الأرض' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>الأرض</b> المختومة')
+    expect(root.querySelector('.interaction-prompt').innerHTML).not.toContain('مفتوحة')
+
+    ui.syncWorld({ ...archiveState, progress: 3, collected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'], nearbyGateway: 'الأرض' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة الأرض مفتوحة — اضغط')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('class="prompt-key"')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('>E</span>')
+
+    ui.syncWorld({ ...archiveState, progress: 3, nearbyGateway: 'الاقتصاد' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>الاقتصاد</b> المختومة')
+
+    ui.syncWorld({ ...archiveState, progress: 3, nearbyGateway: 'المملكة' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>المملكة</b> المختومة')
+  })
+
   it('closes a blocking notebook on return, restores Archive evidence state and keeps statue prompt priority', () => {
     const root = new ElementStub()
     const ui = makeUi(root)
