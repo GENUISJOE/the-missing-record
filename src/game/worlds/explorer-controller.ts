@@ -22,6 +22,9 @@ export class ExplorerController {
   private grounded = true
   private inputLocked = false
   private cameraMode_: CameraMode = 'first'
+  private scriptedCamera: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null
+  private readonly scriptedLookCurrent = new THREE.Vector3()
+  private hasScriptedLook = false
   private readonly renderer: Renderer
   private readonly input: Input
 
@@ -30,7 +33,7 @@ export class ExplorerController {
     this.input = input
     this.player.name = 'Explorer logical root'
     this.playerShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.48, 20),
+      new THREE.CircleGeometry(0.30, 20),
       new THREE.MeshBasicMaterial({ color: '#17100c', transparent: true, opacity: 0.28, depthWrite: false }),
     )
     this.playerShadow.rotation.x = -Math.PI / 2
@@ -46,6 +49,21 @@ export class ExplorerController {
   get sprinting(): boolean { return Boolean(this.player.userData.sprinting) }
 
   setInputLocked(locked: boolean): void { this.inputLocked = locked }
+
+  setScriptedCamera(pos: THREE.Vector3, target: THREE.Vector3): void {
+    if (!this.scriptedCamera) {
+      this.scriptedCamera = { pos: pos.clone(), target: target.clone() }
+      this.hasScriptedLook = false
+    } else {
+      this.scriptedCamera.pos.copy(pos)
+      this.scriptedCamera.target.copy(target)
+    }
+  }
+
+  clearScriptedCamera(): void {
+    this.scriptedCamera = null
+    this.hasScriptedLook = false
+  }
 
   setCameraMode(mode: CameraMode): void {
     this.cameraMode_ = mode
@@ -64,7 +82,7 @@ export class ExplorerController {
     this.player.rotation.y = yaw - EXPLORER_LOCAL_FORWARD_OFFSET
     this.verticalVelocity = 0
     this.grounded = true
-    this.camera.position.set(position.x, position.y + 1.7, position.z)
+    this.camera.position.set(position.x, position.y + 1.58, position.z)
     this.tempForward.set(Math.sin(yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(yaw) * Math.cos(this.pitch))
     this.tempTarget.copy(this.camera.position).addScaledVector(this.tempForward, 7)
     this.camera.lookAt(this.tempTarget)
@@ -92,7 +110,7 @@ export class ExplorerController {
     const moveLength = Math.hypot(this.input.move.x, this.input.move.y)
     const moving = moveLength > 0.02
     const sprinting = this.input.held('sprint') && moving
-    const speed = sprinting ? 7.4 : 4.2
+    const speed = sprinting ? 7.0 : 4.0
 
     this.tempForward.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     this.tempRight.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw))
@@ -138,21 +156,35 @@ export class ExplorerController {
   }
 
   private updateCamera(dt: number, context: WorldCollisionContext): void {
+    if (this.scriptedCamera) {
+      const lerpAlpha = 1 - Math.exp(-4.8 * dt)
+      this.camera.position.lerp(this.scriptedCamera.pos, lerpAlpha)
+      if (!this.hasScriptedLook) {
+        this.scriptedLookCurrent.copy(this.scriptedCamera.target)
+        this.hasScriptedLook = true
+      } else {
+        this.scriptedLookCurrent.lerp(this.scriptedCamera.target, lerpAlpha)
+      }
+      this.camera.lookAt(this.scriptedLookCurrent)
+      return
+    }
+
     const bounds: CameraBounds = context.cameraBounds
     const forward = this.tempForward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
     if (this.cameraMode_ === 'first') {
-      this.tempCamera.set(this.player.position.x, this.player.position.y + 1.7, this.player.position.z)
+      this.tempCamera.set(this.player.position.x, this.player.position.y + 1.58, this.player.position.z)
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.0001, dt))
       this.tempTarget.copy(this.camera.position).addScaledVector(forward, 7)
     } else {
-      this.tempTarget.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z)
-      this.tempTarget.addScaledVector(forward, 1.2)
-      const armX = -Math.sin(this.yaw) * 5.2
-      const armZ = -Math.cos(this.yaw) * 5.2
-      const t = computeCameraArmFraction(this.player.position.x, this.player.position.z, armX, armZ, context.colliders, 0.24, bounds, this.player.position.y)
+      this.tempTarget.set(this.player.position.x, this.player.position.y + 1.28, this.player.position.z)
+      this.tempTarget.addScaledVector(forward, 1.1)
+      const armX = -Math.sin(this.yaw) * 3.8
+      const armZ = -Math.cos(this.yaw) * 3.8
+      const t = computeCameraArmFraction(this.player.position.x, this.player.position.z, armX, armZ, context.colliders, 0.22, bounds, this.player.position.y)
+      const outdoorMinY = this.player.position.y >= -0.35 ? 0.55 : (bounds.minY ?? -8)
       this.tempCamera.set(
         this.player.position.x + armX * t,
-        THREE.MathUtils.clamp(this.player.position.y + 2.2 + (1 - t) * 0.45, bounds.minY ?? 0.65, bounds.maxY ?? 11.0),
+        THREE.MathUtils.clamp(this.player.position.y + 1.78 + (1 - t) * 0.22, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0),
         this.player.position.z + armZ * t,
       )
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.001, dt))

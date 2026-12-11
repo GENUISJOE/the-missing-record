@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveCircleBoxCollisions } from '../src/game/archive/collision'
+import { PLAYER_COLLISION_RADIUS } from '../src/game/archive/types'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
@@ -11,6 +12,8 @@ import {
   LAND_EVIDENCE_ID,
   LandWorld,
 } from '../src/game/worlds/land'
+import { GOD_STATUE_PLACEMENTS } from '../src/game/worlds/land/god-statues'
+import { JUDGMENT_CHALLENGE } from '../src/game/worlds/land/types'
 
 function createLandHarness() {
   const pressed = new Set<string>()
@@ -74,30 +77,154 @@ describe('LAND World architecture, educational fidelity & progression', () => {
 
     // Verify Descending -> Ascending junction gap is open (no blocking wall collider in [-132.6, -129.4] at x = -28.6)
     const junctionPos = new THREE.Vector3(-28.6, 0.5, -131.0)
-    resolveCircleBoxCollisions(junctionPos, 0.34, ctx.colliders, ctx.bounds, 0.5)
+    resolveCircleBoxCollisions(junctionPos, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0.5)
     expect(Math.abs(junctionPos.x + 28.6)).toBeLessThan(0.2)
 
-    // Khafre BOTH entrances: upper (x=21.2, y: 0->2.4) and lower (x=26.8, y: 0->-2.6) converge into Burial Chamber (y=0.2) + Side Chamber (-2.6)
+    // Verify narrowed Khufu descending, ascending, and Grand Gallery passages remain smoothly navigable at PLAYER_COLLISION_RADIUS
+    const khufuWalkPoints: Array<[number, number, number]> = [
+      [-30, 0.75, -135],
+      [-25.8, 2.24, -124],
+      [-22.4, 5.2, -124],
+      [-22.4, 8.6, -106.5],
+    ]
+    for (const [kx, ky, kz] of khufuWalkPoints) {
+      const kp = new THREE.Vector3(kx, ky, kz)
+      resolveCircleBoxCollisions(kp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, ky)
+      expect(kp.x).toBeCloseTo(kx, 2)
+      expect(kp.z).toBeCloseTo(kz, 2)
+    }
+
+    // Khafre BOTH entrances converge into Burial Chamber (y=0.2) + Side Chamber (-2.6)
     expect(getY(21.2, -162, 1.8)).toBeCloseTo(2.0, 1)
     expect(getY(26.8, -161, 0)).toBeCloseTo(-0.47, 1)
     expect(getY(24, -141, 0.2)).toBeCloseTo(0.2, 1)
     expect(getY(29.8, -152, -2.5)).toBeCloseTo(-2.6, 1) // Side Chamber
 
-    // Mastaba #1 sloped shaft -> underground Burial Chamber (-3.8)
+    // Mastaba #1 sloped shaft -> underground Burial Chamber #1 (-3.8) -> two-way concealed wall passage (x=50.8) -> Hidden Chamber #2
     expect(getY(53, -104, 0)).toBeCloseTo(0, 1)
     expect(getY(55, -119, -3.8)).toBeCloseTo(-3.8, 1)
-    const mastabaUnderground = new THREE.Vector3(55, -3.8, -119)
-    resolveCircleBoxCollisions(mastabaUnderground, 0.36, ctx.colliders, ctx.bounds, -3.8)
-    expect(mastabaUnderground.x).toBeCloseTo(55, 2)
-    expect(mastabaUnderground.z).toBeCloseTo(-119, 2)
+    expect(getY(47.2, -119, -3.8)).toBeCloseTo(-3.8, 1)
+
+    // Walk West from Burial Chamber #1 across concealed wall threshold x = 50.8 -> Hidden Chamber #2
+    const walkWest = new THREE.Vector3(53.4, -3.8, -119)
+    for (let s = 0; s < 24; s += 1) {
+      walkWest.x -= 0.25
+      resolveCircleBoxCollisions(walkWest, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    }
+    expect(walkWest.x).toBeLessThan(48.5)
+
+    // Walk back East from Hidden Chamber #2 across concealed wall threshold x = 50.8 -> Burial Chamber #1
+    const walkEast = new THREE.Vector3(47.6, -3.8, -119)
+    for (let s = 0; s < 24; s += 1) {
+      walkEast.x += 0.25
+      resolveCircleBoxCollisions(walkEast, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    }
+    expect(walkEast.x).toBeGreaterThan(52.5)
+
+    // Outer West/North/South walls of Hidden Chamber #2 hold boundary solidly
+    const outerWestStop = new THREE.Vector3(44.2, -3.8, -119)
+    resolveCircleBoxCollisions(outerWestStop, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    expect(outerWestStop.x).toBeGreaterThanOrEqual(44.45)
 
     land.dispose()
   })
 
-  it('requires Judgment Scale completion to unlock Field of Reeds and allows walking in shallow water', () => {
+  it('connects Aten East exit cleanly to Giza & Mastaba and configures Isis, Hathor & Osiris GLB placements', () => {
+    const { land } = createLandHarness()
+    const ctx = land.getCollisionContext()
+
+    const routeWaypoints: Array<[number, number]> = [
+      [84, -23],
+      [88.5, -23],
+      [88.5, -58],
+      [54, -64],
+      [54, -95],
+      [26, -71],
+      [0, -76],
+    ]
+    for (const [rx, rz] of routeWaypoints) {
+      const p = new THREE.Vector3(rx, 0, rz)
+      resolveCircleBoxCollisions(p, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(p.x).toBeCloseTo(rx, 2)
+      expect(p.z).toBeCloseTo(rz, 2)
+    }
+
+    expect(GOD_STATUE_PLACEMENTS.map(g => g.id)).toEqual(['isis', 'hathor', 'osiris'])
+    expect(GOD_STATUE_PLACEMENTS[0].localYawOffset).toBeCloseTo(Math.PI / 2, 4)
+    expect(GOD_STATUE_PLACEMENTS[1].localYawOffset).toBeCloseTo(-Math.PI / 2, 4)
+    expect(GOD_STATUE_PLACEMENTS[2].localYawOffset).toBeCloseTo(Math.PI, 4)
+    expect(JUDGMENT_CHALLENGE.stages).toHaveLength(5)
+
+    // Verify direct Sanctuary East Portal -> Aten West Gate and Aten Annex North Gate -> Giza avenue are clear
+    const directWaypoints: Array<[number, number]> = [
+      [6.2, -44.4],
+      [9.2, -44.4],
+      [29, -23],
+      [73.5, -37.2],
+      [73.5, -45.5],
+      [62, -62],
+      [54, -74],
+      [0, -76],
+    ]
+    for (const [dx, dz] of directWaypoints) {
+      const dp = new THREE.Vector3(dx, 0, dz)
+      resolveCircleBoxCollisions(dp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(dp.x).toBeCloseTo(dx, 2)
+      expect(dp.z).toBeCloseTo(dz, 2)
+    }
+
+    // Verify Traditional Hypostyle clerestory transoms seal sky gaps while Aten remains open-air
+    const hallCeilingBoxes: THREE.Box3[] = []
+    const atenHighMeshes: THREE.Mesh[] = []
+    land.scene.traverse(obj => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh
+        if (mesh.name.includes('Hypostyle') && mesh.name.includes('Transom')) {
+          hallCeilingBoxes.push(new THREE.Box3().setFromObject(mesh))
+        }
+        const wp = new THREE.Vector3()
+        mesh.getWorldPosition(wp)
+        if (wp.x > 33 && wp.x < 81 && wp.z < -12 && wp.z > -35 && wp.y > 4.6) {
+          atenHighMeshes.push(mesh)
+        }
+      }
+    })
+    expect(hallCeilingBoxes.length).toBeGreaterThanOrEqual(2)
+    expect(atenHighMeshes).toHaveLength(0)
+
+    land.setJudgmentScaleMood('weighing')
+    land.setJudgmentScaleMood('tilted')
+    land.setJudgmentScaleMood('balanced')
+    land.setJudgmentFocus('assessors')
+    land.setJudgmentFocus('door')
+    land.setJudgmentFocus(null)
+    land.dispose()
+  })
+
+  it('requires Judgment Scale completion to unlock Field of Reeds, seals perimeter bypass, builds 42 3D judges, and smooths shoreline ramps', () => {
     const { land, controller, pressed } = createLandHarness()
+    expect(land.getAssessorsCount()).toBe(42)
+
+    const assessorsFound = new Set<string>()
+    land.scene.traverse(obj => {
+      if (obj.name.startsWith('Assessor_')) assessorsFound.add(obj.name)
+    })
+    expect(assessorsFound.size).toBe(42)
+
     const doorCollider = land.getCollisionContext().colliders.find(c => c.x === 0 && c.z === -225.5)!
     expect(doorCollider.active).toBe(true)
+
+    // Locked bronze doors inspectable when approached directly
+    controller.player.position.set(0, 0.25, -223.8)
+    expect(land.getHudState().nearbyGateway).toContain('مغلقة')
+
+    // Valley perimeter at z = -236 blocks any exterior bypass into Field of Reeds
+    const ctx = land.getCollisionContext()
+    for (const bypassX of [-45, -20, 20, 50]) {
+      const bp = new THREE.Vector3(bypassX, 0, -236)
+      resolveCircleBoxCollisions(bp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(bp.z).not.toBeCloseTo(-236, 1)
+    }
 
     // Move to Balance Scale (0, 0.25, -208) -> triggers Judgment interaction
     controller.player.position.set(0, 0.25, -206.0)
@@ -110,10 +237,14 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(doorCollider.active).toBe(false)
     expect(land.getHudState().judgmentPassed).toBe(true)
 
-    // Verify shallow water depth inside Field of Reeds channels vs bridges
+    // Verify shallow water depth, flat island tops (+0.26), shoreline wading ramps, and central bridge (+0.46)
     const getY = land.getCollisionContext().getFloorHeight!
     const marshFloor = getY(8, -260, -0.1)
     expect(marshFloor).toBeCloseTo(-0.22, 2)
+    expect(getY(-10, -249, 0.25)).toBeCloseTo(0.26, 2) // West island top
+    const rampY = getY(-3.3, -249, 0.0)
+    expect(rampY).toBeGreaterThan(-0.22)
+    expect(rampY).toBeLessThan(0.26)
     expect(getY(0, -268.5, 0.45)).toBeCloseTo(0.46, 2) // Central stone bridge
 
     land.dispose()

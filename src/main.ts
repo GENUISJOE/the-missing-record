@@ -153,16 +153,24 @@ async function boot(): Promise<void> {
     input.unlockPointer()
     worlds.setInputLocked(true)
     audio?.play('ui')
-    ui.showJudgmentModal(() => {
-      worlds?.applyJudgmentResult(true)
-      audio?.play('win')
-      syncWorldHud()
-    })
+    ui.showJudgmentModal(
+      () => {
+        worlds?.applyJudgmentResult(true)
+        audio?.play('win')
+        syncWorldHud()
+      },
+      (mood, focus) => {
+        worlds?.setJudgmentScaleMood(mood)
+        worlds?.setJudgmentFocus(focus ?? null)
+      },
+    )
   }
 
   const closeOverlay = () => {
     ui?.closeInspection()
     ui?.closeNotebook()
+    worlds?.setJudgmentFocus(null)
+    worlds?.setJudgmentScaleMood('idle')
     if (worlds) worlds.setInputLocked(false)
     else scene?.setInputLocked(false)
   }

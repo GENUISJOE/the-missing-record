@@ -30,7 +30,13 @@ export type LandMaterials = {
   muralHathor: THREE.MeshStandardMaterial
   muralAten: THREE.MeshStandardMaterial
   muralJudgment: THREE.MeshStandardMaterial
+  muralAssessors: THREE.MeshStandardMaterial
   muralReeds: THREE.MeshStandardMaterial
+  carnelian: THREE.MeshStandardMaterial
+  turquoiseMaat: THREE.MeshStandardMaterial
+  lotusWhite: THREE.MeshStandardMaterial
+  lotusPink: THREE.MeshStandardMaterial
+  waterLilyPad: THREE.MeshStandardMaterial
   dispose: () => void
 }
 
@@ -112,22 +118,32 @@ export function createLandMaterials(maxAnisotropy = 4): LandMaterials {
     return t
   }
 
-  const sandTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#c48d57'
+  const sandTex = trackTex(makeCanvasTexture(512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#c8925a'
     ctx.fillRect(0, 0, w, h)
-    for (let y = 0; y < h; y += 8) {
-      ctx.fillStyle = y % 16 === 0 ? 'rgba(244,212,162,0.12)' : 'rgba(110,64,30,0.08)'
+    // Multi-frequency organic wind-blown desert sand ripples (no harsh seams)
+    for (let y = 0; y < h; y += 6) {
+      const phase = y * 0.14
+      ctx.fillStyle = y % 12 === 0 ? 'rgba(248,220,174,0.13)' : 'rgba(98,58,28,0.08)'
       ctx.beginPath()
       ctx.moveTo(0, y)
-      for (let x = 0; x <= w; x += 32) {
-        ctx.lineTo(x, y + Math.sin(x * 0.05 + y * 0.1) * 3)
+      for (let x = 0; x <= w; x += 16) {
+        const wave = Math.sin((x / w) * Math.PI * 4 + phase) * 2.4 + Math.cos((x / w) * Math.PI * 8 - phase * 0.5) * 1.1
+        ctx.lineTo(x, y + wave)
       }
-      ctx.lineTo(w, y + 6)
-      ctx.lineTo(0, y + 6)
+      ctx.lineTo(w, y + 4)
+      ctx.lineTo(0, y + 4)
       ctx.closePath()
       ctx.fill()
     }
-  }, 16, 48, maxAnisotropy))
+    // Fine desert quartz & ochre mineral grain
+    for (let i = 0; i < 1400; i += 1) {
+      const gx = (i * 97 + ((i * i) % 13)) % w
+      const gy = (i * 151 + ((i * 7) % 19)) % h
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(252,232,196,0.16)' : i % 3 === 1 ? 'rgba(84,48,22,0.13)' : 'rgba(182,118,62,0.14)'
+      ctx.fillRect(gx, gy, i % 5 === 0 ? 2 : 1, 1)
+    }
+  }, 18, 52, maxAnisotropy))
 
   const sandstoneTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     drawCoursePattern(ctx, w, h, '#cfa06b', 'rgba(84,54,32,0.34)', 6, 4, 18)
@@ -286,6 +302,40 @@ export function createLandMaterials(maxAnisotropy = 4): LandMaterials {
     ctx.fillRect(w - 76, 96, 26, 118)
   })
 
+  // 21 Judges in two registers (paired on West and East hall walls = 42 Assessors of Ma'at)
+  const assessorsTex = makeMuralTex((ctx, w, h) => {
+    ctx.fillStyle = '#d3b27e'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#624022'
+    ctx.lineWidth = 6
+    ctx.strokeRect(8, 8, w - 16, h - 16)
+    ctx.fillStyle = '#92673d'
+    ctx.fillRect(14, h * 0.5 - 3, w - 28, 6)
+    const count = 11 // 11 upper + 10 lower = 21 per wall (42 across both walls)
+    for (let row = 0; row < 2; row += 1) {
+      const rowFigs = row === 0 ? count : count - 1
+      const yBase = row === 0 ? 114 : 234
+      const spacing = (w - 56) / rowFigs
+      for (let i = 0; i < rowFigs; i += 1) {
+        const cx = 36 + i * spacing + (row === 1 ? spacing * 0.5 : 0)
+        // Kheker frieze & seated/squatting judge silhouette
+        ctx.fillStyle = i % 2 === 0 ? '#f0e7cf' : '#c89e52'
+        ctx.fillRect(cx - 10, yBase - 46, 20, 44)
+        // Lapis / ochre skin head & shoulder collar
+        ctx.fillStyle = i % 3 === 0 ? '#2b5573' : '#b2683a'
+        ctx.beginPath()
+        ctx.arc(cx, yBase - 58, 7.5, 0, Math.PI * 2)
+        ctx.fill()
+        // Turquoise Ma'at feather crown
+        ctx.fillStyle = '#2d8282'
+        ctx.fillRect(cx - 2, yBase - 82, 4, 18)
+        ctx.beginPath()
+        ctx.arc(cx + 2, yBase - 80, 4, -Math.PI * 0.5, Math.PI * 0.5)
+        ctx.fill()
+      }
+    }
+  })
+
   const reedsTex = makeMuralTex((ctx, w, h) => {
     ctx.fillStyle = '#d2b782'
     ctx.fillRect(0, 0, w, h)
@@ -355,7 +405,13 @@ export function createLandMaterials(maxAnisotropy = 4): LandMaterials {
     muralHathor: track(new THREE.MeshStandardMaterial({ map: hathorTex, roughness: 0.76 })),
     muralAten: track(new THREE.MeshStandardMaterial({ map: atenTex, roughness: 0.74 })),
     muralJudgment: track(new THREE.MeshStandardMaterial({ map: judgmentTex, roughness: 0.72 })),
+    muralAssessors: track(new THREE.MeshStandardMaterial({ map: assessorsTex, roughness: 0.74 })),
     muralReeds: track(new THREE.MeshStandardMaterial({ map: reedsTex, roughness: 0.76 })),
+    carnelian: track(new THREE.MeshStandardMaterial({ color: '#a83424', emissive: '#3b0e08', emissiveIntensity: 0.18, roughness: 0.34, metalness: 0.08 })),
+    turquoiseMaat: track(new THREE.MeshStandardMaterial({ color: '#2b8a8b', emissive: '#0c3638', emissiveIntensity: 0.22, roughness: 0.42, metalness: 0.12 })),
+    lotusWhite: track(new THREE.MeshStandardMaterial({ color: '#f7efd8', emissive: '#2c2414', emissiveIntensity: 0.12, roughness: 0.55 })),
+    lotusPink: track(new THREE.MeshStandardMaterial({ color: '#e598a4', emissive: '#38151d', emissiveIntensity: 0.14, roughness: 0.58 })),
+    waterLilyPad: track(new THREE.MeshStandardMaterial({ color: '#3b7438', roughness: 0.74, metalness: 0.02 })),
     dispose: () => {
       for (const tex of textures) tex.dispose()
       for (const mat of materials) mat.dispose()

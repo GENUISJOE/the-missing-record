@@ -1,6 +1,6 @@
 import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
-import { JUDGMENT_CHALLENGE } from '../game/worlds/land/types'
+import { JUDGMENT_CHALLENGE, type JudgmentFocus } from '../game/worlds/land/types'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 
 export type ArchiveMapPin = {
@@ -332,6 +332,9 @@ export class ArchiveUi {
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.remove('is-judgment')
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
     this.inspectionPanel.dataset.mode = 'discovery'
@@ -429,59 +432,123 @@ export class ArchiveUi {
     this.inspectionPanel.scrollTop = 0
   }
 
-  showJudgmentModal(onPass: () => void): void {
+  showJudgmentModal(
+    onPass: () => void,
+    onStageVisual?: (mood: 'idle' | 'tilted' | 'weighing' | 'balanced', focus?: JudgmentFocus) => void,
+  ): void {
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
-    this.inspection.classList.add('is-open')
+    this.inspection.classList.add('is-open', 'is-judgment')
     this.inspection.setAttribute('aria-hidden', 'false')
     this.inspectionPanel.dataset.mode = 'statue'
-    this.inspectionModeBadge.textContent = 'تفاعل تعليمي · العقيدة والحساب'
-    this.inspectionSavedPill.textContent = 'اختر المبدأ المتّزن لفتح حقل القصب'
-    this.inspection.querySelector('.inspection-kicker')!.textContent = 'قاعة الحساب وميزان ماعت'
+    this.inspectionModeBadge.textContent = 'تفاعل تعليمي · محاكمة الميت'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'قاعة الحساب وميزان ماعت · ٤٢ قاضيًا'
     this.inspection.querySelector('.inspection-title')!.textContent = JUDGMENT_CHALLENGE.title
-    const optionsHtml = JUDGMENT_CHALLENGE.options.map(opt => `
-      <button type="button" class="judgment-option-btn" data-judgment-option="${opt.id}">
-        ${this.escape(opt.label)}
-      </button>`).join('')
-    this.inspectionBody.innerHTML = `
-      <p class="inspection-description">${this.escape(JUDGMENT_CHALLENGE.prompt)}</p>
-      <div class="judgment-scale-visual">
-        <div class="judgment-pan"><span>القلب</span><b>⚖</b></div>
-        <div class="judgment-beam"></div>
-        <div class="judgment-pan"><span>ريشة ماعت</span><b>🪶</b></div>
-      </div>
-      <div class="judgment-options">${optionsHtml}</div>
-      <div class="judgment-feedback" role="status"></div>
-      <div class="clue-card">
-        <span>إيضاح تعليمي</span>
-        <p class="inspection-fiction">${this.escape(JUDGMENT_CHALLENGE.reconstructionNote)}</p>
-      </div>`
     this.backToNotebookBtn.hidden = true
-    this.inspectionPanel.scrollTop = 0
 
-    const buttons = this.inspectionBody.querySelectorAll<HTMLButtonElement>('[data-judgment-option]')
-    const scaleEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-scale-visual')
-    const feedbackEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-feedback')
-    buttons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        const chosen = JUDGMENT_CHALLENGE.options.find(o => o.id === btn.dataset.judgmentOption)
-        if (!chosen) return
-        buttons.forEach(b => b.classList.remove('is-correct', 'is-wrong'))
-        if (chosen.correct) {
-          btn.classList.add('is-correct')
-          scaleEl?.classList.remove('is-tilted')
-          scaleEl?.classList.add('is-balanced')
-          if (feedbackEl) feedbackEl.textContent = chosen.feedback
-          onPass()
-        } else {
-          btn.classList.add('is-wrong')
-          scaleEl?.classList.remove('is-balanced')
-          scaleEl?.classList.add('is-tilted')
-          if (feedbackEl) feedbackEl.textContent = chosen.feedback
+    const stages = JUDGMENT_CHALLENGE.stages
+    let stageIndex = 0
+    let unlocked = false
+
+    const renderStage = () => {
+      const stage = stages[stageIndex]
+      const initialMood: 'idle' | 'weighing' | 'balanced' =
+        stage.id === 'anubis-weighing'
+          ? 'weighing'
+          : stage.id === 'thoth-osiris' || stage.id === 'verdict-unlock'
+            ? 'balanced'
+            : 'idle'
+      onStageVisual?.(initialMood, stage.focus)
+      this.inspectionSavedPill.textContent = stage.stepLabel
+
+      const stagePills = stages.map((_st, idx) => {
+        const cls = idx < stageIndex ? 'is-done' : idx === stageIndex ? 'is-active' : ''
+        return `<span class="judgment-stage-pill ${cls}">${idx + 1}</span>`
+      }).join('')
+
+      const options = stage.options ?? []
+      const optionsHtml = options.map(opt => `
+        <button type="button" class="judgment-option-btn" data-judgment-option="${opt.id}">
+          ${this.escape(opt.label)}
+        </button>`).join('')
+
+      const initialScaleClass = initialMood === 'balanced' ? 'is-balanced' : ''
+      const isFinalStage = stage.id === 'verdict-unlock' || options.length === 0
+
+      if (isFinalStage && !unlocked) {
+        unlocked = true
+        onPass()
+      }
+
+      this.inspectionBody.innerHTML = `
+        <div class="judgment-stage-bar">
+          <div class="judgment-stage-pills">${stagePills}</div>
+          <span class="judgment-stage-title">${this.escape(stage.title)}</span>
+        </div>
+        <p class="judgment-historical-note">${this.escape(stage.historicalNote)}</p>
+        <p class="inspection-description">${this.escape(stage.prompt)}</p>
+        <div class="judgment-scale-visual ${initialScaleClass}">
+          <div class="judgment-pan"><span>القلب</span><b>⚖</b></div>
+          <div class="judgment-beam"></div>
+          <div class="judgment-pan"><span>ريشة ماعت</span><b>🪶</b></div>
+        </div>
+        ${options.length > 0 ? `<div class="judgment-options">${optionsHtml}</div>` : ''}
+        <div class="judgment-feedback" role="status">${isFinalStage ? 'اكتمل الحساب بثبوت براءة المتوفى — تنزاح الآن البوابات البرونزية المؤدية إلى حقل القصب.' : ''}</div>
+        <div class="judgment-next-wrap" ${isFinalStage ? '' : 'hidden'}>
+          <button type="button" class="collect-button judgment-next-btn">${this.escape(stage.nextButtonLabel)}</button>
+        </div>
+        <p class="judgment-disclaimer">${this.escape(JUDGMENT_CHALLENGE.reconstructionNote)}</p>`
+      this.inspectionPanel.scrollTop = 0
+
+      const buttons = this.inspectionBody.querySelectorAll<HTMLButtonElement>('[data-judgment-option]')
+      const scaleEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-scale-visual')
+      const feedbackEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-feedback')
+      const nextWrap = this.inspectionBody.querySelector<HTMLElement>('.judgment-next-wrap')
+      const nextBtn = this.inspectionBody.querySelector<HTMLButtonElement>('.judgment-next-btn')
+
+      if (isFinalStage && nextBtn) {
+        nextBtn.onclick = () => {
+          this.actions.closeInspection()
         }
+      }
+
+      buttons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const chosen = options.find(o => o.id === btn.dataset.judgmentOption)
+          if (!chosen) return
+          buttons.forEach(b => b.classList.remove('is-correct', 'is-wrong'))
+          if (chosen.correct) {
+            btn.classList.add('is-correct')
+            scaleEl?.classList.remove('is-tilted')
+            scaleEl?.classList.add('is-balanced')
+            onStageVisual?.(stage.id === 'anubis-weighing' || stageIndex >= 2 ? 'balanced' : initialMood, stage.focus)
+            if (feedbackEl) feedbackEl.textContent = chosen.feedback
+            if (nextWrap && nextBtn) {
+              nextWrap.hidden = false
+              nextBtn.textContent = stage.nextButtonLabel
+              nextBtn.onclick = () => {
+                if (stageIndex < stages.length - 1) {
+                  stageIndex += 1
+                  renderStage()
+                } else {
+                  this.actions.closeInspection()
+                }
+              }
+            }
+          } else {
+            btn.classList.add('is-wrong')
+            scaleEl?.classList.remove('is-balanced')
+            scaleEl?.classList.add('is-tilted')
+            onStageVisual?.('tilted', stage.focus)
+            if (nextWrap) nextWrap.hidden = true
+            if (feedbackEl) feedbackEl.textContent = chosen.feedback
+          }
+        })
       })
-    })
+    }
+
+    renderStage()
   }
 
   showRestorationBanner(message: string): void {
@@ -497,7 +564,7 @@ export class ArchiveUi {
 
   closeInspection(): void {
     this.inspectionOpen = false
-    this.inspection.classList.remove('is-open')
+    this.inspection.classList.remove('is-open', 'is-judgment')
     this.inspection.setAttribute('aria-hidden', 'true')
     this.setInert(this.inspection, true)
   }

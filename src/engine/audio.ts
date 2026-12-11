@@ -17,6 +17,8 @@ export class Audio {
   private ambienceGain: GainNode
   private ambienceFilter?: BiquadFilterNode
   private ambienceSource?: AudioBufferSourceNode
+  private ambienceLfo?: OscillatorNode
+  private ambienceLfoGain?: GainNode
   private ambienceMode: AmbienceMode = 'archive'
   private musicTimer = 0
   private musicOn = false
@@ -66,10 +68,21 @@ export class Audio {
       filter.type = 'bandpass'
       filter.frequency.value = 260
       filter.Q.value = 0.7
+
+      const lfo = this.ctx.createOscillator()
+      const lfoGain = this.ctx.createGain()
+      lfo.type = 'sine'
+      lfo.frequency.value = 0.14
+      lfoGain.gain.value = 50
+      lfo.connect(lfoGain).connect(filter.frequency)
+      lfo.start()
+
       src.connect(filter).connect(this.ambienceGain)
       src.start()
       this.ambienceSource = src
       this.ambienceFilter = filter
+      this.ambienceLfo = lfo
+      this.ambienceLfoGain = lfoGain
       this.applyAmbienceParams(this.ambienceMode)
     } catch {
       // Blocked or headless AudioContext implementations may omit noise buffer nodes.
@@ -84,29 +97,39 @@ export class Audio {
         this.ambienceFilter.type = 'lowpass'
         this.ambienceFilter.frequency.setTargetAtTime(190, t, 0.4)
         this.ambienceGain.gain.setTargetAtTime(0.05, t, 0.4)
+        this.ambienceLfo?.frequency.setTargetAtTime(0.08, t, 0.5)
+        this.ambienceLfoGain?.gain.setTargetAtTime(18, t, 0.5)
         break
       case 'temple':
         this.ambienceFilter.type = 'bandpass'
         this.ambienceFilter.frequency.setTargetAtTime(240, t, 0.5)
         this.ambienceFilter.Q.setTargetAtTime(1.1, t, 0.5)
         this.ambienceGain.gain.setTargetAtTime(0.08, t, 0.5)
+        this.ambienceLfo?.frequency.setTargetAtTime(0.11, t, 0.5)
+        this.ambienceLfoGain?.gain.setTargetAtTime(35, t, 0.5)
         break
       case 'desert':
         this.ambienceFilter.type = 'bandpass'
         this.ambienceFilter.frequency.setTargetAtTime(420, t, 0.6)
         this.ambienceFilter.Q.setTargetAtTime(0.7, t, 0.6)
         this.ambienceGain.gain.setTargetAtTime(0.11, t, 0.6)
+        this.ambienceLfo?.frequency.setTargetAtTime(0.18, t, 0.6)
+        this.ambienceLfoGain?.gain.setTargetAtTime(125, t, 0.6)
         break
       case 'interior':
         this.ambienceFilter.type = 'lowpass'
         this.ambienceFilter.frequency.setTargetAtTime(140, t, 0.4)
         this.ambienceGain.gain.setTargetAtTime(0.07, t, 0.4)
+        this.ambienceLfo?.frequency.setTargetAtTime(0.07, t, 0.5)
+        this.ambienceLfoGain?.gain.setTargetAtTime(12, t, 0.5)
         break
       case 'reeds':
         this.ambienceFilter.type = 'bandpass'
         this.ambienceFilter.frequency.setTargetAtTime(640, t, 0.6)
         this.ambienceFilter.Q.setTargetAtTime(0.8, t, 0.6)
         this.ambienceGain.gain.setTargetAtTime(0.12, t, 0.6)
+        this.ambienceLfo?.frequency.setTargetAtTime(0.28, t, 0.6)
+        this.ambienceLfoGain?.gain.setTargetAtTime(160, t, 0.6)
         break
     }
   }

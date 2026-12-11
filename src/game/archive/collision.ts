@@ -17,8 +17,8 @@ export function resolveCircleBoxCollisions(
     for (const box of colliders) {
       if (box.active === false) continue
       if (playerY !== undefined) {
-        if (box.maxY !== undefined && playerY + 0.35 >= box.maxY) continue
-        if (box.minY !== undefined && playerY + 1.55 <= box.minY) continue
+        if (box.maxY !== undefined && playerY + 0.25 >= box.maxY) continue
+        if (box.minY !== undefined && playerY + 1.68 <= box.minY) continue
       }
       const dx = pos.x - box.x
       const dz = pos.z - box.z

@@ -4,6 +4,8 @@ import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import { ArchiveScene } from '../archive'
 import { LAND_EVIDENCE_ID, LandWorld } from './land'
+import type { ScaleMood } from './land/afterlife'
+import type { JudgmentFocus } from './land/types'
 import type { ExplorerController } from './explorer-controller'
 import type { WorldEvidenceRecord, WorldHudState, WorldId, WorldInteraction } from './types'
 
@@ -88,6 +90,14 @@ export class WorldManager {
 
   applyJudgmentResult(passed: boolean): void {
     this.land?.applyJudgmentResult(passed)
+  }
+
+  setJudgmentScaleMood(mood: ScaleMood): void {
+    this.land?.setJudgmentScaleMood(mood)
+  }
+
+  setJudgmentFocus(focus: JudgmentFocus | null): void {
+    this.land?.setJudgmentFocus(focus)
   }
 
   toggleCameraMode() { return this.controller.toggleCameraMode() }

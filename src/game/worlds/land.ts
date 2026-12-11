@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import type { BoxCollider } from '../archive/types'
@@ -8,13 +9,15 @@ import type { WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldIn
 import { createLandMaterials, type LandMaterials } from './land/materials'
 import { buildTemples } from './land/temples'
 import { buildGizaAndMastabas } from './land/giza'
-import { buildAfterlifeSection, type AfterlifeRig } from './land/afterlife'
+import { buildAfterlifeSection, type AfterlifeRig, type ScaleMood } from './land/afterlife'
+import { loadGodStatues, loadJudgmentOsirisStatue, type LoadedGodStatuesReport } from './land/god-statues'
 import {
   computeLandFloorHeight,
   LAND_CLUES,
   LAND_CLUE_IDS,
   LAND_EVIDENCE_RECORD,
   type FloorRegion,
+  type JudgmentFocus,
   type LandBuildContext,
   type LandPlaque,
 } from './land/types'
@@ -42,6 +45,9 @@ export type LandWorldOptions = {
 }
 
 const _targetBg = new THREE.Color()
+const _targetSkyTop = new THREE.Color()
+const _targetSkyHorizon = new THREE.Color()
+const _targetSkyBottom = new THREE.Color()
 const _targetFog = new THREE.Color()
 const _targetSun = new THREE.Color()
 const _targetAmb = new THREE.Color()
@@ -67,6 +73,13 @@ export class LandWorld {
   private readonly ambientLight: THREE.HemisphereLight
   private readonly interiorLight: THREE.PointLight
   private readonly fog: THREE.FogExp2
+  private readonly skyDome: THREE.Mesh
+  private readonly skyUniforms: {
+    uTopColor: { value: THREE.Color }
+    uHorizonColor: { value: THREE.Color }
+    uBottomColor: { value: THREE.Color }
+    uSunDir: { value: THREE.Vector3 }
+  }
 
   private readonly returnDoorLeft: THREE.Mesh
   private readonly returnDoorRight: THREE.Mesh
@@ -76,6 +89,8 @@ export class LandWorld {
   private readonly atenRayEmblems: THREE.Mesh[]
   private readonly afterlife: AfterlifeRig
 
+  private godStatuesReport?: LoadedGodStatuesReport
+  private disposed = false
   private inputLocked = false
   private returnOpening?: { remaining: number; resolve: () => void }
   private elapsed = 0
@@ -96,10 +111,71 @@ export class LandWorld {
     this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID)
 
     this.scene.background = new THREE.Color('#c79f6f')
-    this.fog = new THREE.FogExp2('#c79f6f', 0.0038)
+    this.fog = new THREE.FogExp2('#c79f6f', 0.0034)
     this.scene.fog = this.fog
 
     this.materials = createLandMaterials(renderer.shadowMapSize >= 1024 ? 4 : 2)
+
+    // Guarded RoomEnvironment PMREM IBL (enhances bronze/gold/stone/GLB PBR speculars safely; skips headless tests)
+    if (renderer.gl && typeof window !== 'undefined') {
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer.gl)
+        const roomEnv = new RoomEnvironment()
+        const envRT = pmrem.fromScene(roomEnv, 0.04)
+        this.scene.environment = envRT.texture
+        this.scene.environmentIntensity = 0.52
+        roomEnv.dispose()
+        pmrem.dispose()
+        this.disposables.push(envRT)
+      } catch {
+        // Fallback silently when WebGL PMREM is unavailable
+      }
+    }
+
+    // Procedural SkyDome shader matching Egyptian desert & Field of Reeds atmospheric gradients
+    this.skyUniforms = {
+      uTopColor: { value: new THREE.Color('#6f96c4') },
+      uHorizonColor: { value: new THREE.Color('#ecc78f') },
+      uBottomColor: { value: new THREE.Color('#c79f6f') },
+      uSunDir: { value: new THREE.Vector3(42, 74, 38).normalize() },
+    }
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 worldPos = vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uBottomColor;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, -1.0, 1.0);
+          vec3 sky = h >= 0.0
+            ? mix(uHorizonColor, uTopColor, pow(h, 0.55))
+            : mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
+          float sunDot = max(dot(normalize(vWorldDir), uSunDir), 0.0);
+          sky += vec3(0.32, 0.24, 0.12) * pow(sunDot, 16.0);
+          gl_FragColor = vec4(sky, 1.0);
+        }
+      `,
+    })
+    const skyGeo = new THREE.SphereGeometry(280, 24, 14)
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat)
+    this.skyDome.name = 'SkyDome'
+    this.skyDome.renderOrder = -1
+    this.geometries.push(skyGeo)
+    this.disposables.push(skyMat)
+    this.scene.add(this.skyDome)
 
     // Lighting budget: max 1 shadow-casting directional light + 1 hemisphere + 1 interior player fill light
     this.ambientLight = new THREE.HemisphereLight('#fff2d4', '#8e6943', 0.85)
@@ -190,7 +266,31 @@ export class LandWorld {
       }
     })
 
-    this.ready = Promise.resolve()
+    // Asynchronous real GLB statue integration inside Traditional Temple alcoves & Judgment Hall Osiris Kiosk
+    const maxTexSize = renderer.maxModelTextureSize ?? 1024
+    const shadowReady = renderer.shadowMapSize >= 1024
+    const judgmentOsirisHolder = new THREE.Group()
+    this.ready = Promise.all([
+      loadGodStatues(
+        temples.shrinesGroup,
+        maxTexSize,
+        shadowReady,
+        () => this.disposed,
+      ),
+      loadJudgmentOsirisStatue(
+        judgmentOsirisHolder,
+        undefined,
+        maxTexSize,
+        shadowReady,
+        () => this.disposed,
+      ),
+    ]).then(([report, judgmentOsirisLoaded]) => {
+      if (this.disposed) return
+      this.godStatuesReport = report
+      if (judgmentOsirisLoaded && judgmentOsirisHolder.children.length > 0) {
+        this.afterlife.attachOsirisGlb(judgmentOsirisHolder)
+      }
+    })
   }
 
   private buildValleyTerrain(ctx: LandBuildContext): void {
@@ -213,18 +313,29 @@ export class LandWorld {
       valley.add(m)
     }
 
-    addPath(0, 6.5, 5.8, 25)           // Entrance -> Traditional Temple
-    addPath(21.5, -18.5, 19, 4.8, 0.35) // Courtyard east exit -> Aten Temple west entrance
-    addPath(28, -52, 5.8, 22, -0.45)  // Road from temples back north toward desert valley
-    addPath(0, -110, 6.4, 128)         // Central desert vista road toward Judgment Hall (clear sightlines!)
-    addPath(-18, -148, 24, 4.4)        // Side spur to Khufu & Khafre northern entrances
-    addPath(38, -104, 24, 4.2)         // Side spur east to Mastabas
+    addPath(0, 6.5, 5.8, 25)             // Entrance -> Traditional Temple
+    addPath(21.5, -18.5, 19, 4.8, 0.35)   // Traditional Courtyard East exit -> Aten West entrance
+    addPath(18.5, -33.5, 29, 4.6, 0.78)   // Direct Sanctuary East Portal (7,-44.4) -> Aten West Gate (29,-23)
+    addPath(73.5, -51.5, 4.8, 12.5)       // Direct Aten Annex North Processional Exit (x=73.5, z=-45.5 -> -57.5)
+    addPath(63.5, -62.0, 22.0, 5.0, 0.56) // Direct Aten North Avenue -> Mastaba junction (54,-66)
+    addPath(88.5, -23.0, 9.0, 4.8)        // Aten East exit outward (secondary scenic route)
+    addPath(88.5, -40.5, 5.4, 39.0)       // Aten East gate road north -> turn
+    addPath(71.5, -61.0, 38.0, 5.4, 0.17) // Turn west toward Giza & Mastaba junction
+    addPath(40.0, -67.5, 30.0, 5.4, 0.24) // Step west toward Giza central avenue
+    addPath(13.0, -73.5, 28.0, 5.4, 0.18) // Join Giza central avenue at (0, -76)
+    addPath(54.0, -80.0, 5.2, 34.0)       // Direct spur north into Mastaba Cemetery street
+    addPath(28, -52, 5.4, 22, -0.45)      // Traditional outer north path backup
+    addPath(0, -130, 6.4, 118)            // Central desert vista road toward Judgment Hall
+    addPath(-18, -148, 24, 4.4)           // Side spur to Khufu & Khafre northern entrances
+    addPath(38, -104, 24, 4.2)            // Side spur east to Mastabas
 
     // Subtle stone route cairns (non-glowing natural carved sandstone markers)
     const cairnCoords: Array<[number, number]> = [
       [-3.5, 9], [3.5, 9],
       [15, -16], [26, -21],
-      [88, -28], [62, -62],
+      [11, -43], [24, -26],
+      [70, -49], [64, -58],
+      [88, -28], [88, -55], [62, -60], [32, -68], [14, -73],
       [-6, -72], [6, -72],
       [-6, -184], [6, -184],
       [42, -101], [20, -166],
@@ -247,16 +358,18 @@ export class LandWorld {
     })
     cairnBase.instanceMatrix.needsUpdate = true
     cairnTop.instanceMatrix.needsUpdate = true
+    cairnBase.computeBoundingSphere()
+    cairnTop.computeBoundingSphere()
     valley.add(cairnBase, cairnTop)
 
-    // Horizon desert boulders (Instanced)
+    // Horizon desert boulders WITH explicit colliders (no clipping!)
     const rockPos: Array<[number, number, number]> = []
     for (let i = 0; i < 48; i += 1) {
       const side = i % 2 === 0 ? -1 : 1
       const rx = side * (48 + ((i * 19) % 36))
       const rz = 20 - ((i * 13.7) % 245)
-      if (Math.abs(rx - 54) < 16 && rz > -150 && rz < -92) continue
-      if (rx > 24 && rz > -48 && rz < -6) continue
+      if (Math.abs(rx - 54) < 18 && rz > -150 && rz < -56) continue
+      if (rx > 20 && rz > -78 && rz < -6) continue
       rockPos.push([rx, rz, 0.8 + (i % 4) * 0.55])
     }
     const rockInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.1, 0), this.materials.sandstoneDark, rockPos.length)
@@ -266,20 +379,41 @@ export class LandWorld {
       dummy.scale.set(s * 1.4, s * 0.75, s)
       dummy.updateMatrix()
       rockInst.setMatrixAt(idx, dummy.matrix)
+      ctx.addCollider(rx, rz, s * 1.25, s * 0.92, { minY: -0.5, maxY: s * 1.8 })
     })
     rockInst.instanceMatrix.needsUpdate = true
+    rockInst.computeBoundingSphere()
     valley.add(rockInst)
 
-    // Valley perimeter ridge walls (invisible player boundary backup + low rocky mesa frame)
-    const addRim = (x: number, z: number, w: number, d: number, h = 10) => {
+    // Distant horizon dune ridges framing the plateau outside playable bounds (visual depth against SkyDome)
+    const duneSpots: Array<[number, number, number, number, number]> = [
+      [-132, -90, 42, 16, 85], [-138, -210, 48, 19, 95],
+      [152, -70, 45, 18, 88], [156, -200, 50, 21, 95],
+      [12, 68, 95, 14, 42], [12, -356, 120, 15, 48],
+    ]
+    const duneGeo = new THREE.ConeGeometry(1, 1, 7)
+    const duneInst = new THREE.InstancedMesh(duneGeo, this.materials.sandDesert, duneSpots.length)
+    duneSpots.forEach(([dx, dz, sx, sy, sz], idx) => {
+      dummy.position.set(dx, sy * 0.38, dz)
+      dummy.rotation.set(0, idx * 0.55, 0)
+      dummy.scale.set(sx, sy, sz)
+      dummy.updateMatrix()
+      duneInst.setMatrixAt(idx, dummy.matrix)
+    })
+    duneInst.instanceMatrix.needsUpdate = true
+    duneInst.computeBoundingSphere()
+    valley.add(duneInst)
+
+    // Valley perimeter ridge walls (player boundary backup + low rocky mesa frame)
+    const addRim = (x: number, z: number, w: number, d: number, h = 6.5) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.materials.sandstoneDark)
       m.position.set(x, h * 0.5 - 0.5, z)
       valley.add(m)
-      ctx.addCollider(x, z, w * 0.5, d * 0.5)
+      ctx.addCollider(x, z, w * 0.5, d * 0.5, { minY: 0, maxY: 14 })
     }
-    addRim(-88, -148, 6, 360, 14)
-    addRim(112, -148, 6, 360, 14)
-    addRim(12, 31, 206, 5, 8)
+    addRim(-88, -148, 6, 360, 5.5)
+    addRim(112, -148, 6, 360, 5.5)
+    addRim(12, 31, 206, 5, 5.0)
 
     ctx.add(valley, false, true)
   }
@@ -359,6 +493,10 @@ export class LandWorld {
     return this.lastAmbience
   }
 
+  getGodStatuesReport(): LoadedGodStatuesReport | undefined {
+    return this.godStatuesReport
+  }
+
   private computeZoneInfo(pos: THREE.Vector3): {
     label: string
     ambience: LandZoneAmbience
@@ -372,8 +510,12 @@ export class LandWorld {
     if (z <= -301.8 && x >= 12.8 && x <= 23.2) {
       return { label: 'حجرة البردية المخفية · حقل القصب', ambience: 'interior', interior: true }
     }
-    if (x >= 47 && x <= 61 && z <= -97 && z >= -112 && y < -0.5) {
-      return { label: 'المصطبة الأولى · حجرة الدفن السفلية', ambience: 'interior', interior: true }
+    if (x >= 43 && x <= 61 && z <= -97 && z >= -124 && y < -0.5) {
+      return {
+        label: x < 50.8 ? 'المصطبة الأولى · حجرة الدفن الخفية' : 'المصطبة الأولى · حجرة الدفن السفلية',
+        ambience: 'interior',
+        interior: true,
+      }
     }
     if (x >= 47 && x <= 61 && z <= -97 && z >= -112 && x > 50) {
       return { label: 'المصطبة الأولى · مقصورة القرابين', ambience: 'interior', interior: true }
@@ -453,6 +595,12 @@ export class LandWorld {
     return Math.hypot(pos.x - sp.x, pos.z - sp.z) <= 3.7 && Math.abs(pos.y - sp.y) < 1.8
   }
 
+  private isNearLockedJudgmentDoor(): boolean {
+    if (this.judgmentPassed) return false
+    const pos = this.controller.player.position
+    return Math.hypot(pos.x - 0, pos.z + 225.5) <= 3.2 && Math.abs(pos.y - 0.25) < 1.5
+  }
+
   private isNearReturnRoute(): boolean {
     if (!this.collected.has(LAND_EVIDENCE_ID)) return false
     const rp = this.afterlife.getReturnRoutePosition()
@@ -463,6 +611,10 @@ export class LandWorld {
   private isNearReturnGateway(): boolean {
     const pos = this.controller.player.position
     return Math.hypot(pos.x - this.returnPortalPos.x, pos.z - (this.returnPortalPos.z - 1.4)) <= 3.4
+  }
+
+  getAssessorsCount(): number {
+    return this.afterlife.getAssessorsCount()
   }
 
   getHudState(): WorldHudState {
@@ -476,9 +628,11 @@ export class LandWorld {
     const nearbyGateway = !nearbyEvidence && !this.isNearScale()
       ? (this.isNearReturnRoute()
         ? 'طريق العودة المباشر إلى مدخل الأرض'
-        : this.isNearReturnGateway()
-          ? 'العودة إلى الأرشيف'
-          : undefined)
+        : this.isNearLockedJudgmentDoor()
+          ? 'بوابة حقل القصب مغلقة — أكمل محاكمة الميت عند ميزان ماعت أولًا'
+          : this.isNearReturnGateway()
+            ? 'العودة إلى الأرشيف'
+            : undefined)
       : undefined
 
     let objective: string
@@ -539,6 +693,17 @@ export class LandWorld {
     if (clue) return { type: 'evidence', evidenceId: clue.id }
 
     if (this.isNearScale()) return { type: 'judgment' }
+
+    if (this.isNearLockedJudgmentDoor()) {
+      return {
+        type: 'inspect',
+        title: 'بوابة حقل القصب مغلقة',
+        subtitle: 'يلزم إتمام محاكمة الميت',
+        location: 'قاعة الحساب · البوابة الشمالية',
+        fact: 'تبقى الأبواب البرونزية المؤدية إلى حقل القصب مغلقة حتى يقف المتوفى عند ميزان ماعت في قلب القاعة ويُتم مراحل الحساب الخمس أمام القضاة الـ ٤٢ وأنوبيس وماعت وتحوت وأوزوريس.',
+        reference: 'الوحدة الثانية — عقيدة البعث والخلود والحساب بعد الموت.',
+      }
+    }
 
     if (this.isNearReturnRoute()) {
       this.teleportToEntrance()
@@ -605,6 +770,20 @@ export class LandWorld {
     this.emitStateChange()
   }
 
+  setJudgmentScaleMood(mood: ScaleMood): void {
+    this.afterlife.setScaleMood(mood)
+  }
+
+  setJudgmentFocus(focus: JudgmentFocus | null): void {
+    this.afterlife.setJudgmentFocus(focus)
+    if (focus) {
+      const pose = this.afterlife.getFocusPose(focus)
+      this.controller.setScriptedCamera(pose.pos, pose.target)
+    } else {
+      this.controller.clearScriptedCamera()
+    }
+  }
+
   private emitStateChange(): void {
     this.options.onStateChange?.({
       collected: [...this.collected],
@@ -657,12 +836,13 @@ export class LandWorld {
     // Update water shimmer, Aten ray emblems, scale & Field of Reeds animations
     this.materials.waterUniforms.uTime.value = this.elapsed
     for (let i = 0; i < this.atenRayEmblems.length; i += 1) {
-      this.atenRayEmblems[i].position.y = 3.2 + Math.sin(this.elapsed * 1.5 + i * 0.4) * 0.05
+      this.atenRayEmblems[i].position.y = 2.95 + Math.sin(this.elapsed * 1.5 + i * 0.4) * 0.05
     }
     this.afterlife.step(safeDt, this.elapsed)
 
-    // Gradual zone lighting & shadow follow (fixed time of day, atmosphere shifts smoothly)
+    // Gradual zone lighting, SkyDome & shadow follow (fixed time of day, atmosphere shifts smoothly)
     _playerPos.copy(this.controller.player.position)
+    this.skyDome.position.copy(_playerPos)
     const zone = this.computeZoneInfo(_playerPos)
     this.lastAmbience = zone.ambience
 
@@ -677,13 +857,16 @@ export class LandWorld {
       this.renderer.invalidateShadows?.()
     }
 
-    let targetFogDensity = 0.0036
+    let targetFogDensity = 0.0032
     let targetSunInt = 1.85
     let targetAmbInt = 0.85
     let targetInteriorInt = 0
 
     if (zone.interior) {
       _targetBg.set('#2b2017')
+      _targetSkyTop.set('#2b2017')
+      _targetSkyHorizon.set('#38281c')
+      _targetSkyBottom.set('#1c140d')
       _targetFog.set('#2b2017')
       _targetSun.set('#ffc57e')
       _targetAmb.set('#7a5b3c')
@@ -692,41 +875,56 @@ export class LandWorld {
       targetAmbInt = 0.5
       targetInteriorInt = 2.4
     } else if (zone.ambience === 'reeds') {
-      _targetBg.set('#b7d49a')
-      _targetFog.set('#a8cc93')
+      _targetBg.set('#a8cc93')
+      _targetSkyTop.set('#5a9bd0')
+      _targetSkyHorizon.set('#d3eac2')
+      _targetSkyBottom.set('#a8cc93')
+      _targetFog.set('#b4d49f')
       _targetSun.set('#fff1c7')
       _targetAmb.set('#e9f5d5')
-      targetFogDensity = 0.0038
+      targetFogDensity = 0.0033
       targetSunInt = 1.9
       targetAmbInt = 0.96
     } else if (_playerPos.z <= -190 && _playerPos.z >= -236) {
       _targetBg.set('#8f6e4e')
+      _targetSkyTop.set('#4c5c75')
+      _targetSkyHorizon.set('#d5ae78')
+      _targetSkyBottom.set('#7e5f44')
       _targetFog.set('#7e5f44')
       _targetSun.set('#ffd59a')
       _targetAmb.set('#d9b68a')
-      targetFogDensity = 0.0062
+      targetFogDensity = 0.0058
       targetSunInt = 1.25
       targetAmbInt = 0.72
     } else if (zone.ambience === 'temple') {
       _targetBg.set('#d2ae7c')
+      _targetSkyTop.set('#628ec4')
+      _targetSkyHorizon.set('#edd09c')
+      _targetSkyBottom.set('#cfa977')
       _targetFog.set('#cfa977')
       _targetSun.set('#ffe2b4')
       _targetAmb.set('#fff0d1')
-      targetFogDensity = 0.004
+      targetFogDensity = 0.0036
       targetSunInt = 1.75
       targetAmbInt = 0.88
     } else {
       _targetBg.set('#d7b685')
+      _targetSkyTop.set('#5c8ac2')
+      _targetSkyHorizon.set('#efd2a0')
+      _targetSkyBottom.set('#d2b07d')
       _targetFog.set('#d2b07d')
       _targetSun.set('#ffdfb0')
       _targetAmb.set('#fff2d4')
-      targetFogDensity = 0.0031
+      targetFogDensity = 0.0029
       targetSunInt = 1.92
       targetAmbInt = 0.86
     }
 
     const lerpRate = Math.min(1, safeDt * 2.2)
     ;(this.scene.background as THREE.Color).lerp(_targetBg, lerpRate)
+    this.skyUniforms.uTopColor.value.lerp(_targetSkyTop, lerpRate)
+    this.skyUniforms.uHorizonColor.value.lerp(_targetSkyHorizon, lerpRate)
+    this.skyUniforms.uBottomColor.value.lerp(_targetSkyBottom, lerpRate)
     this.fog.color.lerp(_targetFog, lerpRate)
     this.fog.density = THREE.MathUtils.lerp(this.fog.density, targetFogDensity, lerpRate)
     this.sunLight.color.lerp(_targetSun, lerpRate)
@@ -741,6 +939,7 @@ export class LandWorld {
   }
 
   dispose(): void {
+    this.disposed = true
     this.detachPlayer()
     this.materials.dispose()
     for (const g of this.geometries) g.dispose()

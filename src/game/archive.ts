@@ -76,9 +76,7 @@ const modelModules = import.meta.glob('/assets/models/*.glb', { eager: true, que
 
 const glyphs = ['eye', 'reed', 'ankh', 'bird', 'lotus', 'sun', 'reed', 'eye', 'bird', 'ankh', 'lotus', 'sun'] as const
 
-// The procedural explorer is authored facing -Z. Keep the logical player heading independent
-// from the visual's local forward axis so future GLBs can be normalized at load time as well.
-const EXPLORER_LOCAL_FORWARD_OFFSET = Math.PI
+import { EXPLORER_LOCAL_FORWARD_OFFSET } from './archive/types'
 
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
@@ -669,7 +667,7 @@ export class ArchiveScene {
     const grounded = this.controller.groundedState
     const state: ExplorerState = !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
     this.playExplorerState(state)
-    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.035 : 0.02) : 0
+    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.03 : 0.018) : 0
     this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 12, dt)
     this.explorerMixer?.update(dt)
 
@@ -677,14 +675,14 @@ export class ArchiveScene {
       const targetSwing = !grounded
         ? 0.42
         : moving
-          ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.58 : 0.36)
+          ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.62 : 0.40)
           : 0
       const targetOpp = !grounded ? -0.32 : -targetSwing
-      const k = 1 - Math.exp(-12 * dt)
+      const k = 1 - Math.exp(-13 * dt)
       this.fallbackLimbs.leftLeg.rotation.x += (targetSwing - this.fallbackLimbs.leftLeg.rotation.x) * k
       this.fallbackLimbs.rightLeg.rotation.x += (targetOpp - this.fallbackLimbs.rightLeg.rotation.x) * k
-      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.72 - this.fallbackLimbs.leftArm.rotation.x) * k
-      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.72 - this.fallbackLimbs.rightArm.rotation.x) * k
+      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.68 - this.fallbackLimbs.leftArm.rotation.x) * k
+      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.68 - this.fallbackLimbs.rightArm.rotation.x) * k
     }
 
     if (this.controller.cameraMode === 'third') {
@@ -840,7 +838,7 @@ export class ArchiveScene {
         model.rotation.y = EXPLORER_LOCAL_FORWARD_OFFSET
         const bounds = new THREE.Box3().setFromObject(model)
         const size = bounds.getSize(new THREE.Vector3())
-        const scale = 3.25 / Math.max(size.y, 0.001)
+        const scale = 1.75 / Math.max(size.y, 0.001)
         model.scale.setScalar(scale)
         model.position.y = -bounds.min.y * scale
         model.traverse(object => {
@@ -877,42 +875,71 @@ export class ArchiveScene {
   }
 
   private buildFallbackExplorer(): void {
-    const cloth = this.sandstoneLight.clone()
-    cloth.color.set('#b78359')
-    const darkCloth = this.sandstoneDark.clone()
-    const skin = this.sandstoneLight.clone()
-    skin.color.set('#b77d58')
-    const scarf = this.lapis.clone()
-    scarf.color.set('#3d5367')
-    const torso = this.rounded(0.86, 1.45, 0.52, 0.1, cloth)
-    torso.position.y = 1.45
-    this.playerVisual.add(torso)
-    // Balanced expedition vest wrapping front & back of torso symmetrically
-    const vest = this.rounded(0.92, 0.78, 0.56, 0.08, darkCloth)
-    vest.position.set(0, 1.56, 0)
-    vest.castShadow = false
-    this.playerVisual.add(vest)
+    // Realistic modern field explorer (~1.75m tall, ~0.48m shoulder width, authored facing -Z)
+    const shirt = new THREE.MeshStandardMaterial({ color: '#d7c3a3', roughness: 0.85, metalness: 0.02 })
+    const vest = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.86, metalness: 0.02 })
+    const trousers = new THREE.MeshStandardMaterial({ color: '#4d4136', roughness: 0.88, metalness: 0.02 })
+    const bootMat = new THREE.MeshStandardMaterial({ color: '#3a2a1e', roughness: 0.72, metalness: 0.08 })
+    const skin = new THREE.MeshStandardMaterial({ color: '#c48962', roughness: 0.68, metalness: 0.02 })
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#271e19', roughness: 0.78, metalness: 0.05 })
+    const scarfMat = new THREE.MeshStandardMaterial({ color: '#355169', roughness: 0.84, metalness: 0.02 })
+    const packMat = new THREE.MeshStandardMaterial({ color: '#6b533b', roughness: 0.85, metalness: 0.04 })
 
+    // Pelvis, belt & buckle
+    const pelvis = this.rounded(0.31, 0.14, 0.19, 0.03, trousers)
+    pelvis.position.set(0, 0.89, 0)
+    const belt = this.rounded(0.325, 0.048, 0.20, 0.015, bootMat)
+    belt.position.set(0, 0.945, 0)
+    const buckle = this.box(0.05, 0.04, 0.02, 0, 0.945, -0.102, this.gold, false, true)
+    this.playerVisual.add(pelvis, belt, buckle)
+
+    // Upper shirt torso + tailored khaki field vest with front pocket reliefs
+    const torso = this.rounded(0.33, 0.48, 0.19, 0.04, shirt)
+    torso.position.set(0, 1.19, 0)
+    const fieldVest = this.rounded(0.35, 0.41, 0.205, 0.035, vest)
+    fieldVest.position.set(0, 1.18, 0)
+    const pocketL = this.rounded(0.085, 0.10, 0.02, 0.008, packMat)
+    pocketL.position.set(-0.085, 1.24, -0.102)
+    const pocketR = pocketL.clone()
+    pocketR.position.x = 0.085
+    this.playerVisual.add(torso, fieldVest, pocketL, pocketR)
+
+    // Slim modern canvas backpack (+Z rear, compact depth to avoid corridor clipping)
+    const backpack = this.rounded(0.24, 0.34, 0.11, 0.03, packMat)
+    backpack.position.set(0, 1.20, 0.15)
+    const packFlap = this.rounded(0.245, 0.09, 0.12, 0.02, bootMat)
+    packFlap.position.set(0, 1.33, 0.155)
+    this.playerVisual.add(backpack, packFlap)
+
+    // Articulated legs + hiking boots grounded cleanly at y = 0
     const makeLegPivot = (side: -1 | 1) => {
       const pivot = new THREE.Group()
-      pivot.position.set(side * 0.22, 1.05, 0)
-      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.78, 4, 8), darkCloth)
-      leg.position.set(0, -0.4, 0)
-      const boot = this.rounded(0.34, 0.22, 0.55, 0.05, this.bronze)
-      boot.position.set(0, -0.92, -0.1)
-      pivot.add(leg, boot)
+      pivot.position.set(side * 0.088, 0.86, 0)
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.56, 4, 10), trousers)
+      leg.position.set(0, -0.355, 0)
+      leg.castShadow = true
+      const cargoPocket = this.rounded(0.03, 0.11, 0.09, 0.01, vest)
+      cargoPocket.position.set(side * 0.062, -0.24, 0)
+      const boot = this.rounded(0.11, 0.105, 0.22, 0.025, bootMat)
+      boot.position.set(0, -0.807, -0.035)
+      boot.castShadow = true
+      pivot.add(leg, cargoPocket, boot)
       this.playerVisual.add(pivot)
       return pivot
     }
     const makeArmPivot = (side: -1 | 1) => {
       const pivot = new THREE.Group()
-      pivot.position.set(side * 0.57, 1.95, 0)
-      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.7, 4, 8), cloth)
-      arm.position.set(0, -0.4, 0)
-      arm.rotation.z = side * -0.08
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), skin)
-      hand.position.set(side * 0.02, -0.87, 0)
-      pivot.add(arm, hand)
+      pivot.position.set(side * 0.205, 1.38, 0)
+      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 8), shirt)
+      sleeve.position.set(0, -0.12, 0)
+      sleeve.rotation.z = side * -0.05
+      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.20, 4, 8), skin)
+      forearm.position.set(side * 0.012, -0.33, -0.01)
+      forearm.rotation.z = side * -0.04
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), skin)
+      hand.scale.set(0.85, 1.12, 0.72)
+      hand.position.set(side * 0.018, -0.49, -0.02)
+      pivot.add(sleeve, forearm, hand)
       this.playerVisual.add(pivot)
       return pivot
     }
@@ -923,28 +950,31 @@ export class ArchiveScene {
       rightArm: makeArmPivot(1),
     }
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.18, 10), skin)
-    neck.position.y = 2.23
-    this.playerVisual.add(neck)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 16, 12), skin)
-    head.scale.set(0.9, 1.08, 0.9)
-    head.position.y = 2.55
-    this.playerVisual.add(head)
-    const hood = this.rounded(0.78, 0.3, 0.72, 0.12, darkCloth)
-    hood.position.set(0, 2.75, 0.02)
-    this.playerVisual.add(hood)
-    // Wrapped expedition neck scarf collar + short shoulder drape
-    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.14, 14), scarf)
-    scarfCollar.position.set(0, 2.24, 0)
-    this.playerVisual.add(scarfCollar)
-    const scarfDrape = this.rounded(0.24, 0.36, 0.08, 0.03, scarf)
-    scarfDrape.position.set(0.14, 2.02, 0.28)
-    scarfDrape.rotation.x = 0.12
-    this.playerVisual.add(scarfDrape)
-    const satchel = this.rounded(0.34, 0.5, 0.16, 0.05, this.bronze)
-    satchel.position.set(-0.48, 1.1, -0.16)
-    satchel.rotation.z = -0.2
-    this.playerVisual.add(satchel)
+    // Neck, scarf collar, head with facial features & sculpted hair
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.064, 0.10, 10), skin)
+    neck.position.set(0, 1.46, 0)
+    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.075, 14), scarfMat)
+    scarfCollar.position.set(0, 1.43, 0)
+    this.playerVisual.add(neck, scarfCollar)
+
+    const headGroup = new THREE.Group()
+    headGroup.position.set(0, 1.61, 0)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), skin)
+    head.scale.set(0.88, 1.12, 0.96)
+    head.castShadow = true
+    const nose = this.rounded(0.022, 0.036, 0.028, 0.008, skin)
+    nose.position.set(0, -0.005, -0.105)
+    for (const ex of [-0.034, 0.034]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), hairMat)
+      eye.position.set(ex, 0.014, -0.098)
+      const brow = this.box(0.028, 0.008, 0.012, ex, 0.032, -0.101, hairMat, false, false)
+      headGroup.add(eye, brow)
+    }
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.116, 16, 12), hairMat)
+    hair.scale.set(0.92, 1.05, 1.01)
+    hair.position.set(0, 0.028, 0.012)
+    headGroup.add(head, nose, hair)
+    this.playerVisual.add(headGroup)
   }
 
   private buildRoom(): THREE.Group {
