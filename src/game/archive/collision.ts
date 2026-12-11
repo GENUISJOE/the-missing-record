@@ -1,18 +1,25 @@
 import * as THREE from 'three'
 import { ARCHIVE_ROOM_BOUNDS, type BoxCollider } from './types'
 
+import type { WorldBounds } from '../worlds/types'
+
 export type CameraBounds = { minX: number; maxX: number; minZ: number; maxZ: number }
 
 export function resolveCircleBoxCollisions(
   pos: { x: number; z: number },
   radius: number,
   colliders: readonly BoxCollider[],
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number } = ARCHIVE_ROOM_BOUNDS,
+  bounds: WorldBounds = ARCHIVE_ROOM_BOUNDS,
+  playerY?: number,
 ): void {
   for (let pass = 0; pass < 4; pass += 1) {
     let moved = false
     for (const box of colliders) {
       if (box.active === false) continue
+      if (playerY !== undefined) {
+        if (box.maxY !== undefined && playerY + 0.35 >= box.maxY) continue
+        if (box.minY !== undefined && playerY + 1.55 <= box.minY) continue
+      }
       const dx = pos.x - box.x
       const dz = pos.z - box.z
       const lx = dx * box.cos - dz * box.sin
@@ -43,8 +50,15 @@ export function resolveCircleBoxCollisions(
       moved = true
     }
 
-    const clampedX = THREE.MathUtils.clamp(pos.x, bounds.minX, bounds.maxX)
-    const clampedZ = THREE.MathUtils.clamp(pos.z, bounds.minZ, bounds.maxZ)
+    const activePassage = bounds.passages?.find(
+      passage => pos.x >= passage.minX && pos.x <= passage.maxX && pos.z <= passage.maxZ,
+    )
+    const minX = activePassage && pos.z < bounds.minZ ? activePassage.minX : bounds.minX
+    const maxX = activePassage && pos.z < bounds.minZ ? activePassage.maxX : bounds.maxX
+    const minZ = activePassage ? Math.min(bounds.minZ, activePassage.minZ) : bounds.minZ
+
+    const clampedX = THREE.MathUtils.clamp(pos.x, minX, maxX)
+    const clampedZ = THREE.MathUtils.clamp(pos.z, minZ, bounds.maxZ)
     if (clampedX !== pos.x || clampedZ !== pos.z) {
       pos.x = clampedX
       pos.z = clampedZ
@@ -63,6 +77,7 @@ export function computeCameraArmFraction(
   colliders: readonly BoxCollider[],
   margin = 0.24,
   cameraBounds?: CameraBounds,
+  playerY?: number,
 ): number {
   const bounds = cameraBounds ?? {
     minX: -22.2,
@@ -78,6 +93,10 @@ export function computeCameraArmFraction(
 
   for (const box of colliders) {
     if (box.active === false) continue
+    if (playerY !== undefined) {
+      if (box.maxY !== undefined && playerY + 1.6 >= box.maxY) continue
+      if (box.minY !== undefined && playerY + 1.6 <= box.minY) continue
+    }
     const dx = originX - box.x
     const dz = originZ - box.z
     const lx0 = dx * box.cos - dz * box.sin

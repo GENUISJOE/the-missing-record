@@ -7,11 +7,17 @@
  */
 export type Sfx = 'pickup' | 'jump' | 'land' | 'hurt' | 'ui' | 'win' | 'lose' | 'dash'
 
+export type AmbienceMode = 'archive' | 'temple' | 'desert' | 'interior' | 'reeds'
+
 export class Audio {
   readonly ctx: AudioContext
   private master: GainNode
   private music: GainNode
   private sfx: GainNode
+  private ambienceGain: GainNode
+  private ambienceFilter?: BiquadFilterNode
+  private ambienceSource?: AudioBufferSourceNode
+  private ambienceMode: AmbienceMode = 'archive'
   private musicTimer = 0
   private musicOn = false
   private buffers = new Map<string, AudioBuffer>()
@@ -21,13 +27,17 @@ export class Audio {
     this.master = this.ctx.createGain()
     this.music = this.ctx.createGain()
     this.sfx = this.ctx.createGain()
+    this.ambienceGain = this.ctx.createGain()
+    this.ambienceGain.gain.value = 0.0
     this.music.connect(this.master)
     this.sfx.connect(this.master)
+    this.ambienceGain.connect(this.music)
     this.master.connect(this.ctx.destination)
   }
 
   unlock(): void {
     if (this.ctx.state === 'suspended') void this.ctx.resume()
+    this.ensureAmbienceBed()
   }
 
   /** Volumes in 0..1. */
@@ -35,6 +45,76 @@ export class Audio {
     const t = this.ctx.currentTime
     this.music.gain.setTargetAtTime(muted ? 0 : music * 0.55, t, 0.05)
     this.sfx.gain.setTargetAtTime(muted ? 0 : sfx * 0.8, t, 0.05)
+  }
+
+  private ensureAmbienceBed(): void {
+    if (this.ambienceSource) return
+    try {
+      const length = this.ctx.sampleRate * 2
+      const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate)
+      const data = buffer.getChannelData(0)
+      let last = 0
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1
+        last = (last + 0.03 * white) / 1.03
+        data[i] = last * 1.4
+      }
+      const src = this.ctx.createBufferSource()
+      src.buffer = buffer
+      src.loop = true
+      const filter = this.ctx.createBiquadFilter()
+      filter.type = 'bandpass'
+      filter.frequency.value = 260
+      filter.Q.value = 0.7
+      src.connect(filter).connect(this.ambienceGain)
+      src.start()
+      this.ambienceSource = src
+      this.ambienceFilter = filter
+      this.applyAmbienceParams(this.ambienceMode)
+    } catch {
+      // Blocked or headless AudioContext implementations may omit noise buffer nodes.
+    }
+  }
+
+  private applyAmbienceParams(mode: AmbienceMode): void {
+    if (!this.ambienceFilter) return
+    const t = this.ctx.currentTime
+    switch (mode) {
+      case 'archive':
+        this.ambienceFilter.type = 'lowpass'
+        this.ambienceFilter.frequency.setTargetAtTime(190, t, 0.4)
+        this.ambienceGain.gain.setTargetAtTime(0.05, t, 0.4)
+        break
+      case 'temple':
+        this.ambienceFilter.type = 'bandpass'
+        this.ambienceFilter.frequency.setTargetAtTime(240, t, 0.5)
+        this.ambienceFilter.Q.setTargetAtTime(1.1, t, 0.5)
+        this.ambienceGain.gain.setTargetAtTime(0.08, t, 0.5)
+        break
+      case 'desert':
+        this.ambienceFilter.type = 'bandpass'
+        this.ambienceFilter.frequency.setTargetAtTime(420, t, 0.6)
+        this.ambienceFilter.Q.setTargetAtTime(0.7, t, 0.6)
+        this.ambienceGain.gain.setTargetAtTime(0.11, t, 0.6)
+        break
+      case 'interior':
+        this.ambienceFilter.type = 'lowpass'
+        this.ambienceFilter.frequency.setTargetAtTime(140, t, 0.4)
+        this.ambienceGain.gain.setTargetAtTime(0.07, t, 0.4)
+        break
+      case 'reeds':
+        this.ambienceFilter.type = 'bandpass'
+        this.ambienceFilter.frequency.setTargetAtTime(640, t, 0.6)
+        this.ambienceFilter.Q.setTargetAtTime(0.8, t, 0.6)
+        this.ambienceGain.gain.setTargetAtTime(0.12, t, 0.6)
+        break
+    }
+  }
+
+  setAmbience(mode: AmbienceMode): void {
+    if (this.ambienceMode === mode) return
+    this.ambienceMode = mode
+    this.applyAmbienceParams(mode)
   }
 
   async load(url: string): Promise<AudioBuffer> {
@@ -87,11 +167,18 @@ export class Audio {
   startMusic(): void {
     if (this.musicOn) return
     this.musicOn = true
-    const chords = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [196, 261.6, 329.6]]
+    const baseChords: Record<AmbienceMode, number[][]> = {
+      archive: [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [196, 261.6, 329.6]],
+      temple: [[220, 261.6, 329.6], [196, 246.9, 329.6], [174.6, 220, 293.7], [196, 261.6, 329.6]],
+      desert: [[196, 246.9, 293.7], [220, 277.2, 329.6], [164.8, 220, 293.7], [196, 246.9, 329.6]],
+      interior: [[164.8, 196, 246.9], [146.8, 196, 220], [164.8, 220, 261.6], [146.8, 196, 246.9]],
+      reeds: [[261.6, 329.6, 392], [246.9, 293.7, 392], [220, 293.7, 349.2], [261.6, 329.6, 440]],
+    }
     let bar = 0
     const schedule = () => {
       if (!this.musicOn) return
       const t = this.ctx.currentTime + 0.05
+      const chords = baseChords[this.ambienceMode] ?? baseChords.archive
       const chord = chords[bar % chords.length]
       for (const f of chord) {
         for (const detune of [-6, 6]) {
@@ -101,7 +188,7 @@ export class Audio {
           o.frequency.value = f / 2
           o.detune.value = detune
           g.gain.setValueAtTime(0.0001, t)
-          g.gain.linearRampToValueAtTime(0.05, t + 1.2)
+          g.gain.linearRampToValueAtTime(0.045, t + 1.2)
           g.gain.linearRampToValueAtTime(0.0001, t + 4.2)
           o.connect(g).connect(this.music)
           o.start(t)

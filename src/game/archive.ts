@@ -19,6 +19,9 @@ import {
 import {
   ARCHIVE_ROOM_BOUNDS,
   EVIDENCE,
+  LAND_GATEWAY_CENTER_X,
+  LAND_PORTAL_PASSAGE,
+  LAND_PORTAL_THRESHOLD_Z,
   NARMER_PALETTE_DISPLAY,
   PLAYER_COLLISION_RADIUS,
   STATUE_INFOS,
@@ -30,6 +33,7 @@ import {
   type EvidenceId,
   type EvidenceRecord,
   type EvidenceTerm,
+  type GlyphKind,
   type StatueId,
   type StatueInfo,
   type StatuePlacement,
@@ -78,6 +82,7 @@ const EXPLORER_LOCAL_FORWARD_OFFSET = Math.PI
 
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
+  initialRecordRestored?: boolean
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
 }
@@ -129,6 +134,20 @@ export class ArchiveScene {
   private landGatewayLeftDoor?: THREE.Group
   private landGatewayRightDoor?: THREE.Group
   private landGatewayOpening = false
+  private landGatewayProgress = 0
+  private landPortalTriggered = false
+  private landPortalGroup?: THREE.Group
+  private landPortalMaterial?: THREE.ShaderMaterial
+  private landPortalMotesMaterial?: THREE.ShaderMaterial
+  private landPortalLight?: THREE.PointLight
+  private landGateGoldAccent?: THREE.MeshStandardMaterial
+  private landGateTurquoiseAccent?: THREE.MeshStandardMaterial
+  private missingRecordSlot?: THREE.Mesh
+  private missingRecordInlay?: THREE.Group
+  private missingRecordLight?: THREE.PointLight
+  private recordRestored = false
+  private recordRestoreProgress = 0
+  private recordRestoring = false
   private readonly gltfLoader = new GLTFLoader()
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
   private readonly sun: THREE.DirectionalLight
@@ -306,6 +325,7 @@ export class ArchiveScene {
     this.buildEntrance()
     this.buildColumns()
     this.buildPedestal()
+    if (options.initialRecordRestored) this.restoreMissingRecord(false)
     const statueReady = this.buildStatueCourt()
     this.buildReliefGallery()
     this.buildArtifacts()
@@ -333,13 +353,17 @@ export class ArchiveScene {
   getController(): ExplorerController { return this.controller }
 
   getCollisionContext(): WorldCollisionContext {
+    const portalOpen = this.isLandPortalTraversable()
+    const inLandDoorwayX = portalOpen && this.player.position.x >= LAND_PORTAL_PASSAGE.minX && this.player.position.x <= LAND_PORTAL_PASSAGE.maxX
     return {
       colliders: this.colliders,
-      bounds: ARCHIVE_ROOM_BOUNDS,
+      bounds: portalOpen
+        ? { ...ARCHIVE_ROOM_BOUNDS, passages: [LAND_PORTAL_PASSAGE] }
+        : ARCHIVE_ROOM_BOUNDS,
       cameraBounds: {
         minX: -22.2,
         maxX: 22.2,
-        minZ: -13.6,
+        minZ: inLandDoorwayX ? -14.7 : -13.6,
         maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75,
         minY: 0.65,
         maxY: 11.0,
@@ -351,7 +375,10 @@ export class ArchiveScene {
     return { position: new THREE.Vector3(0, 0, 11.2), yaw: Math.PI }
   }
 
-  attachPlayer(): void { this.controller.attachTo(this.scene) }
+  attachPlayer(): void {
+    this.landPortalTriggered = false
+    this.controller.attachTo(this.scene)
+  }
 
   detachPlayer(): void { this.controller.detach() }
 
@@ -461,6 +488,19 @@ export class ArchiveScene {
     for (const [, marker] of this.evidenceMarkers) {
       marker.visible = true
     }
+    this.resetLandGateway()
+  }
+
+  isLandPortalTraversable(): boolean {
+    return this.progressComplete && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+  }
+
+  private isInsideLandPortalThreshold(): boolean {
+    return (
+      this.isLandPortalTraversable() &&
+      Math.abs(this.player.position.x - LAND_GATEWAY_CENTER_X) <= 1.45 &&
+      this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
+    )
   }
 
   getZoneLabel(): string {
@@ -498,6 +538,7 @@ export class ArchiveScene {
       objective: this.getObjective(),
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyGateway: this.getNearbyGateway(),
+      landPortalOpen: this.isLandPortalTraversable(),
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -511,13 +552,17 @@ export class ArchiveScene {
     const nearby = this.getNearbyInteractable()
     // Leave the key available to the established Archive statue-inspection handler.
     if (nearby?.kind === 'statue') return undefined
+
+    // Automatically enter THE LAND once the player physically crosses the open portal threshold.
+    if (!this.landPortalTriggered && this.isInsideLandPortalThreshold()) {
+      this.landPortalTriggered = true
+      return { type: 'enter-world', worldId: 'land' }
+    }
+
     if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     if (nearby?.kind === 'evidence') return { type: 'evidence', evidenceId: nearby.record.id }
 
     const gateway = this.getNearbyGateway()
-    if (gateway === 'الأرض') {
-      return this.progressComplete ? { type: 'enter-world', worldId: 'land' } : undefined
-    }
     if (gateway === 'الاقتصاد') return { type: 'sealed-gateway', worldId: 'economy' }
     if (gateway === 'المملكة') return { type: 'sealed-gateway', worldId: 'kingdom' }
     return undefined
@@ -529,11 +574,41 @@ export class ArchiveScene {
     this.landGatewayOpening = true
   }
 
+  get isMissingRecordRestored(): boolean {
+    return this.recordRestored
+  }
+
+  restoreMissingRecord(animate = true): void {
+    if (this.recordRestored) return
+    this.recordRestored = true
+    if (animate) {
+      this.recordRestoring = true
+      this.recordRestoreProgress = 0
+      if (this.missingRecordInlay) {
+        this.missingRecordInlay.visible = true
+        this.missingRecordInlay.position.set(-0.28, 3.62, -1.32)
+      }
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 2.2
+    } else {
+      this.recordRestoring = false
+      this.recordRestoreProgress = 1
+      if (this.missingRecordSlot) this.missingRecordSlot.visible = false
+      if (this.missingRecordInlay) {
+        this.missingRecordInlay.visible = true
+        this.missingRecordInlay.position.set(-0.28, 3.135, -1.32)
+      }
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 0.75
+    }
+  }
+
   resetLandGateway(): void {
     this.landGatewayOpening = false
+    this.landGatewayProgress = 0
+    this.landPortalTriggered = false
     if (this.landGatewayCollider) this.landGatewayCollider.active = true
     if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = 0
     if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 0
+    this.applyLandGatewayVisualProgress(0)
   }
 
   getMapState(): {
@@ -637,17 +712,64 @@ export class ArchiveScene {
     next.reset().fadeIn(0.16).play()
   }
 
+  private applyLandGatewayVisualProgress(progress: number): void {
+    const p = THREE.MathUtils.clamp(progress, 0, 1)
+    const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
+    const surge = Math.sin(p * Math.PI) * 0.95
+    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0
+
+    if (this.landPortalGroup) this.landPortalGroup.visible = p > 0.002
+    if (this.landPortalMaterial) {
+      this.landPortalMaterial.uniforms.uTime.value = this.elapsed
+      this.landPortalMaterial.uniforms.uActivation.value = activation
+    }
+    if (this.landPortalMotesMaterial) {
+      this.landPortalMotesMaterial.uniforms.uTime.value = this.elapsed
+      this.landPortalMotesMaterial.uniforms.uActivation.value = activation
+    }
+    if (this.landPortalLight) {
+      this.landPortalLight.intensity = activation * 2.9 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : 0)
+    }
+    if (this.landGateGoldAccent) {
+      const goldPower = THREE.MathUtils.smoothstep(p, 0.0, 0.35)
+      this.landGateGoldAccent.emissiveIntensity = 0.05 + goldPower * 0.95 + surge * 0.85 + idlePulse * 0.45
+    }
+    if (this.landGateTurquoiseAccent) {
+      const turqPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
+      this.landGateTurquoiseAccent.emissiveIntensity = 0.04 + turqPower * 1.45 + surge * 1.1 + idlePulse * 0.85
+    }
+  }
+
   private updateWorld(dt: number): void {
     if (this.landGatewayOpening && this.landGatewayCollider?.active !== false) {
-      const current = Math.abs(this.landGatewayLeftDoor?.rotation.y ?? 0)
-      const opening = current + (1.35 - current) * (1 - Math.exp(-8 * dt))
+      this.landGatewayProgress = Math.min(1, this.landGatewayProgress + dt / 1.35)
+      const p = this.landGatewayProgress
+      const smooth = p * p * (3 - 2 * p)
+      const opening = 1.35 * (0.12 * p + 0.88 * smooth)
       if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -opening
       if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = opening
-      if (Math.abs(1.35 - opening) <= 0.01) {
+      if (p >= 1) {
         if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -1.35
         if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 1.35
         if (this.landGatewayCollider) this.landGatewayCollider.active = false
         this.landGatewayOpening = false
+      }
+    }
+    if (this.landGatewayProgress > 0) {
+      this.applyLandGatewayVisualProgress(this.landGatewayProgress)
+    }
+    if (this.landPortalTriggered && this.player.position.z > -13.2) {
+      this.landPortalTriggered = false
+    }
+    if (this.recordRestoring && this.missingRecordInlay) {
+      this.recordRestoreProgress = Math.min(1, this.recordRestoreProgress + dt / 1.45)
+      const p = this.recordRestoreProgress
+      const smooth = p * p * (3 - 2 * p)
+      this.missingRecordInlay.position.y = THREE.MathUtils.lerp(3.62, 3.135, smooth)
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 2.4 - smooth * 1.65
+      if (p >= 1) {
+        this.recordRestoring = false
+        if (this.missingRecordSlot) this.missingRecordSlot.visible = false
       }
     }
     this.torches.forEach((light, i) => {
@@ -829,10 +951,14 @@ export class ArchiveScene {
     const room = new THREE.Group()
     room.name = 'Monumental sandstone archive chamber'
     room.add(this.box(48, 0.6, 30, 0, -0.35, 0, this.sandstoneDark, true, true))
-    room.add(this.box(48, 13, 0.9, 0, 6, -14.7, this.sandstone, true, true))
+    // North perimeter wall carved cleanly around the LAND doorway opening (x in [-17.0, -13.6], y < 6.35).
+    room.add(this.box(7.0, 13, 0.9, -20.5, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(37.6, 13, 0.9, 5.2, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(3.4, 6.15, 0.9, LAND_GATEWAY_CENTER_X, 9.425, -14.7, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
-    room.add(this.box(48, 0.55, 1.2, 0, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(7.0, 0.55, 1.2, -20.5, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(37.6, 0.55, 1.2, 5.2, 0.5, -14.15, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, -23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, 23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(48, 0.7, 1.35, 0, 11.6, -14.05, this.sandstoneLight, true, true))
@@ -1105,6 +1231,30 @@ export class ArchiveScene {
     seal.position.set(0.36, 3.17, -0.14)
     group.add(seal)
     this.scene.add(mergeStaticGroup(group))
+
+    // Visible missing section cavity & restorable papyrus-gold inlay on the existing tablet (no duplicate display)
+    const slotMesh = this.box(0.46, 0.05, 0.56, -0.28, 3.13, -1.32, this.cartoucheCavity, false, false)
+    slotMesh.rotation.y = -0.08
+    this.missingRecordSlot = slotMesh
+    this.scene.add(slotMesh)
+
+    const inlay = new THREE.Group()
+    inlay.position.set(-0.28, 3.135, -1.32)
+    inlay.rotation.y = -0.08
+    inlay.add(this.box(0.45, 0.06, 0.54, 0, 0, 0, this.sandstoneLight, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, -0.2, this.gold, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, 0.0, this.gold, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, 0.2, this.gold, false, false))
+    inlay.visible = false
+    this.missingRecordInlay = inlay
+    this.scene.add(inlay)
+
+    const restoreLight = new THREE.PointLight('#ffd478', 0, 4.5, 2)
+    restoreLight.position.set(-0.28, 3.55, -1.32)
+    restoreLight.castShadow = false
+    this.missingRecordLight = restoreLight
+    this.scene.add(restoreLight)
+
     this.addCollider(0, -1.2, 3.08, 2.75)
   }
 
@@ -1643,6 +1793,87 @@ export class ArchiveScene {
       gate.add(this.box(7.8, 1.35, 1.15, 0, 7.0, 0, this.sandstone, true, true))
       gate.add(this.box(5.7, 0.16, 0.24, 0, 6.24, 0.56, this.gold, false, false))
       if (i === 0) {
+        const goldAccent = new THREE.MeshStandardMaterial({
+          color: '#d9a44c',
+          roughness: 0.36,
+          metalness: 0.78,
+          emissive: '#f5b842',
+          emissiveIntensity: 0.05,
+        })
+        const turqAccent = new THREE.MeshStandardMaterial({
+          color: '#1b8a8f',
+          roughness: 0.28,
+          metalness: 0.24,
+          emissive: '#22e3dc',
+          emissiveIntensity: 0.04,
+        })
+        this.landGateGoldAccent = goldAccent
+        this.landGateTurquoiseAccent = turqAccent
+
+        // Egyptian illuminated inlays around the LAND jambs, lintel winged sun disc, and threshold sill.
+        gate.add(this.box(3.52, 0.06, 1.55, 0, -0.02, -0.78, this.sandstoneDark, false, true))
+        gate.add(this.box(3.38, 0.025, 0.12, 0, 0.015, -0.35, turqAccent, false, false))
+        for (const side of [-1, 1]) {
+          gate.add(this.box(0.14, 5.6, 0.06, side * 2.18, 3.15, 0.57, goldAccent, false, false))
+          gate.add(this.box(0.06, 5.4, 0.07, side * 2.18, 3.15, 0.59, turqAccent, false, false))
+          for (let row = 0; row < 4; row += 1) {
+            const glyph = this.makeGatewayAccentGlyph(glyphs[(row * 2 + (side > 0 ? 1 : 0)) % glyphs.length], goldAccent, turqAccent)
+            glyph.position.set(side * 2.75, 1.45 + row * 1.32, 0.59)
+            gate.add(glyph)
+          }
+        }
+        // Winged solar disc frieze above the LAND lintel band.
+        const sunRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 24), goldAccent)
+        sunRing.position.set(0, 6.95, 0.6)
+        const sunCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 20), turqAccent)
+        sunCore.rotation.x = Math.PI / 2
+        sunCore.position.set(0, 6.95, 0.61)
+        gate.add(sunRing, sunCore)
+        for (const side of [-1, 1]) {
+          for (let w = 0; w < 3; w += 1) {
+            const wing = this.box(0.68 - w * 0.12, 0.1, 0.06, side * (0.95 + w * 0.58), 7.05 - w * 0.14, 0.59, w === 1 ? turqAccent : goldAccent, false, false)
+            wing.rotation.z = -side * (0.14 + w * 0.06)
+            gate.add(wing)
+          }
+        }
+
+        // Recessed stone passage frame + deep backdrop + animated luminous turquoise-gold portal surface.
+        gate.add(this.box(0.18, 6.45, 1.15, -1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+        gate.add(this.box(0.18, 6.45, 1.15, 1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+        gate.add(this.box(3.7, 0.25, 1.15, 0, 6.42, -1.12, this.sandstoneDark, false, true))
+
+        const portalGroup = new THREE.Group()
+        portalGroup.name = 'LAND gateway portal'
+        portalGroup.visible = false
+        const backdrop = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.56, 6.45),
+          new THREE.MeshBasicMaterial({ color: '#031319', side: THREE.DoubleSide }),
+        )
+        backdrop.position.set(0, 3.16, -1.56)
+        portalGroup.add(backdrop)
+
+        const portalMat = makeLandPortalShaderMaterial()
+        this.landPortalMaterial = portalMat
+        const portalSurface = new THREE.Mesh(new THREE.PlaneGeometry(3.38, 6.28, 12, 20), portalMat)
+        portalSurface.name = 'LAND gateway portal surface'
+        portalSurface.position.set(0, 3.12, -0.94)
+        portalGroup.add(portalSurface)
+
+        const motesMat = makeLandPortalMotesMaterial()
+        this.landPortalMotesMaterial = motesMat
+        const motes = new THREE.Points(makeLandPortalMotesGeometry(28), motesMat)
+        motes.name = 'LAND gateway portal motes'
+        motes.position.set(0, 3.12, -0.82)
+        portalGroup.add(motes)
+
+        const portalLight = new THREE.PointLight('#3ae3dc', 0, 12, 2)
+        portalLight.position.set(0, 3.1, 0.7)
+        portalLight.castShadow = false
+        this.landPortalLight = portalLight
+        portalGroup.add(portalLight)
+        gate.add(portalGroup)
+        this.landPortalGroup = portalGroup
+
         const halfWidth = 3.125
         const leftDoor = new THREE.Group()
         leftDoor.name = 'LAND gateway left door hinge'
@@ -1662,7 +1893,7 @@ export class ArchiveScene {
         rightDoor.add(rightLeaf)
         this.landGatewayRightDoor = rightDoor
 
-        const emblem = this.makeGatewayEmblem(labels[i])
+        const emblem = this.makeGatewayEmblem(labels[i], goldAccent, turqAccent)
         emblem.position.set(halfWidth, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
@@ -1671,15 +1902,46 @@ export class ArchiveScene {
         gate.add(this.makeGatewayEmblem(labels[i]))
       }
       this.scene.add(i === 0 ? gate : mergeStaticGroup(gate))
-      const collider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
-      if (i === 0) this.landGatewayCollider = collider
+      if (i === 0) {
+        this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
+        this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
+        this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
+      } else {
+        this.addCollider(xs[i], -13.65, 3.9, 0.55)
+      }
     }
   }
 
-  private makeGatewayEmblem(kind: 'الأرض' | 'الاقتصاد' | 'المملكة'): THREE.Group {
+  private makeGatewayAccentGlyph(
+    kind: GlyphKind,
+    goldMat: THREE.Material,
+    accentMat: THREE.Material,
+  ): THREE.Group {
+    const g = new THREE.Group()
+    g.add(this.box(0.58, 0.58, 0.04, 0, 0, -0.01, this.sandstoneDark, false, false))
+    const glyph = this.makeGlyph(kind)
+    glyph.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) mesh.material = goldMat
+    })
+    glyph.scale.setScalar(0.85)
+    glyph.position.z = 0.02
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), accentMat)
+    gem.position.set(0, -0.34, 0.02)
+    g.add(glyph, gem)
+    return g
+  }
+
+  private makeGatewayEmblem(
+    kind: 'الأرض' | 'الاقتصاد' | 'المملكة',
+    goldAccent?: THREE.Material,
+    turqAccent?: THREE.Material,
+  ): THREE.Group {
     const emblem = new THREE.Group()
     emblem.position.set(0, 3.4, -0.43)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), this.vesselGold)
+    const ringMat = goldAccent ?? this.vesselGold
+    const highlightMat = turqAccent ?? this.gold
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), ringMat)
     emblem.add(ring)
     const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.04, 24), this.basalt)
     backDisc.rotation.x = Math.PI / 2
@@ -1688,13 +1950,13 @@ export class ArchiveScene {
 
     if (kind === 'الأرض') {
       // Land: horizon mound + solar disc + lotus shoots
-      emblem.add(this.box(0.84, 0.1, 0.07, 0, -0.22, 0.02, this.gold, false, false))
-      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18), this.vesselGold)
+      emblem.add(this.box(0.84, 0.1, 0.07, 0, -0.22, 0.02, ringMat, false, false))
+      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18), highlightMat)
       sun.rotation.x = Math.PI / 2
       sun.position.set(0, 0.08, 0.03)
       emblem.add(sun)
       for (const s of [-1, 0, 1]) {
-        const stem = this.box(0.055, 0.36, 0.06, s * 0.22, -0.02, 0.02, this.gold, false, false)
+        const stem = this.box(0.055, 0.36, 0.06, s * 0.22, -0.02, 0.02, ringMat, false, false)
         stem.rotation.z = -s * 0.28
         emblem.add(stem)
       }
@@ -2994,6 +3256,156 @@ function makeRisingEmbersMaterial(torchSeed: number): THREE.ShaderMaterial {
         float fade = smoothstep(0.0, 0.12, vLife) * smoothstep(1.0, 0.55, vLife);
         vec3 col = mix(vec3(1.0, 0.88, 0.42), vec3(0.95, 0.28, 0.02), smoothstep(0.15, 0.85, vLife));
         gl_FragColor = vec4(col, radial * fade * 0.9);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+}
+
+function makeLandPortalShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uActivation: { value: 0 },
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uActivation;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float edgeMask = smoothstep(0.0, 0.18, uv.x) * smoothstep(1.0, 0.82, uv.x)
+                       * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.86, uv.y);
+        float ripple = sin(uv.y * 12.0 - uTime * 2.6) * cos(uv.x * 9.0 + uTime * 1.9);
+        pos.z += ripple * 0.045 * edgeMask * uActivation;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uActivation;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      void main() {
+        if (uActivation <= 0.002) discard;
+
+        vec2 p = vUv * 2.0 - 1.0;
+        vec2 ap = vec2(p.x * 0.72, p.y);
+        float r = length(ap);
+        float angle = atan(ap.y, ap.x);
+
+        float swirl = angle + (1.45 - r) * 2.6 - uTime * 0.85;
+        vec2 flowUv = vec2(cos(swirl) * r * 2.4, sin(swirl) * r * 2.4) + vec2(0.0, -uTime * 0.35);
+        float n1 = noise2(flowUv * 1.9 + vec2(uTime * 0.25, -uTime * 0.3));
+        float n2 = noise2(flowUv * 3.8 - vec2(uTime * 0.42, uTime * 0.22));
+        float energy = clamp(n1 * 0.62 + n2 * 0.38, 0.0, 1.0);
+
+        float rippleWave = 0.5 + 0.5 * sin(r * 16.0 - uTime * 3.2 + n1 * 2.6);
+        float innerDepth = smoothstep(1.05, 0.05, r);
+        float coreHorizon = smoothstep(0.62, 0.0, length(vec2(ap.x * 0.9, ap.y + 0.06)));
+
+        vec3 deepTeal = vec3(0.02, 0.16, 0.22);
+        vec3 turquoise = vec3(0.07, 0.68, 0.72);
+        vec3 azureGlow = vec3(0.28, 0.88, 0.96);
+        vec3 goldAccent = vec3(0.96, 0.76, 0.32);
+
+        vec3 col = mix(deepTeal, turquoise, smoothstep(0.2, 0.85, energy * 0.75 + innerDepth * 0.38));
+        col = mix(col, azureGlow, smoothstep(0.55, 0.98, rippleWave * 0.55 + energy * 0.55) * innerDepth);
+
+        float ring1 = smoothstep(0.022, 0.0, abs(r - 0.54 + 0.015 * sin(angle * 4.0 + uTime * 1.4)));
+        float ring2 = smoothstep(0.016, 0.0, abs(r - 0.31 - 0.012 * cos(angle * 6.0 - uTime * 1.8)));
+        float rays = pow(max(0.0, cos(angle * 12.0 + uTime * 0.45)), 12.0) * smoothstep(0.22, 0.46, r) * smoothstep(0.75, 0.42, r);
+        float goldMask = clamp(ring1 * 0.65 + ring2 * 0.75 + rays * 0.55 + coreHorizon * 0.32 * energy, 0.0, 1.0);
+        col = mix(col, goldAccent, goldMask * 0.68);
+        col += goldAccent * (coreHorizon * 0.24 * uActivation);
+
+        float frameX = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
+        float frameY = smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
+        float reveal = smoothstep(r * 0.88, r * 0.88 + 0.28, uActivation * 1.32);
+        float alpha = frameX * frameY * reveal * clamp(0.68 + 0.32 * energy + goldMask * 0.25, 0.0, 0.96);
+        if (alpha < 0.005) discard;
+
+        gl_FragColor = vec4(col * (0.65 + 0.65 * uActivation), alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+}
+
+function makeLandPortalMotesGeometry(count: number): THREE.BufferGeometry {
+  const positions = new Float32Array(count * 3)
+  const seeds = new Float32Array(count)
+  for (let i = 0; i < count; i += 1) {
+    seeds[i] = (i + 0.27) / count
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+  return geometry
+}
+
+function makeLandPortalMotesMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uActivation: { value: 0 },
+    },
+    vertexShader: `
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uActivation;
+      varying float vLife;
+      varying float vGold;
+      void main() {
+        float life = fract(uTime * (0.18 + aSeed * 0.14) + aSeed * 3.7);
+        vLife = life;
+        vGold = step(0.68, fract(aSeed * 7.13));
+        float angle = uTime * (0.65 + aSeed * 0.5) + aSeed * 18.84;
+        float radiusX = (0.35 + 1.05 * fract(aSeed * 3.91)) * (1.0 - 0.18 * life);
+        vec3 pos = vec3(
+          cos(angle) * radiusX,
+          -2.4 + life * 4.9,
+          sin(angle) * 0.22 + 0.08
+        );
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = clamp((24.0 * uActivation * (1.0 - 0.35 * life)) / max(-mvPosition.z, 0.75), 1.5, 9.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uActivation;
+      varying float vLife;
+      varying float vGold;
+      void main() {
+        if (uActivation <= 0.02) discard;
+        float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+        if (d > 1.0) discard;
+        float radial = pow(1.0 - d, 2.0);
+        float fade = smoothstep(0.0, 0.18, vLife) * smoothstep(1.0, 0.62, vLife);
+        vec3 col = mix(vec3(0.28, 0.94, 0.96), vec3(0.98, 0.80, 0.36), vGold);
+        gl_FragColor = vec4(col, radial * fade * uActivation * 0.85);
       }
     `,
     transparent: true,

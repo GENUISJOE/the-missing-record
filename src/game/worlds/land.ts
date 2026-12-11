@@ -2,397 +2,749 @@ import * as THREE from 'three'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import type { BoxCollider } from '../archive/types'
-import { ExplorerController } from './explorer-controller'
+import type { ExplorerController } from './explorer-controller'
 import { LAND_EVIDENCE_ID } from './land-progress'
-import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
+import type { WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
+import { createLandMaterials, type LandMaterials } from './land/materials'
+import { buildTemples } from './land/temples'
+import { buildGizaAndMastabas } from './land/giza'
+import { buildAfterlifeSection, type AfterlifeRig } from './land/afterlife'
+import {
+  computeLandFloorHeight,
+  LAND_CLUES,
+  LAND_CLUE_IDS,
+  LAND_EVIDENCE_RECORD,
+  type FloorRegion,
+  type LandBuildContext,
+  type LandPlaque,
+} from './land/types'
 
-export const LAND_BOUNDS = { minX: -32, maxX: 32, minZ: -32, maxZ: 30 } as const
-export const LAND_CAMERA_BOUNDS = { minX: -35, maxX: 35, minZ: -35, maxZ: 33, minY: 0.65, maxY: 18 } as const
-export const LAND_SPAWN = { x: 0, y: 0, z: 14, yaw: Math.PI } as const
+export { LAND_EVIDENCE_ID } from './land-progress'
+export { LAND_CLUES, LAND_CLUE_IDS } from './land/types'
+export const LAND_EVIDENCE = LAND_EVIDENCE_RECORD
 
-export { LAND_EVIDENCE_ID }
-export const LAND_EVIDENCE: WorldEvidenceRecord = {
-  id: LAND_EVIDENCE_ID,
-  title: 'شظية ختم الأرض',
-  location: 'المسلة الشرقية',
-  description: 'تستقر شظية من اللازورد فوق قاعدة المسلة، وتحمل خطًا متخيّلًا يطابق كسر الختم في السجل الناقص.',
-  clue: 'يبدو أن الأرض ليست وجهة عابرة؛ فقد تُركت علامة متعمدة عند أول معبر.',
-  fictionalNote: 'قرينة تحقيق متخيّلة — تنتمي إلى عالم اللعبة وحده وليست أثرًا تاريخيًا حقيقيًا.',
-  discovery: {
-    explanation: 'تعثر على شظية لازورد عند المسلة الشرقية، تحمل خطًا صُمّم ليتطابق مع كسر الختم في سجل اللعبة. هذه القطعة والعلامة والارتباط بينهما عناصر سردية متخيّلة بالكامل، وليست أثرًا مكتشفًا أو شاهدًا على حدث تاريخي حقيقي.',
-    terms: [
-      { term: 'شظية ختم الأرض', definition: 'قطعة سردية متخيّلة صُنعت لتكون قرينة داخل عالم اللعبة.' },
-      { term: 'قرينة اللعبة', definition: 'عنصر يساعد على متابعة اللغز الخيالي، ولا يثبت واقعة تاريخية.' },
-    ],
-    significance: 'تساعد الشظية اللاعب على فهم أن فصل الأرض جزء من لغز اللعبة، مع التمييز بين القرائن الخيالية والآثار التاريخية الحقيقية.',
-    reference: 'مادة سردية أصلية داخل اللعبة؛ لا تستند هذه القطعة إلى مرجع أثري أو مدرسي بوصفها أثرًا حقيقيًا.',
-    fictionalNote: 'شظية اللازورد والختم والعلامة المقروءة عليها عناصر خيالية صُممت للعبة، ولا تمثل قطعة أثرية أو نقشًا تاريخيًا.',
-  },
-  archive: {
-    intro: 'تسجل هذه البطاقة قرينة قصصية من عالم اللعبة. لا تُقدَّم الشظية بوصفها مصدرًا تاريخيًا، ولا تُنسب إليها معلومات عن مصر القديمة أو عن قطعة أثرية حقيقية.',
-    sections: [
-      {
-        heading: 'وصف القرينة داخل اللعبة',
-        body: 'تظهر شظية لازورد فوق قاعدة المسلة الشرقية، وتحمل خطًا متخيّلًا يطابق كسرًا في السجل الناقص. وظيفتها السردية هي الإشارة إلى فصل الأرض وفتح مسار الاستكشاف فيه.',
-      },
-      {
-        heading: 'حدود الدليل والتمييز التاريخي',
-        body: 'المسلة في هذا الموضع والشظية والختم والعلامة عناصر خيالية. لا تثبت وجود أثر تاريخي، ولا يجوز استخدامها مصدرًا لمعلومة تاريخية خارج سياق اللعبة.',
-      },
-    ],
-    terms: [
-      { term: 'شظية ختم الأرض', definition: 'قرينة سردية متخيّلة مرتبطة بفصل الأرض في اللعبة.' },
-      { term: 'المسلة الشرقية', definition: 'معلم خيالي في بيئة اللعبة وموضع ظهور القرينة.' },
-    ],
-    significance: 'تخدم القطعة تقدم اللغز داخل اللعبة، وتوضح أهمية فصل القرائن التعليمية أو التاريخية الحقيقية عن العناصر المصممة للخيال.',
-    reference: 'لا يوجد مرجع أثري أو مدرسي لهذه القطعة؛ فهي عنصر خيالي صُمم للعبة.',
-    textbookFacts: 'لا تُنسب إلى هذه القطعة أي حقائق من كتاب مدرسي؛ جميع أوصافها تقتصر على عالم اللعبة.',
-    textbookLimitation: 'هذه ليست قطعة أثرية حقيقية ولا شاهدًا تاريخيًا، ولا ينبغي الاستشهاد بها خارج سياق اللعبة.',
-    fictionalElements: 'الشظية والختم والخط المنقوش والمسلة الشرقية وصلتها بالسجل الناقص وفصل الأرض كلها عناصر سردية متخيّلة.',
-  },
-  position: new THREE.Vector3(6.5, 0.95, -2),
+export const LAND_SPAWN = {
+  position: new THREE.Vector3(0, 0, 14),
+  yaw: Math.PI,
 }
+
+export const LAND_BOUNDS = { minX: -84, maxX: 106, minZ: -324, maxZ: 28 }
+export const LAND_CAMERA_BOUNDS = { minX: -88, maxX: 110, minZ: -328, maxZ: 32, minY: -8, maxY: 42 }
+
+export type LandZoneAmbience = 'temple' | 'desert' | 'interior' | 'reeds'
 
 export type LandWorldOptions = {
   initialCollected?: string[]
+  initialClues?: string[]
+  initialJudgmentPassed?: boolean
   onProgress?: (collected: string[]) => void
+  onStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean }) => void
 }
 
-export function advanceReturnGatewayRotation(current: number, dt: number): number {
-  return THREE.MathUtils.lerp(current, 1.35, 1 - Math.exp(-8 * dt))
-}
+const _targetBg = new THREE.Color()
+const _targetFog = new THREE.Color()
+const _targetSun = new THREE.Color()
+const _targetAmb = new THREE.Color()
+const _playerPos = new THREE.Vector3()
 
-export function createLandColliders(): BoxCollider[] {
-  const colliders: BoxCollider[] = []
-  const add = (x: number, z: number, hx: number, hz: number, rotationY = 0): void => {
-    colliders.push({ x, z, hx, hz, cos: Math.cos(rotationY), sin: Math.sin(rotationY), active: true })
-  }
-  for (const z of [-16, -7, 2, 11]) add(-10.1, z, 0.7, 2.6)
-  add(8, -2, 0.75, 0.45)
-  for (const [x, z] of [[-21, -3], [-18, -3], [-15, -3], [-21, 0], [-15, 0]] as const) add(x, z, 1.25, 0.65)
-  add(0, 9, 3.9, 0.65)
-  return colliders
-}
-
-export class LandWorld implements PlayableWorld {
-  readonly id = 'land' as const
+export class LandWorld {
   readonly scene = new THREE.Scene()
-  readonly camera: THREE.PerspectiveCamera
   readonly ready: Promise<void>
-  private readonly renderer: Renderer
-  private readonly input: Input
-  private readonly controller: ExplorerController
+
+  private readonly materials: LandMaterials
   private readonly colliders: BoxCollider[] = []
-  private readonly owned: THREE.Object3D[] = []
-  private readonly leftDoorPivot: THREE.Group
-  private readonly rightDoorPivot: THREE.Group
-  private readonly returnGlow: THREE.MeshStandardMaterial
+  private readonly floorRegions: FloorRegion[] = []
+  private readonly plaques: LandPlaque[] = []
+  private readonly geometries: THREE.BufferGeometry[] = []
+  private readonly disposables: Array<{ dispose: () => void }> = []
+
+  private readonly collected: Set<string>
+  private readonly cluesFound: Set<string>
+  private judgmentPassed: boolean
+  private missionActive: boolean
+
+  private readonly sunLight: THREE.DirectionalLight
+  private readonly ambientLight: THREE.HemisphereLight
+  private readonly interiorLight: THREE.PointLight
+  private readonly fog: THREE.FogExp2
+
+  private readonly returnDoorLeft: THREE.Mesh
+  private readonly returnDoorRight: THREE.Mesh
   private readonly returnGatewayCollider: BoxCollider
-  private readonly evidenceMarker: THREE.Group
-  private readonly collected = new Set<string>()
-  private readonly onProgress?: (collected: string[]) => void
-  private elapsed = 0
-  private returnDoorAngle = 0
-  private returnOpen = false
-  private disposed = false
+  private readonly returnPortalPos = new THREE.Vector3(0, 0, 21)
+
+  private readonly atenRayEmblems: THREE.Mesh[]
+  private readonly afterlife: AfterlifeRig
+
   private inputLocked = false
-  private returnGatewayCompletion?: () => void
+  private returnOpening?: { remaining: number; resolve: () => void }
+  private elapsed = 0
+  private returnPortalCooldown = 0
+  private lastAmbience: LandZoneAmbience = 'desert'
+  private readonly lastShadowAnchor = new THREE.Vector3(Number.NaN, 0, Number.NaN)
 
-  constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: LandWorldOptions = {}) {
-    this.renderer = renderer
-    this.controller = controller
-    this.input = input
-    this.onProgress = options.onProgress
-    for (const id of options.initialCollected ?? []) {
-      if (id === LAND_EVIDENCE_ID) this.collected.add(id)
+  constructor(
+    private readonly renderer: Renderer,
+    private readonly controller: ExplorerController,
+    private readonly input: Input,
+    private readonly options: LandWorldOptions = {},
+  ) {
+    this.collected = new Set((options.initialCollected ?? []).filter(id => id === LAND_EVIDENCE_ID))
+    const validClues = new Set<string>(LAND_CLUE_IDS)
+    this.cluesFound = new Set((options.initialClues ?? []).filter(id => validClues.has(id)))
+    this.judgmentPassed = Boolean(options.initialJudgmentPassed || this.collected.has(LAND_EVIDENCE_ID))
+    this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID)
+
+    this.scene.background = new THREE.Color('#c79f6f')
+    this.fog = new THREE.FogExp2('#c79f6f', 0.0038)
+    this.scene.fog = this.fog
+
+    this.materials = createLandMaterials(renderer.shadowMapSize >= 1024 ? 4 : 2)
+
+    // Lighting budget: max 1 shadow-casting directional light + 1 hemisphere + 1 interior player fill light
+    this.ambientLight = new THREE.HemisphereLight('#fff2d4', '#8e6943', 0.85)
+    this.scene.add(this.ambientLight)
+
+    this.sunLight = new THREE.DirectionalLight('#ffdfb0', 1.85)
+    this.sunLight.position.set(42, 74, 38)
+    this.sunLight.castShadow = true
+    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, renderer.shadowMapSize))
+    this.sunLight.shadow.camera.near = 4
+    this.sunLight.shadow.camera.far = 260
+    const sBounds = 110
+    this.sunLight.shadow.camera.left = -sBounds
+    this.sunLight.shadow.camera.right = sBounds
+    this.sunLight.shadow.camera.top = sBounds
+    this.sunLight.shadow.camera.bottom = -sBounds
+    this.sunLight.shadow.bias = -0.0005
+    this.scene.add(this.sunLight)
+    this.scene.add(this.sunLight.target)
+
+    this.interiorLight = new THREE.PointLight('#ffdca3', 0.0, 14, 1.8)
+    this.scene.add(this.interiorLight)
+
+    const ctx: LandBuildContext = {
+      add: (obj, castShadow = true, receiveShadow = true) => {
+        obj.traverse(child => {
+          if ((child as THREE.Mesh).isMesh) {
+            const mesh = child as THREE.Mesh
+            mesh.castShadow = castShadow
+            mesh.receiveShadow = receiveShadow
+          }
+        })
+        this.scene.add(obj)
+      },
+      addCollider: (x, z, hx, hz, opts) => {
+        const ry = opts?.rotationY ?? 0
+        const collider: BoxCollider = {
+          x,
+          z,
+          hx,
+          hz,
+          cos: Math.cos(ry),
+          sin: Math.sin(ry),
+          active: true,
+          minY: opts?.minY,
+          maxY: opts?.maxY,
+        }
+        this.colliders.push(collider)
+        return collider
+      },
+      addFloor: region => {
+        this.floorRegions.push(region)
+      },
+      addPlaque: plaque => {
+        this.plaques.push(plaque)
+      },
     }
-    this.camera = controller.camera
-    this.scene.background = new THREE.Color('#d79c63')
-    this.scene.fog = new THREE.Fog('#d79c63', 28, 120)
-    this.scene.add(new THREE.HemisphereLight('#ffe8be', '#6a3d26', 1.7))
 
-    const sun = new THREE.DirectionalLight('#fff0c2', 3.2)
-    sun.position.set(-28, 42, 18)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize)
-    sun.shadow.camera.left = -42
-    sun.shadow.camera.right = 42
-    sun.shadow.camera.top = 40
-    sun.shadow.camera.bottom = -38
-    sun.shadow.camera.far = 140
-    this.scene.add(sun, sun.target)
+    // 1. Desert valley base terrain, horizon cliffs, subtle route markers & stones
+    this.buildValleyTerrain(ctx)
 
-    this.buildTerrain()
-    this.buildRidges()
-    this.buildRiverbed()
-    this.buildEntryTerrace()
-    this.buildLandmarks()
-    this.evidenceMarker = this.buildEvidenceMarker()
-    const returnGateway = this.buildReturnGateway()
-    this.leftDoorPivot = returnGateway.leftDoorPivot
-    this.rightDoorPivot = returnGateway.rightDoorPivot
-    this.returnGlow = returnGateway.glow
-    this.colliders.push(...createLandColliders())
-    this.returnGatewayCollider = this.colliders.find(collider => collider.x === 0 && collider.z === 9)!
-    this.ready = Promise.resolve().then(() => {
-      this.controller.setPose(new THREE.Vector3(LAND_SPAWN.x, LAND_SPAWN.y, LAND_SPAWN.z), LAND_SPAWN.yaw)
-      this.controller.setCameraMode(this.controller.cameraMode)
-      this.renderer.invalidateShadows?.()
+    // 2. Return Gateway at south entrance (0, 0, 21)
+    const gate = this.buildReturnGateway(ctx)
+    this.returnDoorLeft = gate.left
+    this.returnDoorRight = gate.right
+    this.returnGatewayCollider = gate.collider
+
+    // 3. Traditional Egyptian Temple + Small Aten Temple
+    const temples = buildTemples(ctx, this.materials)
+    this.atenRayEmblems = temples.atenRayEmblems
+
+    // 4. Giza Pyramids (Khufu, Khafre, Menkaure) & 3 Aligned Mastabas
+    buildGizaAndMastabas(ctx, this.materials)
+
+    // 5. Judgment Hall & Field of Reeds
+    this.afterlife = buildAfterlifeSection(ctx, this.materials)
+    this.afterlife.setJudgmentSolved(this.judgmentPassed)
+    for (const id of LAND_CLUE_IDS) {
+      this.afterlife.setClueCollected(id, this.cluesFound.has(id))
+    }
+    this.afterlife.setPapyrusCollected(this.collected.has(LAND_EVIDENCE_ID), false)
+    this.afterlife.setReturnRouteActive(this.collected.has(LAND_EVIDENCE_ID))
+
+    this.scene.traverse(obj => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const geom = (obj as THREE.Mesh).geometry
+        if (geom && !this.geometries.includes(geom)) this.geometries.push(geom)
+      }
     })
+
+    this.ready = Promise.resolve()
+  }
+
+  private buildValleyTerrain(ctx: LandBuildContext): void {
+    const valley = new THREE.Group()
+    valley.name = 'Desert Valley Floor & Route'
+
+    // Main desert floor covering (x: -95..118, z: -242..34)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(220, 286), this.materials.sandDesert)
+    floor.rotation.x = -Math.PI / 2
+    floor.position.set(12, -0.02, -104)
+    floor.receiveShadow = true
+    valley.add(floor)
+
+    // Compressed desert main paths (visual continuity without glowing markers)
+    const addPath = (x: number, z: number, w: number, d: number, rotY = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), this.materials.sandPath)
+      m.position.set(x, 0, z)
+      m.rotation.y = rotY
+      m.receiveShadow = true
+      valley.add(m)
+    }
+
+    addPath(0, 6.5, 5.8, 25)           // Entrance -> Traditional Temple
+    addPath(21.5, -18.5, 19, 4.8, 0.35) // Courtyard east exit -> Aten Temple west entrance
+    addPath(28, -52, 5.8, 22, -0.45)  // Road from temples back north toward desert valley
+    addPath(0, -110, 6.4, 128)         // Central desert vista road toward Judgment Hall (clear sightlines!)
+    addPath(-18, -148, 24, 4.4)        // Side spur to Khufu & Khafre northern entrances
+    addPath(38, -104, 24, 4.2)         // Side spur east to Mastabas
+
+    // Subtle stone route cairns (non-glowing natural carved sandstone markers)
+    const cairnCoords: Array<[number, number]> = [
+      [-3.5, 9], [3.5, 9],
+      [15, -16], [26, -21],
+      [88, -28], [62, -62],
+      [-6, -72], [6, -72],
+      [-6, -184], [6, -184],
+      [42, -101], [20, -166],
+    ]
+    const cairnBaseGeo = new THREE.BoxGeometry(0.65, 0.85, 0.65)
+    const cairnTopGeo = new THREE.ConeGeometry(0.42, 0.42, 4)
+    const cairnBase = new THREE.InstancedMesh(cairnBaseGeo, this.materials.sandstoneDark, cairnCoords.length)
+    const cairnTop = new THREE.InstancedMesh(cairnTopGeo, this.materials.sandstoneLight, cairnCoords.length)
+    const dummy = new THREE.Object3D()
+    cairnCoords.forEach(([cx, cz], idx) => {
+      dummy.position.set(cx, 0.42, cz)
+      dummy.rotation.set(0, idx * 0.4, 0)
+      dummy.updateMatrix()
+      cairnBase.setMatrixAt(idx, dummy.matrix)
+      dummy.position.set(cx, 1.05, cz)
+      dummy.rotation.set(0, Math.PI / 4 + idx * 0.4, 0)
+      dummy.updateMatrix()
+      cairnTop.setMatrixAt(idx, dummy.matrix)
+      ctx.addCollider(cx, cz, 0.36, 0.36)
+    })
+    cairnBase.instanceMatrix.needsUpdate = true
+    cairnTop.instanceMatrix.needsUpdate = true
+    valley.add(cairnBase, cairnTop)
+
+    // Horizon desert boulders (Instanced)
+    const rockPos: Array<[number, number, number]> = []
+    for (let i = 0; i < 48; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1
+      const rx = side * (48 + ((i * 19) % 36))
+      const rz = 20 - ((i * 13.7) % 245)
+      if (Math.abs(rx - 54) < 16 && rz > -150 && rz < -92) continue
+      if (rx > 24 && rz > -48 && rz < -6) continue
+      rockPos.push([rx, rz, 0.8 + (i % 4) * 0.55])
+    }
+    const rockInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.1, 0), this.materials.sandstoneDark, rockPos.length)
+    rockPos.forEach(([rx, rz, s], idx) => {
+      dummy.position.set(rx, s * 0.4, rz)
+      dummy.rotation.set(idx * 0.3, idx * 0.8, 0)
+      dummy.scale.set(s * 1.4, s * 0.75, s)
+      dummy.updateMatrix()
+      rockInst.setMatrixAt(idx, dummy.matrix)
+    })
+    rockInst.instanceMatrix.needsUpdate = true
+    valley.add(rockInst)
+
+    // Valley perimeter ridge walls (invisible player boundary backup + low rocky mesa frame)
+    const addRim = (x: number, z: number, w: number, d: number, h = 10) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.materials.sandstoneDark)
+      m.position.set(x, h * 0.5 - 0.5, z)
+      valley.add(m)
+      ctx.addCollider(x, z, w * 0.5, d * 0.5)
+    }
+    addRim(-88, -148, 6, 360, 14)
+    addRim(112, -148, 6, 360, 14)
+    addRim(12, 31, 206, 5, 8)
+
+    ctx.add(valley, false, true)
+  }
+
+  private buildReturnGateway(ctx: LandBuildContext): {
+    left: THREE.Mesh
+    right: THREE.Mesh
+    collider: BoxCollider
+  } {
+    const gw = new THREE.Group()
+    gw.position.copy(this.returnPortalPos)
+    const pillar = (x: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.2, 1.5), this.materials.sandstone)
+      m.position.set(x, 3.1, 0)
+      gw.add(m)
+    }
+    pillar(-2.6)
+    pillar(2.6)
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.4, 1.7), this.materials.sandstoneLight)
+    lintel.position.set(0, 6.6, 0)
+    gw.add(lintel)
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.5, 1.9), this.materials.gold)
+    cornice.position.set(0, 7.5, 0)
+    gw.add(cornice)
+
+    const doorGeo = new THREE.BoxGeometry(1.9, 5.4, 0.42)
+    const left = new THREE.Mesh(doorGeo, this.materials.bronze)
+    left.position.set(-0.98, 2.7, 0)
+    const right = new THREE.Mesh(doorGeo, this.materials.bronze)
+    right.position.set(0.98, 2.7, 0)
+    gw.add(left, right)
+
+    ctx.add(gw, true, true)
+    ctx.addCollider(this.returnPortalPos.x - 2.6, this.returnPortalPos.z, 0.85, 0.8)
+    ctx.addCollider(this.returnPortalPos.x + 2.6, this.returnPortalPos.z, 0.85, 0.8)
+    const collider = ctx.addCollider(this.returnPortalPos.x, this.returnPortalPos.z, 2.0, 0.55)
+    return { left, right, collider }
+  }
+
+  getSpawn(): { position: THREE.Vector3; yaw: number } {
+    return { position: LAND_SPAWN.position.clone(), yaw: LAND_SPAWN.yaw }
+  }
+
+  getCollisionContext(): WorldCollisionContext {
+    return {
+      colliders: this.colliders,
+      bounds: LAND_BOUNDS,
+      cameraBounds: LAND_CAMERA_BOUNDS,
+      getFloorHeight: (x, z, currentY) => computeLandFloorHeight(this.floorRegions, x, z, currentY),
+    }
+  }
+
+  attachPlayer(): void {
+    this.controller.attachTo(this.scene)
+    this.lastShadowAnchor.set(Number.NaN, 0, Number.NaN)
+    this.renderer.invalidateShadows?.()
+  }
+
+  detachPlayer(): void {
+    this.controller.detach()
   }
 
   setInputLocked(locked: boolean): void {
     this.inputLocked = locked
-    this.controller.setInputLocked(locked)
   }
 
-  getCollisionContext(): WorldCollisionContext {
-    return { colliders: this.colliders, bounds: LAND_BOUNDS, cameraBounds: LAND_CAMERA_BOUNDS }
-  }
-
-  waitForReturnGatewayOpen(): Promise<void> {
-    if (this.returnGatewayCollider.active === false) return Promise.resolve()
-    return new Promise(resolve => { this.returnGatewayCompletion = resolve })
-  }
-
-  getSpawn(): { position: THREE.Vector3; yaw: number } {
-    return { position: new THREE.Vector3(LAND_SPAWN.x, LAND_SPAWN.y, LAND_SPAWN.z), yaw: LAND_SPAWN.yaw }
-  }
-
-  attachPlayer(): void { this.controller.attachTo(this.scene) }
-  detachPlayer(): void { this.controller.detach() }
-
-  step(dt: number): void {
-    if (this.disposed) return
-    this.elapsed += dt
-    this.controller.step(dt, this.getCollisionContext())
-    if (!this.returnOpen) {
-      this.returnGlow.emissiveIntensity = 1.2 + Math.sin(this.elapsed * 3) * 0.15
+  refreshQualitySettings(): void {
+    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose()
+      this.sunLight.shadow.map = null
     }
-    this.evidenceMarker.rotation.y = this.elapsed * 0.55
-    this.evidenceMarker.visible = !this.collected.has(LAND_EVIDENCE_ID)
-    if (this.returnOpen && this.returnGatewayCollider.active !== false) {
-      const opening = advanceReturnGatewayRotation(this.returnDoorAngle, dt)
-      this.returnDoorAngle = opening
-      this.leftDoorPivot.rotation.y = -opening
-      this.rightDoorPivot.rotation.y = opening
-      if (Math.abs(opening - 1.35) <= 0.01) {
-        this.returnDoorAngle = 1.35
-        this.leftDoorPivot.rotation.y = -1.35
-        this.rightDoorPivot.rotation.y = 1.35
-        this.returnGatewayCollider.active = false
-        this.returnGatewayCompletion?.()
-        this.returnGatewayCompletion = undefined
+    this.renderer.invalidateShadows?.()
+  }
+
+  getAudioZone(): LandZoneAmbience {
+    return this.lastAmbience
+  }
+
+  private computeZoneInfo(pos: THREE.Vector3): {
+    label: string
+    ambience: LandZoneAmbience
+    interior: boolean
+  } {
+    const x = pos.x
+    const y = pos.y
+    const z = pos.z
+
+    // Interior checks
+    if (z <= -301.8 && x >= 12.8 && x <= 23.2) {
+      return { label: 'حجرة البردية المخفية · حقل القصب', ambience: 'interior', interior: true }
+    }
+    if (x >= 47 && x <= 61 && z <= -97 && z >= -112 && y < -0.5) {
+      return { label: 'المصطبة الأولى · حجرة الدفن السفلية', ambience: 'interior', interior: true }
+    }
+    if (x >= 47 && x <= 61 && z <= -97 && z >= -112 && x > 50) {
+      return { label: 'المصطبة الأولى · مقصورة القرابين', ambience: 'interior', interior: true }
+    }
+    if (Math.abs(x + 30) <= 18 && z <= -102 && z >= -141) {
+      return { label: 'داخل هرم خوفو الأكبر', ambience: 'interior', interior: true }
+    }
+    if (Math.abs(x - 24) <= 16 && z <= -127 && z >= -161) {
+      return { label: 'داخل هرم خفرع', ambience: 'interior', interior: true }
+    }
+
+    if (z < -236) {
+      const shallow = this.afterlife.isShallowWater(x, z, y)
+      return {
+        label: shallow ? 'حقل القصب (يارو) · مياه ضحلة' : 'حقل القصب (يارو)',
+        ambience: 'reeds',
+        interior: false,
       }
     }
+    if (z <= -190 && z >= -236 && Math.abs(x) <= 15) {
+      return { label: 'قاعة الحساب وميزان ماعت', ambience: 'temple', interior: false }
+    }
+    if (x >= 28 && x <= 86 && z <= -8 && z >= -46) {
+      return { label: 'معبد آتون الصغير (أخيتاتون)', ambience: 'temple', interior: false }
+    }
+    if (Math.abs(x) <= 14 && z <= -5 && z >= -55) {
+      if (z < -42) return { label: 'المعبد المصري التقليدي · قدس الأقداس (أوزوريس)', ambience: 'temple', interior: false }
+      if (z < -22) return { label: 'المعبد المصري التقليدي · بهو الأعمدة والمقاصير', ambience: 'temple', interior: false }
+      return { label: 'المعبد المصري التقليدي · الصرح والفناء المكشوف', ambience: 'temple', interior: false }
+    }
+    if (z <= -80 && z >= -189) {
+      if (x > 38) return { label: 'جبّانة المصاطب الشرقية', ambience: 'desert', interior: false }
+      return { label: 'هضبة أهرامات الجيزة', ambience: 'desert', interior: false }
+    }
+    return { label: 'وادي الأرض · طريق المعابد', ambience: 'desert', interior: false }
   }
 
-  render(): void { this.renderer.render(this.scene, this.camera) }
+  private getNearbyClue(): WorldEvidenceRecord | undefined {
+    const pos = this.controller.player.position
+    for (const clue of LAND_CLUES) {
+      if (Math.hypot(pos.x - clue.position.x, pos.z - clue.position.z) <= 3.0) {
+        return clue
+      }
+    }
+    return undefined
+  }
+
+  private getNearbyPapyrus(): WorldEvidenceRecord | undefined {
+    const pos = this.controller.player.position
+    if (this.collected.has(LAND_EVIDENCE_ID)) return undefined
+    if (Math.hypot(pos.x - LAND_EVIDENCE_RECORD.position.x, pos.z - LAND_EVIDENCE_RECORD.position.z) <= 3.1 && Math.abs(pos.y - 0.2) < 1.8) {
+      return LAND_EVIDENCE_RECORD
+    }
+    return undefined
+  }
+
+  private getNearbyPlaque(): LandPlaque | undefined {
+    const pos = this.controller.player.position
+    let best: LandPlaque | undefined
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const plaque of this.plaques) {
+      const d = Math.hypot(pos.x - plaque.position.x, pos.z - plaque.position.z)
+      const dy = Math.abs(pos.y - plaque.position.y)
+      const limit = plaque.radius ?? 3.1
+      if (d <= limit && dy <= 2.4 && d < bestDist) {
+        best = plaque
+        bestDist = d
+      }
+    }
+    return best
+  }
+
+  private isNearScale(): boolean {
+    if (this.judgmentPassed) return false
+    const sp = this.afterlife.getScalePosition()
+    const pos = this.controller.player.position
+    return Math.hypot(pos.x - sp.x, pos.z - sp.z) <= 3.7 && Math.abs(pos.y - sp.y) < 1.8
+  }
+
+  private isNearReturnRoute(): boolean {
+    if (!this.collected.has(LAND_EVIDENCE_ID)) return false
+    const rp = this.afterlife.getReturnRoutePosition()
+    const pos = this.controller.player.position
+    return Math.hypot(pos.x - rp.x, pos.z - rp.z) <= 3.0
+  }
+
+  private isNearReturnGateway(): boolean {
+    const pos = this.controller.player.position
+    return Math.hypot(pos.x - this.returnPortalPos.x, pos.z - (this.returnPortalPos.z - 1.4)) <= 3.4
+  }
 
   getHudState(): WorldHudState {
-    const p = this.controller.player.position
-    const collected = [...this.collected]
+    const pos = this.controller.player.position
+    const zone = this.computeZoneInfo(pos)
+    const nearbyPapyrus = this.getNearbyPapyrus()
+    const nearbyClue = this.getNearbyClue()
+    const nearbyEvidence = nearbyPapyrus ?? nearbyClue
+    const nearbyPlaque = nearbyEvidence || this.isNearScale() || this.isNearReturnRoute() ? undefined : this.getNearbyPlaque()
+
+    const nearbyGateway = !nearbyEvidence && !this.isNearScale()
+      ? (this.isNearReturnRoute()
+        ? 'طريق العودة المباشر إلى مدخل الأرض'
+        : this.isNearReturnGateway()
+          ? 'العودة إلى الأرشيف'
+          : undefined)
+      : undefined
+
+    let objective: string
+    if (this.collected.has(LAND_EVIDENCE_ID)) {
+      objective = 'عُثر على البردية المفقودة! اسلك طريق العودة المباشر وعد عبر البوابة إلى قاعة الأرشيف.'
+    } else if (this.missionActive) {
+      objective = `مهمة حقل القصب: تتبّع الأدلة الثلاثة (${this.cluesFound.size} / 3) واكتشف المخبأ المخفي للعثور على البردية المفقودة.`
+    } else if (this.judgmentPassed) {
+      objective = 'استكشف حقل القصب وافحص الحجر المنقوش الأول عند الجسر الغربي لبدء البحث.'
+    } else {
+      objective = 'استكشف المعابد وأهرامات الجيزة والمصاطب وصولًا إلى قاعة الحساب وميزان ماعت شمالًا.'
+    }
+
+    const notebookEntries: WorldEvidenceRecord[] = []
+    for (const c of LAND_CLUES) {
+      if (this.cluesFound.has(c.id)) notebookEntries.push(c)
+    }
+    if (this.collected.has(LAND_EVIDENCE_ID)) {
+      notebookEntries.push(LAND_EVIDENCE_RECORD)
+    }
+
     return {
       world: 'land',
       identity: 'الأرض / THE LAND',
-      objective: this.collected.has(LAND_EVIDENCE_ID)
-        ? 'اكتملت قرينة الأرض. عد إلى بوابة العودة وافتح طريق الأرشيف.'
-        : 'اعثر على شظية ختم الأرض عند المسلة الشرقية لتثبيت أول قرينة.',
-      zone: p.z > 7 ? 'بوابة العودة إلى قاعة الأرشيف' : p.z < -8 ? 'حافة الوادي الجاف' : p.x < -8 ? 'خرائب الطين والحدود' : p.x > 8 ? 'ممر الأراضي المزروعة' : 'مصطبة الأرض الأولى',
-      nearbyEvidence: this.getNearbyEvidence(),
-      nearbyGateway: this.isNearReturn() ? 'العودة إلى الأرشيف' : undefined,
-      progress: collected.length,
+      objective,
+      zone: zone.label,
+      nearbyEvidence,
+      nearbyInspectable: nearbyPlaque
+        ? {
+            id: nearbyPlaque.id,
+            title: nearbyPlaque.title,
+          }
+        : undefined,
+      nearbyGateway: !nearbyEvidence && !nearbyPlaque && this.isNearScale()
+        ? 'ميزان ماعت — بدء محاكمة الميت'
+        : nearbyGateway,
+      progress: this.collected.size,
       total: 1,
-      collected,
+      collected: [...this.collected],
+      clues: [...this.cluesFound],
+      judgmentPassed: this.judgmentPassed,
+      missionActive: this.missionActive,
+      missionComplete: this.collected.has(LAND_EVIDENCE_ID),
+      notebookEntries,
+      shallowWater: zone.ambience === 'reeds' && this.afterlife.isShallowWater(pos.x, pos.z, pos.y),
       archiveControls: false,
     }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
-    if (this.inputLocked) return undefined
-    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
-    const nearbyEvidence = this.getNearbyEvidence()
-    if (nearbyEvidence) return { type: 'evidence', evidenceId: nearbyEvidence.id }
-    if (!this.isNearReturn()) return undefined
-    this.returnOpen = true
-    return { type: 'return-to-archive' }
+    if (this.inputLocked || this.returnOpening) return undefined
+    if (!this.input.consume('interact')) return undefined
+
+    const papyrus = this.getNearbyPapyrus()
+    if (papyrus) return { type: 'evidence', evidenceId: papyrus.id }
+
+    const clue = this.getNearbyClue()
+    if (clue) return { type: 'evidence', evidenceId: clue.id }
+
+    if (this.isNearScale()) return { type: 'judgment' }
+
+    if (this.isNearReturnRoute()) {
+      this.teleportToEntrance()
+      return undefined
+    }
+
+    const plaque = this.getNearbyPlaque()
+    if (plaque) {
+      return {
+        type: 'inspect',
+        title: plaque.title,
+        subtitle: plaque.subtitle,
+        location: plaque.location,
+        fact: plaque.fact,
+        reference: plaque.reference,
+      }
+    }
+
+    if (this.isNearReturnGateway()) return { type: 'return-to-archive' }
+    return undefined
+  }
+
+  private teleportToEntrance(): void {
+    this.returnPortalCooldown = 1.2
+    this.controller.setPose(new THREE.Vector3(0, 0, 17.2), 0)
   }
 
   getEvidence(id: string): WorldEvidenceRecord | undefined {
-    return id === LAND_EVIDENCE_ID ? LAND_EVIDENCE : undefined
+    if (id === LAND_EVIDENCE_ID) return LAND_EVIDENCE_RECORD
+    return LAND_CLUES.find(c => c.id === id)
   }
 
   isEvidenceCollected(id: string): boolean {
-    return this.collected.has(id)
+    if (id === LAND_EVIDENCE_ID) return this.collected.has(id)
+    return this.cluesFound.has(id)
   }
 
   collectEvidence(id: string): boolean {
-    const record = this.getEvidence(id)
-    if (!record || this.collected.has(id)) return false
-    this.collected.add(id)
-    this.onProgress?.([...this.collected])
+    if (id === LAND_EVIDENCE_ID) {
+      if (this.collected.has(id)) return false
+      this.collected.add(id)
+      this.missionActive = true
+      this.afterlife.setPapyrusCollected(true, true)
+      this.afterlife.setReturnRouteActive(true)
+      this.options.onProgress?.([...this.collected])
+      this.emitStateChange()
+      return true
+    }
+
+    const clue = LAND_CLUES.find(c => c.id === id)
+    if (!clue) return false
+    if (this.cluesFound.has(id)) return false
+    this.cluesFound.add(id)
+    this.missionActive = true
+    this.afterlife.setClueCollected(id, true)
+    this.emitStateChange()
     return true
   }
 
-  refreshQualitySettings(): void {
-    this.renderer.invalidateShadows?.()
+  applyJudgmentResult(passed: boolean): void {
+    if (!passed || this.judgmentPassed) return
+    this.judgmentPassed = true
+    this.afterlife.setJudgmentSolved(true)
+    this.emitStateChange()
+  }
+
+  private emitStateChange(): void {
+    this.options.onStateChange?.({
+      collected: [...this.collected],
+      clues: [...this.cluesFound],
+      judgmentPassed: this.judgmentPassed,
+    })
+  }
+
+  waitForReturnGatewayOpen(): Promise<void> {
+    if (this.returnOpening) return new Promise(resolve => {
+      const prev = this.returnOpening!.resolve
+      this.returnOpening!.resolve = () => { prev(); resolve() }
+    })
+    return new Promise(resolve => {
+      this.returnOpening = { remaining: 0.65, resolve }
+    })
+  }
+
+  step(dt: number): void {
+    const safeDt = Math.min(dt, 0.05)
+    this.elapsed += safeDt
+    if (this.returnPortalCooldown > 0) this.returnPortalCooldown = Math.max(0, this.returnPortalCooldown - safeDt)
+
+    this.controller.step(safeDt, this.getCollisionContext())
+
+    // Seamless walk-through portal trigger on the separate Field of Reeds return route
+    const pos = this.controller.player.position
+    if (
+      !this.inputLocked
+      && this.returnPortalCooldown <= 0
+      && this.collected.has(LAND_EVIDENCE_ID)
+      && Math.hypot(pos.x - 28, pos.z + 296) <= 1.35
+    ) {
+      this.teleportToEntrance()
+    }
+
+    if (this.returnOpening) {
+      this.returnOpening.remaining = Math.max(0, this.returnOpening.remaining - safeDt)
+      const p = 1 - this.returnOpening.remaining / 0.65
+      this.returnDoorLeft.position.x = -0.98 - p * 1.4
+      this.returnDoorRight.position.x = 0.98 + p * 1.4
+      if (this.returnOpening.remaining <= 0) {
+        this.returnGatewayCollider.active = false
+        const done = this.returnOpening.resolve
+        this.returnOpening = undefined
+        done()
+      }
+    }
+
+    // Update water shimmer, Aten ray emblems, scale & Field of Reeds animations
+    this.materials.waterUniforms.uTime.value = this.elapsed
+    for (let i = 0; i < this.atenRayEmblems.length; i += 1) {
+      this.atenRayEmblems[i].position.y = 3.2 + Math.sin(this.elapsed * 1.5 + i * 0.4) * 0.05
+    }
+    this.afterlife.step(safeDt, this.elapsed)
+
+    // Gradual zone lighting & shadow follow (fixed time of day, atmosphere shifts smoothly)
+    _playerPos.copy(this.controller.player.position)
+    const zone = this.computeZoneInfo(_playerPos)
+    this.lastAmbience = zone.ambience
+
+    this.sunLight.target.position.set(_playerPos.x, 0, _playerPos.z)
+    this.sunLight.position.set(_playerPos.x + 42, 74, _playerPos.z + 38)
+    this.interiorLight.position.set(_playerPos.x, _playerPos.y + 1.9, _playerPos.z)
+    if (
+      Number.isNaN(this.lastShadowAnchor.x) ||
+      Math.hypot(_playerPos.x - this.lastShadowAnchor.x, _playerPos.z - this.lastShadowAnchor.z) >= 8
+    ) {
+      this.lastShadowAnchor.copy(_playerPos)
+      this.renderer.invalidateShadows?.()
+    }
+
+    let targetFogDensity = 0.0036
+    let targetSunInt = 1.85
+    let targetAmbInt = 0.85
+    let targetInteriorInt = 0
+
+    if (zone.interior) {
+      _targetBg.set('#2b2017')
+      _targetFog.set('#2b2017')
+      _targetSun.set('#ffc57e')
+      _targetAmb.set('#7a5b3c')
+      targetFogDensity = 0.011
+      targetSunInt = 0.48
+      targetAmbInt = 0.5
+      targetInteriorInt = 2.4
+    } else if (zone.ambience === 'reeds') {
+      _targetBg.set('#b7d49a')
+      _targetFog.set('#a8cc93')
+      _targetSun.set('#fff1c7')
+      _targetAmb.set('#e9f5d5')
+      targetFogDensity = 0.0038
+      targetSunInt = 1.9
+      targetAmbInt = 0.96
+    } else if (_playerPos.z <= -190 && _playerPos.z >= -236) {
+      _targetBg.set('#8f6e4e')
+      _targetFog.set('#7e5f44')
+      _targetSun.set('#ffd59a')
+      _targetAmb.set('#d9b68a')
+      targetFogDensity = 0.0062
+      targetSunInt = 1.25
+      targetAmbInt = 0.72
+    } else if (zone.ambience === 'temple') {
+      _targetBg.set('#d2ae7c')
+      _targetFog.set('#cfa977')
+      _targetSun.set('#ffe2b4')
+      _targetAmb.set('#fff0d1')
+      targetFogDensity = 0.004
+      targetSunInt = 1.75
+      targetAmbInt = 0.88
+    } else {
+      _targetBg.set('#d7b685')
+      _targetFog.set('#d2b07d')
+      _targetSun.set('#ffdfb0')
+      _targetAmb.set('#fff2d4')
+      targetFogDensity = 0.0031
+      targetSunInt = 1.92
+      targetAmbInt = 0.86
+    }
+
+    const lerpRate = Math.min(1, safeDt * 2.2)
+    ;(this.scene.background as THREE.Color).lerp(_targetBg, lerpRate)
+    this.fog.color.lerp(_targetFog, lerpRate)
+    this.fog.density = THREE.MathUtils.lerp(this.fog.density, targetFogDensity, lerpRate)
+    this.sunLight.color.lerp(_targetSun, lerpRate)
+    this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, targetSunInt, lerpRate)
+    this.ambientLight.color.lerp(_targetAmb, lerpRate)
+    this.ambientLight.intensity = THREE.MathUtils.lerp(this.ambientLight.intensity, targetAmbInt, lerpRate)
+    this.interiorLight.intensity = THREE.MathUtils.lerp(this.interiorLight.intensity, targetInteriorInt, lerpRate)
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.controller.camera)
   }
 
   dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    if (this.controller.player.parent === this.scene) this.controller.detach()
-    this.returnGatewayCollider.active = false
-    const geometries = new Set<THREE.BufferGeometry>()
-    const materials = new Set<THREE.Material>()
-    for (const root of this.owned) {
-      root.traverse(object => {
-        const mesh = object as THREE.Mesh
-        if (mesh.geometry) geometries.add(mesh.geometry)
-        const list = mesh.material ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) : []
-        for (const material of list) materials.add(material)
-      })
-    }
-    for (const root of this.owned) root.parent?.remove(root)
-    this.scene.clear()
-    this.owned.length = 0
-    this.colliders.length = 0
-    for (const geometry of geometries) geometry.dispose()
-    for (const material of materials) material.dispose()
-  }
-
-  private isNearReturn(): boolean {
-    const p = this.controller.player.position
-    return Math.hypot(p.x, p.z - 9) < 4.5
-  }
-
-  private getNearbyEvidence(): WorldEvidenceRecord | undefined {
-    if (this.collected.has(LAND_EVIDENCE_ID)) return undefined
-    const p = this.controller.player.position
-    return Math.hypot(p.x - LAND_EVIDENCE.position.x, p.z - LAND_EVIDENCE.position.z) < 3.4 ? LAND_EVIDENCE : undefined
-  }
-
-  private add(mesh: THREE.Object3D): void {
-    const renderable = mesh as THREE.Mesh
-    renderable.castShadow = true
-    renderable.receiveShadow = true
-    this.scene.add(mesh)
-    this.owned.push(mesh)
-  }
-
-  private material(color: string, roughness = 0.9): THREE.MeshStandardMaterial {
-    return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 })
-  }
-
-  private box(width: number, height: number, depth: number, position: THREE.Vector3, material: THREE.Material): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material)
-    mesh.position.copy(position)
-    return mesh
-  }
-
-  private buildTerrain(): void {
-    const sand = this.material('#b9814f')
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(66, 64, 24, 24), sand)
-    floor.rotation.x = -Math.PI / 2
-    floor.position.y = -0.03
-    this.add(floor)
-
-    const path = this.box(10, 0.18, 44, new THREE.Vector3(0, 0.04, -7), this.material('#d6a56b'))
-    this.add(path)
-  }
-
-  private buildRidges(): void {
-    const rock = this.material('#895438')
-    for (const [x, z, scale] of [[-25, -13, 1.4], [25, -18, 1.7], [-21, 19, 1.2], [23, 18, 1.3]] as const) {
-      const ridge = new THREE.Mesh(new THREE.ConeGeometry(8 * scale, 12 * scale, 7, 2), rock)
-      ridge.position.set(x, 4 * scale, z)
-      ridge.rotation.y = x * 0.03
-      this.add(ridge)
-    }
-  }
-
-  private buildRiverbed(): void {
-    const bed = this.material('#70432c')
-    const bank = this.material('#9b613c')
-    const river = this.box(4.6, 0.12, 30, new THREE.Vector3(-13, 0.06, -3), bed)
-    this.add(river)
-    for (const z of [-16, -7, 2, 11]) {
-      const bankMesh = this.box(1.4, 0.45, 5.2, new THREE.Vector3(-10.1, 0.22, z), bank)
-      this.add(bankMesh)
-    }
-  }
-
-  private buildEntryTerrace(): void {
-    const stone = this.material('#d2a06b')
-    const terrace = this.box(16, 0.8, 8, new THREE.Vector3(0, 0.4, 12), stone)
-    this.add(terrace)
-    const step = this.box(14, 0.35, 3, new THREE.Vector3(0, 0.98, 7.2), this.material('#a96f45'))
-    this.add(step)
-  }
-
-  private buildLandmarks(): void {
-    const stelaStone = this.material('#c9955e')
-    const stela = this.box(1.2, 4.6, 0.45, new THREE.Vector3(8, 2.3, -2), stelaStone)
-    this.add(stela)
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.25, 4), this.material('#d7ad72'))
-    cap.position.set(8, 4.7, -2)
-    cap.rotation.y = Math.PI / 4
-    this.add(cap)
-
-    const mud = this.material('#855337')
-    for (const [x, z] of [[-21, -3], [-18, -3], [-15, -3], [-21, 0], [-15, 0]] as const) {
-      this.add(this.box(2.4, 2.2, 1.1, new THREE.Vector3(x, 1.1, z), mud))
-    }
-
-    const temple = new THREE.Group()
-    for (const x of [-4, 4]) temple.add(this.box(1.2, 7, 1.2, new THREE.Vector3(x, 3.5, -27), stelaStone))
-    temple.add(this.box(10, 1.4, 1.8, new THREE.Vector3(0, 7, -27), stelaStone))
-    this.add(temple)
-  }
-
-  private buildEvidenceMarker(): THREE.Group {
-    const root = new THREE.Group()
-    root.position.set(LAND_EVIDENCE.position.x, 0, LAND_EVIDENCE.position.z)
-    root.add(this.box(1.6, 0.28, 1.1, new THREE.Vector3(0, 0.14, 0), this.material('#8e5a3d')))
-    const markerMaterial = new THREE.MeshStandardMaterial({ color: '#4b78a6', emissive: '#183957', emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.45 })
-    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), markerMaterial)
-    shard.position.set(0, 0.78, 0)
-    shard.scale.set(0.75, 1.25, 0.75)
-    root.add(shard)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.035, 8, 24), new THREE.MeshStandardMaterial({ color: '#e0ad59', emissive: '#8c541e', emissiveIntensity: 0.5, metalness: 0.75, roughness: 0.35 }))
-    ring.position.set(0, 0.62, 0)
-    ring.rotation.x = Math.PI / 2
-    root.add(ring)
-    this.add(root)
-    return root
-  }
-
-  private buildReturnGateway(): { leftDoorPivot: THREE.Group; rightDoorPivot: THREE.Group; glow: THREE.MeshStandardMaterial } {
-    const stone = this.material('#c89561')
-    const dark = this.material('#3b251c')
-    const glow = new THREE.MeshStandardMaterial({ color: '#e3ad55', emissive: '#d78b2f', emissiveIntensity: 1.2, roughness: 0.4, metalness: 0.4 })
-    const root = new THREE.Group()
-    root.position.set(0, 0, 9)
-    root.add(this.box(2.2, 6.4, 1.2, new THREE.Vector3(-3, 3.2, 0), stone))
-    root.add(this.box(2.2, 6.4, 1.2, new THREE.Vector3(3, 3.2, 0), stone))
-    root.add(this.box(8, 1.2, 1.2, new THREE.Vector3(0, 6.2, 0), stone))
-    const door = new THREE.Group()
-    const leftDoorPivot = new THREE.Group()
-    leftDoorPivot.name = 'LAND return left hinge'
-    leftDoorPivot.position.set(-3.05, 0, -0.58)
-    const leftDoorLeaf = this.box(3.0, 5.2, 0.24, new THREE.Vector3(1.5, 2.6, 0), dark)
-    leftDoorLeaf.name = 'LAND return left leaf'
-    leftDoorPivot.add(leftDoorLeaf)
-    const rightDoorPivot = new THREE.Group()
-    rightDoorPivot.name = 'LAND return right hinge'
-    rightDoorPivot.position.set(3.05, 0, -0.58)
-    const rightDoorLeaf = this.box(3.0, 5.2, 0.24, new THREE.Vector3(-1.5, 2.6, 0), dark)
-    rightDoorLeaf.name = 'LAND return right leaf'
-    rightDoorPivot.add(rightDoorLeaf)
-    door.add(leftDoorPivot, rightDoorPivot)
-    door.add(this.box(0.15, 1.5, 0.12, new THREE.Vector3(0, 3.3, -0.76), glow))
-    root.add(door)
-    this.add(root)
-    return { leftDoorPivot, rightDoorPivot, glow }
+    this.detachPlayer()
+    this.materials.dispose()
+    for (const g of this.geometries) g.dispose()
+    for (const d of this.disposables) d.dispose()
+    if (this.sunLight.shadow.map) this.sunLight.shadow.map.dispose()
   }
 }

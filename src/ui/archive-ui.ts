@@ -1,5 +1,6 @@
 import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
+import { JUDGMENT_CHALLENGE } from '../game/worlds/land/types'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 
 export type ArchiveMapPin = {
@@ -28,7 +29,7 @@ export type ArchiveUiActions = {
   closeInspection(): void
   closeNotebook?(): void
   backToNotebook?(): void
-  inspectCollected?(id: EvidenceId): void
+  inspectCollected?(id: string): void
   resetProgress?(): void
 }
 
@@ -36,13 +37,15 @@ export type ArchiveUiState = {
   world?: 'archive' | 'land'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
-  nearbyStatue?: StatueInfo
+  nearbyStatue?: { id: string; title: string }
   nearbyGateway?: string
+  landPortalOpen?: boolean
   zone?: string
   progress: number
   total: number
   map?: ArchiveMapState
   collected?: EvidenceId[]
+  notebookEntries?: WorldEvidenceRecord[]
 }
 
 export class ArchiveUi {
@@ -84,7 +87,9 @@ export class ArchiveUi {
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
+  private lastLandNotebookKey = ''
   private activeWorld: 'archive' | 'land' = 'archive'
+  private bannerTimer = 0
 
   constructor(private readonly actions: ArchiveUiActions) {
     this.root = document.getElementById('ui')!
@@ -248,7 +253,7 @@ export class ArchiveUi {
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
         : state.nearbyGateway
-          ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? 'open' : 'sealed'}`
+          ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? (state.landPortalOpen !== false ? 'open' : 'opening') : 'sealed'}`
           : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
@@ -256,21 +261,25 @@ export class ArchiveUi {
       if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
       } else if (state.nearbyStatue) {
-        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>تمثال ${this.escape(state.nearbyStatue.title)}</b></span>`
+        const labelPrefix = world === 'archive' ? 'تمثال ' : ''
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${labelPrefix}${this.escape(state.nearbyStatue.title)}</b></span>`
       } else if (state.nearbyGateway) {
         this.promptEl.innerHTML = world === 'land'
           ? `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`
           : archiveComplete && state.nearbyGateway === 'الأرض'
-            ? `<span class="prompt-key" dir="ltr">E</span><span>بوابة الأرض مفتوحة — اضغط <b dir="ltr">E</b> للدخول</span>`
+            ? state.landPortalOpen !== false
+              ? `<span class="prompt-portal">بوابة الأرض مفتوحة — <b>اعبر البوابة للدخول إلى الأرض</b></span>`
+              : `<span class="prompt-muted">تُفتح بوابة <b>الأرض</b> وتتوهج البوابة — استعد للعبور</span>`
             : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
         this.promptEl.innerHTML = world === 'land'
-          ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
+          ? '<span class="prompt-muted">استكشف الأرض · يفتح المفتاح <span dir="ltr">N</span> سجل التحقيق</span>'
           : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
       }
     }
 
     if (state.collected) this.setCollected(state.collected)
+    if (world === 'land' && state.notebookEntries) this.setLandNotebookEntries(state.notebookEntries)
   }
 
   setCollected(collected: EvidenceId[]): void {
@@ -285,6 +294,24 @@ export class ArchiveUi {
       const stateEl = row?.querySelector('.evidence-row-state')
       if (stateEl) stateEl.textContent = has ? 'مؤرشف · عرض السجل' : 'غير مكتشف'
     }
+  }
+
+  setLandNotebookEntries(entries: WorldEvidenceRecord[]): void {
+    const key = entries.map(e => e.id).join('|')
+    if (this.lastLandNotebookKey === key) return
+    this.lastLandNotebookKey = key
+    const container = this.root.querySelector<HTMLElement>('.notebook-land-list')
+    if (!container) return
+    if (entries.length === 0) {
+      container.innerHTML = '<div class="notebook-land-empty">لم توثق أي دليل من حقل القصب بعد. افحص الشواهد الحجرية بالضغط على المفتاح E لتبدأ تسجيلها هنا.</div>'
+      return
+    }
+    container.innerHTML = entries.map((entry, idx) => `
+      <button type="button" class="evidence-row is-collected" data-action="inspect-collected" data-evidence-id="${this.escape(entry.id)}" aria-disabled="false">
+        <span class="evidence-row-index" dir="ltr">${String(idx + 1).padStart(2, '0')}</span>
+        <span class="evidence-row-copy"><b>${this.escape(entry.title)}</b><small>${this.escape(entry.location)}</small></span>
+        <span class="evidence-row-state">موثق · عرض السجل</span>
+      </button>`).join('')
   }
 
   private renderTerms(terms: EvidenceTerm[], heading: string): string {
@@ -402,6 +429,72 @@ export class ArchiveUi {
     this.inspectionPanel.scrollTop = 0
   }
 
+  showJudgmentModal(onPass: () => void): void {
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'statue'
+    this.inspectionModeBadge.textContent = 'تفاعل تعليمي · العقيدة والحساب'
+    this.inspectionSavedPill.textContent = 'اختر المبدأ المتّزن لفتح حقل القصب'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'قاعة الحساب وميزان ماعت'
+    this.inspection.querySelector('.inspection-title')!.textContent = JUDGMENT_CHALLENGE.title
+    const optionsHtml = JUDGMENT_CHALLENGE.options.map(opt => `
+      <button type="button" class="judgment-option-btn" data-judgment-option="${opt.id}">
+        ${this.escape(opt.label)}
+      </button>`).join('')
+    this.inspectionBody.innerHTML = `
+      <p class="inspection-description">${this.escape(JUDGMENT_CHALLENGE.prompt)}</p>
+      <div class="judgment-scale-visual">
+        <div class="judgment-pan"><span>القلب</span><b>⚖</b></div>
+        <div class="judgment-beam"></div>
+        <div class="judgment-pan"><span>ريشة ماعت</span><b>🪶</b></div>
+      </div>
+      <div class="judgment-options">${optionsHtml}</div>
+      <div class="judgment-feedback" role="status"></div>
+      <div class="clue-card">
+        <span>إيضاح تعليمي</span>
+        <p class="inspection-fiction">${this.escape(JUDGMENT_CHALLENGE.reconstructionNote)}</p>
+      </div>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+
+    const buttons = this.inspectionBody.querySelectorAll<HTMLButtonElement>('[data-judgment-option]')
+    const scaleEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-scale-visual')
+    const feedbackEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-feedback')
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const chosen = JUDGMENT_CHALLENGE.options.find(o => o.id === btn.dataset.judgmentOption)
+        if (!chosen) return
+        buttons.forEach(b => b.classList.remove('is-correct', 'is-wrong'))
+        if (chosen.correct) {
+          btn.classList.add('is-correct')
+          scaleEl?.classList.remove('is-tilted')
+          scaleEl?.classList.add('is-balanced')
+          if (feedbackEl) feedbackEl.textContent = chosen.feedback
+          onPass()
+        } else {
+          btn.classList.add('is-wrong')
+          scaleEl?.classList.remove('is-balanced')
+          scaleEl?.classList.add('is-tilted')
+          if (feedbackEl) feedbackEl.textContent = chosen.feedback
+        }
+      })
+    })
+  }
+
+  showRestorationBanner(message: string): void {
+    const el = this.root.querySelector<HTMLElement>('.restoration-banner')
+    if (!el) return
+    el.textContent = message
+    el.classList.add('is-visible')
+    window.clearTimeout(this.bannerTimer)
+    this.bannerTimer = window.setTimeout(() => {
+      el.classList.remove('is-visible')
+    }, 3600)
+  }
+
   closeInspection(): void {
     this.inspectionOpen = false
     this.inspection.classList.remove('is-open')
@@ -469,7 +562,7 @@ export class ArchiveUi {
     if (action === 'close-inspection') this.actions.closeInspection()
     if (action === 'back-to-notebook') this.actions.backToNotebook?.()
     if (action === 'inspect-collected') {
-      const id = target.dataset.evidenceId as EvidenceId | undefined
+      const id = target.dataset.evidenceId
       if (id && target.classList.contains('is-collected')) {
         this.actions.inspectCollected?.(id)
       }
@@ -500,20 +593,23 @@ export class ArchiveUi {
     const identity = state.identity.split('/')[0].trim()
     this.identityEl.textContent = identity
     this.brandIdentityEl.textContent = identity
+    const nearbyInteractable = nearbyStatue ?? state.nearbyInspectable
     const collected = state.world === 'archive'
       ? state.collected.filter((id): id is EvidenceId => EVIDENCE.some(record => record.id === id))
       : undefined
     this.sync({
       world,
       objective: state.objective ?? '',
-      nearby: nearbyStatue ? undefined : state.nearbyEvidence,
-      nearbyStatue: world === 'archive' ? nearbyStatue : undefined,
+      nearby: nearbyInteractable ? undefined : state.nearbyEvidence,
+      nearbyStatue: nearbyInteractable,
       nearbyGateway: state.nearbyGateway,
+      landPortalOpen: state.landPortalOpen,
       zone: state.zone,
       progress: state.progress,
       total: state.total,
       map: state.map,
       collected,
+      notebookEntries: state.notebookEntries,
     })
   }
 
@@ -581,6 +677,7 @@ export class ArchiveUi {
         <div class="archive-status"><span class="status-dot"></span><div><small>الموقع الحالي</small><b class="character-status">المدخل الملكي للأرشيف</b></div></div>
         <div class="interaction-prompt"><span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span></div>
         <div class="archive-controls"><span class="control-key-group" dir="ltr"><span class="control-key">W</span><span class="control-key">A</span><span class="control-key">S</span><span class="control-key">D</span></span><span>للحركة</span><span class="control-divider"></span><span class="control-key wide">الفأرة</span><span>للنظر</span><span class="control-divider"></span><span class="control-key" dir="ltr">E</span><span>للفحص</span></div>
+        <div class="restoration-banner" role="status" aria-live="polite"></div>
         <div class="touch" aria-hidden="true"><div class="touch-stick"><i></i></div><button data-touch="jump">قفز</button><button data-touch="dash">فحص</button></div>
       </div>
       <section class="inspection-modal" aria-hidden="true">
@@ -600,9 +697,12 @@ export class ArchiveUi {
         </div>
       </section>
       <aside class="notebook-drawer" aria-hidden="true">
-        <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>مدخل الأرشيف <span dir="ltr">01</span></h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
-        <p class="notebook-lede">سجل الأرشيف التعليمي. تُحفظ الأدلة تلقائيًا عند جمعها؛ اختر أي دليل مؤرشف لعرض شرحه الكامل ومراجعه من الكتاب المدرسي.</p>
+        <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>سجل التحقيق</h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
+        <p class="notebook-lede">تُحفظ الأدلة تلقائيًا عند فحصها؛ اختر أي دليل مؤرشف لعرض شرحه الكامل ومراجعه من الكتاب المدرسي.</p>
         <div class="notebook-list">${evidenceRows}</div>
+        <div class="notebook-land-section">
+          <div class="notebook-land-list"><div class="notebook-land-empty">لم توثق أي دليل من حقل القصب بعد. افحص الشواهد الحجرية بالضغط على المفتاح E لتبدأ تسجيلها هنا.</div></div>
+        </div>
         <div class="notebook-footer"><b>الفصول القادمة</b><span>الأرض · الاقتصاد · المملكة</span><small>تبقى البوابات المختومة مقفلة في هذه المرحلة الأولى.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة بدء التحقيق</button></div>
       </aside>`
   }

@@ -65,6 +65,9 @@ export class ExplorerController {
     this.verticalVelocity = 0
     this.grounded = true
     this.camera.position.set(position.x, position.y + 1.7, position.z)
+    this.tempForward.set(Math.sin(yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(yaw) * Math.cos(this.pitch))
+    this.tempTarget.copy(this.camera.position).addScaledVector(this.tempForward, 7)
+    this.camera.lookAt(this.tempTarget)
   }
 
   attachTo(scene: THREE.Scene): void {
@@ -98,7 +101,11 @@ export class ExplorerController {
     this.tempMove.addScaledVector(this.tempRight, this.input.move.x * speed * dt)
     this.player.position.x += this.tempMove.x
     this.player.position.z += this.tempMove.z
-    resolveCircleBoxCollisions(this.player.position, PLAYER_COLLISION_RADIUS, context.colliders, context.bounds)
+    resolveCircleBoxCollisions(this.player.position, PLAYER_COLLISION_RADIUS, context.colliders, context.bounds, this.player.position.y)
+
+    const floorY = context.getFloorHeight
+      ? context.getFloorHeight(this.player.position.x, this.player.position.z, this.player.position.y)
+      : 0
 
     if (this.input.consume('jump') && this.grounded) {
       this.verticalVelocity = 6.3
@@ -106,13 +113,18 @@ export class ExplorerController {
       onAudioEvent?.('jump')
     }
     const wasGrounded = this.grounded
-    this.verticalVelocity -= 17.5 * dt
-    this.player.position.y += this.verticalVelocity * dt
-    if (this.player.position.y <= 0) {
-      this.player.position.y = 0
+    if (this.grounded && Math.abs(floorY - this.player.position.y) <= 0.72) {
+      this.player.position.y = floorY
       this.verticalVelocity = 0
-      this.grounded = true
-      if (!wasGrounded) onAudioEvent?.('land')
+    } else {
+      this.verticalVelocity -= 17.5 * dt
+      this.player.position.y += this.verticalVelocity * dt
+      if (this.player.position.y <= floorY) {
+        this.player.position.y = floorY
+        this.verticalVelocity = 0
+        this.grounded = true
+        if (!wasGrounded) onAudioEvent?.('land')
+      }
     }
 
     if (moving) {
@@ -137,7 +149,7 @@ export class ExplorerController {
       this.tempTarget.addScaledVector(forward, 1.2)
       const armX = -Math.sin(this.yaw) * 5.2
       const armZ = -Math.cos(this.yaw) * 5.2
-      const t = computeCameraArmFraction(this.player.position.x, this.player.position.z, armX, armZ, context.colliders, 0.24, bounds)
+      const t = computeCameraArmFraction(this.player.position.x, this.player.position.z, armX, armZ, context.colliders, 0.24, bounds, this.player.position.y)
       this.tempCamera.set(
         this.player.position.x + armX * t,
         THREE.MathUtils.clamp(this.player.position.y + 2.2 + (1 - t) * 0.45, bounds.minY ?? 0.65, bounds.maxY ?? 11.0),

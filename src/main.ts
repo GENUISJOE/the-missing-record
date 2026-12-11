@@ -5,7 +5,7 @@ import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import type { Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
-import { loadLandProgress, saveLandProgress } from './game/worlds/land-progress'
+import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
@@ -71,6 +71,22 @@ async function boot(): Promise<void> {
   let live = false
   let manualQualityOverride = false
 
+  const readLandState = (): LandPersistentState => {
+    try {
+      return loadLandState(localStorage)
+    } catch {
+      return { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
+    }
+  }
+  let landState = readLandState()
+  const persistLandState = () => {
+    try {
+      saveLandState(localStorage, landState)
+    } catch {
+      // Blocked storage must not interrupt LAND gameplay.
+    }
+  }
+
   const applyQualitySetting = (next: Quality, persist = true) => {
     if (!renderer || !scene || !ui) return
     renderer.applyQuality(next)
@@ -114,8 +130,9 @@ async function boot(): Promise<void> {
       const state = worlds.getHudState()
       ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : 'archive')
       ui.setObjective(state.objective ?? '')
+      if (activeWorld === 'land' && state.notebookEntries) ui.setLandNotebookEntries(state.notebookEntries)
       ui.clearPrompt(activeWorld === 'land' ? 'land' : 'archive')
-      audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : 'pickup')
+      audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : activeWorld === 'land' && state.missionComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
     }
@@ -129,6 +146,18 @@ async function boot(): Promise<void> {
     else scene.setInputLocked(true)
     audio?.play('ui')
     ui.showStatueInfo(statue)
+  }
+
+  const openJudgmentChallenge = () => {
+    if (!ui || !worlds) return
+    input.unlockPointer()
+    worlds.setInputLocked(true)
+    audio?.play('ui')
+    ui.showJudgmentModal(() => {
+      worlds?.applyJudgmentResult(true)
+      audio?.play('win')
+      syncWorldHud()
+    })
   }
 
   const closeOverlay = () => {
@@ -155,7 +184,7 @@ async function boot(): Promise<void> {
   }
 
   const toggleNotebook = () => {
-    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
+    if (!live || !ui) return
     input.unlockPointer()
     const open = ui.toggleNotebook()
     if (worlds) worlds.setInputLocked(open)
@@ -164,7 +193,7 @@ async function boot(): Promise<void> {
   }
 
   const backToNotebook = () => {
-    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
+    if (!live || !ui) return
     input.unlockPointer()
     ui.closeInspection()
     if (!ui.isBlockingInput) {
@@ -175,14 +204,14 @@ async function boot(): Promise<void> {
     audio?.play('ui')
   }
 
-  const inspectCollected = (id: EvidenceId) => {
-    if (!scene || !ui || worlds?.activeWorldId === 'land' || !scene.isEvidenceCollected(id)) return
+  const inspectCollected = (id: string) => {
+    if (!scene || !ui || !worlds) return
+    if (!worlds.isEvidenceCollected(id)) return
     ui.closeNotebook()
-    const record = scene.getEvidence(id)
+    const record = worlds.getEvidence(id) as EvidenceRecord | undefined
     if (!record) return
     input.unlockPointer()
-    if (worlds) worlds.setInputLocked(true)
-    else scene.setInputLocked(true)
+    worlds.setInputLocked(true)
     ui.showArchiveEntry(record)
     audio?.play('ui')
   }
@@ -227,6 +256,7 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: loadProgress(),
+    initialRecordRestored: landState.archiveRestored,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
   })
@@ -245,29 +275,43 @@ async function boot(): Promise<void> {
     ui.syncWorld(state, nearbyStatue)
   }
 
-  const readLandProgress = (): string[] => {
-    try {
-      return loadLandProgress(localStorage)
-    } catch {
-      return []
-    }
-  }
   worlds = new WorldManager(renderer!, input, scene, (phase, _world) => {
     if (phase === 'complete' || phase === 'error') syncWorldHud()
   }, {
-    initialLandCollected: readLandProgress(),
-    onLandProgress: collected => {
-      try {
-        saveLandProgress(localStorage, collected)
-      } catch {
-        // Blocked storage must not interrupt LAND gameplay.
+    initialLandCollected: landState.collected,
+    initialLandClues: landState.clues,
+    initialJudgmentPassed: landState.judgmentPassed,
+    onLandStateChange: next => {
+      landState = {
+        ...landState,
+        collected: next.collected,
+        clues: next.clues,
+        judgmentPassed: next.judgmentPassed,
       }
+      persistLandState()
+    },
+    onArchiveRecordRestored: () => {
+      landState = { ...landState, archiveRestored: true }
+      persistLandState()
+      audio?.play('win')
+      ui?.showRestorationBanner('تم وصل البردية المفقودة واستعادة الجزء الناقص من السجل التاريخي.')
     },
   })
   const routeWorldInteraction = (interaction: WorldInteraction) => {
     if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)
       if (record) collectAndOpenDiscovery(record as EvidenceRecord)
+    } else if (interaction.type === 'inspect') {
+      openStatueInfo({
+        id: 'land-plaque',
+        title: interaction.title,
+        subtitle: interaction.subtitle,
+        location: interaction.location,
+        fact: interaction.fact,
+        reference: interaction.reference,
+      } as unknown as StatueInfo)
+    } else if (interaction.type === 'judgment') {
+      openJudgmentChallenge()
     } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive') {
       void worlds?.request(interaction)
     } else if (interaction.type === 'sealed-gateway') {
@@ -289,6 +333,7 @@ async function boot(): Promise<void> {
     step: dt => {
       if (!live || !scene || !ui || !worlds) return
       worlds.step(dt)
+      audio?.setAmbience(worlds.getAudioMode())
       if (!ui.isBlockingInput) {
         const interaction = worlds.consumeInteraction()
         if (interaction) routeWorldInteraction(interaction)

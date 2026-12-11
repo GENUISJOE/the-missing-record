@@ -257,10 +257,15 @@ export type BoxCollider = {
   hz: number
   cos: number
   sin: number
+  minY?: number
+  maxY?: number
 }
 
 export const PLAYER_COLLISION_RADIUS = 0.38
 export const ARCHIVE_ROOM_BOUNDS = { minX: -21.3, maxX: 21.3, minZ: -12.6, maxZ: 13.1 } as const
+export const LAND_PORTAL_PASSAGE = { minX: -16.55, maxX: -14.05, minZ: -14.55, maxZ: -12.0 } as const
+export const LAND_PORTAL_THRESHOLD_Z = -13.85
+export const LAND_GATEWAY_CENTER_X = -15.3
 
 export type StatueId = 'hatshepsut' | 'thutmose-iii' | 'senusret-iii' | 'horemheb'
 export type StatueSide = 'left' | 'right'

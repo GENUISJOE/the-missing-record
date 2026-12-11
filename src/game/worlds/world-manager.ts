@@ -1,8 +1,9 @@
 import * as THREE from 'three'
+import type { AmbienceMode } from '../../engine/audio'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import { ArchiveScene } from '../archive'
-import { LandWorld } from './land'
+import { LAND_EVIDENCE_ID, LandWorld } from './land'
 import type { ExplorerController } from './explorer-controller'
 import type { WorldEvidenceRecord, WorldHudState, WorldId, WorldInteraction } from './types'
 
@@ -11,7 +12,11 @@ type TransitionWorld = 'archive' | 'land'
 
 export type WorldManagerOptions = {
   initialLandCollected?: string[]
+  initialLandClues?: string[]
+  initialJudgmentPassed?: boolean
   onLandProgress?: (collected: string[]) => void
+  onLandStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean }) => void
+  onArchiveRecordRestored?: () => void
 }
 
 export class WorldManager {
@@ -34,6 +39,11 @@ export class WorldManager {
   get isTransitioning(): boolean { return this.transitioning }
   get activeCamera() { return this.controller.camera }
   get controllerRef(): ExplorerController { return this.controller }
+
+  getAudioMode(): AmbienceMode {
+    if (this.activeWorld === 'archive') return 'archive'
+    return this.land?.getAudioZone() ?? 'desert'
+  }
 
   step(dt: number): void {
     if (this.activeWorld === 'archive') this.archive.step(dt)
@@ -76,6 +86,10 @@ export class WorldManager {
     return this.land?.collectEvidence(id) ?? false
   }
 
+  applyJudgmentResult(passed: boolean): void {
+    this.land?.applyJudgmentResult(passed)
+  }
+
   toggleCameraMode() { return this.controller.toggleCameraMode() }
 
   setInputLocked(locked: boolean): void {
@@ -105,12 +119,15 @@ export class WorldManager {
     try {
       this.archive.openLandGateway()
       this.emitTransition('opening', 'land')
-      await new Promise<void>(resolve => window.setTimeout(resolve, 1050))
+      await new Promise<void>(resolve => window.setTimeout(resolve, 450))
       this.emitTransition('fade-out', 'land')
       this.emitTransition('loading', 'land')
       this.land ??= new LandWorld(this.renderer, this.controller, this.input, {
         initialCollected: this.options.initialLandCollected,
+        initialClues: this.options.initialLandClues,
+        initialJudgmentPassed: this.options.initialJudgmentPassed,
         onProgress: this.options.onLandProgress,
+        onStateChange: this.options.onLandStateChange,
       })
       await this.land.ready
       this.archive.detachPlayer()
@@ -118,6 +135,7 @@ export class WorldManager {
       const spawn = this.land.getSpawn()
       this.controller.setPose(spawn.position, spawn.yaw)
       this.activeWorld = 'land'
+      this.renderer.invalidateShadows?.()
       this.emitTransition('fade-in', 'land')
       this.emitTransition('complete', 'land')
     } catch (error) {
@@ -159,6 +177,11 @@ export class WorldManager {
       const position = this.archive.getSpawn().position.clone().set(-15.3, 0, -10.9)
       this.controller.setPose(position, Math.PI)
       this.activeWorld = 'archive'
+      this.renderer.invalidateShadows?.()
+      if (this.land?.isEvidenceCollected(LAND_EVIDENCE_ID) && !this.archive.isMissingRecordRestored) {
+        this.archive.restoreMissingRecord?.(true)
+        this.options.onArchiveRecordRestored?.()
+      }
       this.emitTransition('fade-in', 'archive')
       this.emitTransition('complete', 'archive')
     } catch (error) {
@@ -223,5 +246,6 @@ export class WorldManager {
         console.error('Unable to restore player pose; retaining the confirmed world attachment.', error)
       }
     }
+    this.renderer.invalidateShadows?.()
   }
 }
