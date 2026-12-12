@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Input } from '../src/engine/input'
+import type { Renderer } from '../src/engine/renderer'
+import { ECONOMY_EVIDENCE, EconomyWorld } from '../src/game/worlds/economy'
+import { loadEconomyProgress, saveEconomyProgress } from '../src/game/worlds/economy-progress'
+import { ExplorerController } from '../src/game/worlds/explorer-controller'
+
+function storage() {
+  const values = new Map<string, string>()
+  return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) }
+}
+
+function createWorld(options: ConstructorParameters<typeof EconomyWorld>[3] = {}) {
+  const pressed = new Set<string>()
+  const input = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: () => false, consume: (action: string) => pressed.delete(action), takeLook: () => ({ x: 0, y: 0 }), unlockPointer: vi.fn() } as unknown as Input
+  const renderer = { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer
+  const controller = new ExplorerController(renderer, input)
+  const world = new EconomyWorld(renderer, controller, input, options)
+  return { world, controller, pressed }
+}
+
+function interactAt(controller: ExplorerController, pressed: Set<string>, x: number, z: number) {
+  controller.player.position.set(x, 0, z)
+  pressed.add('interact')
+}
+
+describe('Economy Phase 1 agriculture and irrigation', () => {
+  it('round-trips validated activity state and ignores invalid state entries', () => {
+    const store = storage()
+    saveEconomyProgress(store, { collected: ['economy-broken-seal', 'economy-broken-seal'], activities: ['irrigation', 'not-valid'] as never[], state: { irrigationGatesOpen: true, plantedPlots: ['furrow-west', 'bad'], harvestedSections: ['crop-centre'], produce: 2.8, fishingStarted: true, fishCaught: 3, boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 0.42 }, playerPose: { x: 12.12, y: 0, z: 3.66, yaw: 1.2 } })
+    expect(loadEconomyProgress(store)).toEqual({ collected: ['economy-broken-seal'], activities: ['irrigation'], state: { irrigationGatesOpen: true, plantedPlots: ['furrow-west'], harvestedSections: ['crop-centre'], produce: 2, fishingStarted: true, fishCaught: 3, boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 0.42 }, playerPose: { x: 12.12, y: 0, z: 3.66, yaw: 1.2 } })
+  })
+
+  it('requires the scribe briefing before irrigation and accepts it at the NPC', () => {
+    const { world, controller, pressed } = createWorld()
+    interactAt(controller, pressed, 12, 8)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-briefing' })
+    expect(world.completeActivity('scribe-briefing')).toBe(true)
+    expect(world.completeActivity('irrigation')).toBe(false)
+  })
+
+  it('opens the canal gates, repairs the damaged section, and completes irrigation only afterward', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing'] })
+    interactAt(controller, pressed, -18, 6)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ irrigationGatesOpen: true, irrigationCanalRepaired: false })
+    interactAt(controller, pressed, -12, 2)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'irrigation' })
+    expect(world.getActivityState()).toMatchObject({ irrigationGatesOpen: true, irrigationCanalRepaired: true })
+    expect(world.completeActivity('irrigation')).toBe(true)
+    controller.player.position.set(-18, 0, 6)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('economy-canal-symbol')
+  })
+
+  it('tracks three planting areas and does not complete sowing early', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation'] })
+    for (const [x, z] of [[-13, -3], [-10, -3], [-7, -3]] as const) {
+      interactAt(controller, pressed, x, z)
+      const interaction = world.consumeInteraction()
+      if (x !== -7) expect(interaction).toBeUndefined()
+      else expect(interaction).toEqual({ type: 'economy-activity', activityId: 'sowing' })
+    }
+    expect(world.getActivityState().plantedPlots).toHaveLength(3)
+    expect(world.completeActivity('sowing')).toBe(true)
+  })
+
+  it('tracks three harvested sections, creates produce, and reveals the broken seal', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing'] })
+    for (const [x, z] of [[8, -4], [10, -4], [12, -4]] as const) {
+      interactAt(controller, pressed, x, z)
+      const interaction = world.consumeInteraction()
+      if (x !== 12) expect(interaction).toBeUndefined()
+      else expect(interaction).toEqual({ type: 'economy-activity', activityId: 'harvest' })
+    }
+    expect(world.completeActivity('harvest')).toBe(true)
+    expect(world.getActivityState().produce).toBe(3)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('economy-broken-seal')
+    expect(world.collectEvidence('economy-broken-seal')).toBe(true)
+    expect(world.collectEvidence('economy-broken-seal')).toBe(false)
+  })
+
+  it('restores visual-progress state and preserves evidence definitions', () => {
+    const { world: saved } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation'], initialState: { irrigationGatesOpen: true, irrigationCanalRepaired: true, plantedPlots: ['furrow-west'], produce: 0 } })
+    expect(saved.getActivityState()).toMatchObject({ irrigationGatesOpen: true, irrigationCanalRepaired: true, plantedPlots: ['furrow-west'] })
+    expect(ECONOMY_EVIDENCE.map(item => item.id)).toEqual(['economy-broken-seal', 'economy-canal-symbol', 'economy-clay-tablet', 'economy-market-discrepancy', 'economy-missing-register'])
+  })
+
+
+  it('requires a two-step net action, records fish, and prevents duplicate catches', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest'], initialState: { produce: 3 } })
+    interactAt(controller, pressed, 19, 10)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ fishingStarted: true, fishCaught: 0 })
+    interactAt(controller, pressed, 19, 10)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'fishing' })
+    expect(world.getActivityState()).toMatchObject({ fishingStarted: false, fishCaught: 3 })
+    expect(world.completeActivity('fishing')).toBe(true)
+    interactAt(controller, pressed, 19, 10)
+    expect(world.consumeInteraction()).toBeUndefined()
+    interactAt(controller, pressed, 19, 10)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState().fishCaught).toBe(3)
+  })
+
+  it('restores an in-progress fishing net after reload and does not duplicate saved catches', async () => {
+    const store = storage()
+    let saved: ReturnType<typeof loadEconomyProgress> | undefined
+    const first = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest'], onProgress: progress => { saveEconomyProgress(store, progress); saved = loadEconomyProgress(store) } })
+    await first.world.ready
+    interactAt(first.controller, first.pressed, 19, 10)
+    first.world.consumeInteraction()
+    expect(saved?.state).toMatchObject({ fishingStarted: true, fishCaught: 0 })
+
+    const restored = loadEconomyProgress(store)
+    const second = createWorld({ initialActivities: restored.activities, initialCollected: restored.collected, initialState: restored.state, initialPlayerPose: restored.playerPose, onProgress: progress => saveEconomyProgress(store, progress) })
+    await second.world.ready
+    interactAt(second.controller, second.pressed, 19, 10)
+    expect(second.world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'fishing' })
+    expect(second.world.getActivityState()).toMatchObject({ fishingStarted: false, fishCaught: 3 })
+
+    const afterCatch = loadEconomyProgress(store)
+    const third = createWorld({ initialActivities: afterCatch.activities, initialCollected: afterCatch.collected, initialState: afterCatch.state, initialPlayerPose: afterCatch.playerPose })
+    await third.world.ready
+    interactAt(third.controller, third.pressed, 19, 10)
+    third.world.consumeInteraction()
+    interactAt(third.controller, third.pressed, 19, 10)
+    third.world.consumeInteraction()
+    expect(third.world.getActivityState().fishCaught).toBe(3)
+    expect(third.world.completeActivity('fishing')).toBe(true)
+    expect(third.world.completeActivity('fishing')).toBe(false)
+  })
+
+  it('saves every boat journey tick and resumes the exact route, cargo, and player pose after reload', async () => {
+    const store = storage()
+    let checkpoint: ReturnType<typeof loadEconomyProgress> | undefined
+    const onProgress = (progress: Parameters<typeof saveEconomyProgress>[1]) => { saveEconomyProgress(store, progress); checkpoint = loadEconomyProgress(store) }
+    const first = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 0.2 }, onProgress })
+    await first.world.ready
+    first.controller.setYaw(1.1)
+    first.world.step(1)
+    expect(checkpoint?.state).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3 })
+    expect(checkpoint?.state?.boatJourneyProgress).toBeCloseTo(0.42)
+    const resume = loadEconomyProgress(store)
+    const second = createWorld({ initialActivities: resume.activities, initialCollected: resume.collected, initialState: resume.state, initialPlayerPose: resume.playerPose })
+    await second.world.ready
+    expect(second.world.getActivityState()).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3 })
+    expect(second.world.getActivityState().boatJourneyProgress).toBeCloseTo(0.42)
+    expect(second.controller.player.position.x).toBeCloseTo(resume.playerPose!.x)
+    expect(second.controller.player.position.z).toBeCloseTo(resume.playerPose!.z)
+    expect(second.controller.playerYaw).toBeCloseTo(1.1)
+    second.world.step(1)
+    expect(second.world.getActivityState().boatJourneyProgress).toBeCloseTo(0.64)
+    expect(second.controller.player.position.x).toBeCloseTo(18 - 14 * 0.64)
+  })
+
+  it('saves every donkey journey tick and resumes the exact route and cargo after reload', async () => {
+    const store = storage()
+    let checkpoint: ReturnType<typeof loadEconomyProgress> | undefined
+    const onProgress = (progress: Parameters<typeof saveEconomyProgress>[1]) => { saveEconomyProgress(store, progress); checkpoint = loadEconomyProgress(store) }
+    const first = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'], initialState: { donkeyCargoLoaded: true, donkeyCargoProduce: 2, caravanJourneyProgress: 0.2 }, onProgress })
+    await first.world.ready
+    first.world.step(1)
+    expect(checkpoint?.state).toMatchObject({ donkeyCargoLoaded: true, donkeyCargoProduce: 2, caravanJourneyProgress: 0.38 })
+    const resume = loadEconomyProgress(store)
+    const second = createWorld({ initialActivities: resume.activities, initialCollected: resume.collected, initialState: resume.state, initialPlayerPose: resume.playerPose })
+    await second.world.ready
+    expect(second.world.getActivityState()).toMatchObject({ donkeyCargoLoaded: true, donkeyCargoProduce: 2, caravanJourneyProgress: 0.38 })
+    expect(second.controller.player.position.x).toBeCloseTo(resume.playerPose!.x)
+    expect(second.controller.player.position.z).toBeCloseTo(resume.playerPose!.z)
+    second.world.step(1)
+    expect(second.world.getActivityState().caravanJourneyProgress).toBeCloseTo(0.56)
+    expect(second.controller.player.position.z).toBeCloseTo(4 - 16 * 0.56)
+  })
+
+  it('loads boat cargo, performs a river journey, unloads at market, and cannot duplicate cargo', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 3, fishCaught: 3 } })
+    interactAt(controller, pressed, 18, 15)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, produce: 2, fishCaught: 0 })
+    interactAt(controller, pressed, 18, 15)
+    expect(world.consumeInteraction()).toBeUndefined()
+    world.step(10)
+    expect(world.getActivityState()).toMatchObject({ boatArrived: true, boatJourneyProgress: 1 })
+    interactAt(controller, pressed, 4, -12)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
+    expect(world.completeActivity('boat-transport')).toBe(true)
+    expect(world.getActivityState()).toMatchObject({ boatUnloaded: true, boatCargoLoaded: false, produce: 2 })
+  })
+
+  it('loads the remaining produce onto donkeys, walks the caravan route, and unloads once', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'], initialState: { produce: 2 } })
+    interactAt(controller, pressed, 4, 4)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ donkeyCargoLoaded: true, donkeyCargoProduce: 2, produce: 0 })
+    interactAt(controller, pressed, 4, 4)
+    expect(world.consumeInteraction()).toBeUndefined()
+    world.step(10)
+    expect(world.getActivityState()).toMatchObject({ caravanArrived: true, caravanJourneyProgress: 1 })
+    interactAt(controller, pressed, 4, -12)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'donkey-transport' })
+    expect(world.completeActivity('donkey-transport')).toBe(true)
+    expect(world.getActivityState()).toMatchObject({ donkeyUnloaded: true, donkeyCargoLoaded: false })
+  })
+
+  it('keeps the connected-world collision bounds and initially closed return gate', () => {
+    const { world } = createWorld()
+    const context = world.getCollisionContext()
+    expect(context.bounds).toMatchObject({ minX: -36, maxX: 36 })
+    expect(context.colliders.length).toBeGreaterThan(8)
+    expect(world.waitForReturnGatewayOpen()).toBeInstanceOf(Promise)
+  })
+  it('does not reload delivered cargo when saved unload state precedes activity completion', () => {
+    const boat = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 2, fishCaught: 3, boatUnloaded: true } })
+    interactAt(boat.controller, boat.pressed, 18, 15)
+    expect(boat.world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
+    expect(boat.world.getActivityState()).toMatchObject({ boatCargoLoaded: false, boatUnloaded: true, produce: 2, fishCaught: 3 })
+    expect(boat.world.completeActivity('boat-transport')).toBe(true)
+    expect(boat.world.completeActivity('boat-transport')).toBe(false)
+
+    const donkey = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'], initialState: { produce: 2, donkeyUnloaded: true } })
+    interactAt(donkey.controller, donkey.pressed, 4, 4)
+    expect(donkey.world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'donkey-transport' })
+    expect(donkey.world.getActivityState()).toMatchObject({ donkeyCargoLoaded: false, donkeyUnloaded: true, produce: 2 })
+    expect(donkey.world.completeActivity('donkey-transport')).toBe(true)
+    expect(donkey.world.completeActivity('donkey-transport')).toBe(false)
+  })
+})
