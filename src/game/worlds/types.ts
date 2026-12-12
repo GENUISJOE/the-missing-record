@@ -3,6 +3,7 @@ import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import type { CameraMode, EvidenceId, EvidenceRecord } from '../archive/types'
 import type { BoxCollider } from '../archive/types'
+import type { EconomyActivityId } from './economy-types'
 
 export type WorldId = 'archive' | 'land' | 'economy' | 'kingdom'
 
@@ -26,7 +27,9 @@ export type WorldCollisionContext = {
 
 export type WorldInteraction =
   | { type: 'evidence'; evidenceId: string }
-  | { type: 'enter-world'; worldId: 'land' }
+  | { type: 'enter-world'; worldId: 'land' | 'economy' }
+  | { type: 'economy-activity'; activityId: EconomyActivityId }
+  | { type: 'economy-briefing' }
   | { type: 'return-to-archive' }
   | { type: 'sealed-gateway'; worldId: 'economy' | 'kingdom' }
 
@@ -36,6 +39,7 @@ export type WorldHudState = {
   objective?: string
   nearbyEvidence?: WorldEvidenceRecord
   nearbyGateway?: string
+  nearbyActivity?: { id: EconomyActivityId; label: string; completed: false }
   zone?: string
   progress: number
   total: number

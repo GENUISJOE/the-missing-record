@@ -59,7 +59,7 @@ function makeUi(root: ElementStub): ArchiveUi {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ArchiveUi multi-world presentation', () => {
-  it('shows save feedback for the discovery world and never adds LAND evidence to the Archive notebook', () => {
+  it('shows save feedback for the discovery world and includes LAND evidence in the shared notebook', () => {
     const root = new ElementStub()
     const ui = makeUi(root)
 
@@ -68,7 +68,7 @@ describe('ArchiveUi multi-world presentation', () => {
 
     ui.showDiscovery(LAND_EVIDENCE as unknown as EvidenceRecord, 'land')
     expect(root.querySelector('.inspection-modal').querySelector('.inspection-saved-pill').textContent).toBe('تم الحفظ تلقائيًا في سجل الأرض')
-    expect(root.innerHTML).not.toContain('data-notebook-evidence="land-seal-fragment"')
+    expect(root.innerHTML).toContain('data-notebook-evidence="land-seal-fragment"')
   })
 
   it('shows LAND identity, objective, LAND progress, evidence and return gateway copy', () => {
@@ -167,7 +167,7 @@ describe('ArchiveUi multi-world presentation', () => {
       fact: 'معلومة اختبارية',
       reference: 'مرجع اختباري',
     } as unknown as Parameters<ArchiveUi['syncWorld']>[1]
-    ui.syncWorld(archiveState, statue)
+    ui.syncWorld(archiveState, statue, ['record-fragment', 'land-seal-fragment', 'economy-broken-seal'])
 
     expect(ui.isBlockingInput).toBe(false)
     expect(root.dataset.world).toBe('archive')
@@ -175,5 +175,23 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.evidence-progress-copy').innerHTML).toContain('1 / 3')
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain('تمثال سنوسرت الثالث')
     expect(root.querySelector('[data-notebook-evidence="record-fragment"]').classList.contains('is-collected')).toBe(true)
+    expect(root.querySelector('[data-notebook-evidence="land-seal-fragment"]').classList.contains('is-collected')).toBe(true)
+    expect(root.querySelector('[data-notebook-evidence="economy-broken-seal"]').classList.contains('is-collected')).toBe(true)
+  })
+
+  it('keeps unique cross-world evidence synchronized on Archive reload and return', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+    const archiveState: WorldHudState = {
+      world: 'archive', identity: 'قاعة الأرشيف / ARCHIVE HALL', objective: 'افحص الأدلة.', progress: 1, total: 3,
+      collected: ['record-fragment'], archiveControls: true,
+    }
+    const collected = ['record-fragment', 'land-seal-fragment', 'economy-broken-seal', 'economy-broken-seal']
+    ui.syncWorld(archiveState, undefined, collected)
+    ui.syncWorld({ ...archiveState, collected: ['record-fragment'] }, undefined, collected)
+    for (const id of ['record-fragment', 'land-seal-fragment', 'economy-broken-seal']) {
+      expect(root.querySelector(`[data-notebook-evidence="${id}"]`).classList.contains('is-collected')).toBe(true)
+    }
+    expect(root.innerHTML.match(/data-notebook-evidence="economy-broken-seal"/g)).toHaveLength(1)
   })
 })

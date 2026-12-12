@@ -6,6 +6,7 @@ import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import type { Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
 import { loadLandProgress, saveLandProgress } from './game/worlds/land-progress'
+import { loadEconomyProgress, saveEconomyProgress } from './game/worlds/economy-progress'
 import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
@@ -107,19 +108,17 @@ async function boot(): Promise<void> {
     const activeWorld = worlds.activeWorldId
     const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
-      if (activeWorld === 'archive') {
-        saveProgress(scene.collectedIds)
-        ui.setCollected(scene.collectedIds)
-      }
+      if (activeWorld === 'archive') saveProgress(scene.collectedIds)
       const state = worlds.getHudState()
-      ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : 'archive')
+      ui.setCollected(worlds.getCollectedEvidenceIds())
+      ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
       ui.setObjective(state.objective ?? '')
-      ui.clearPrompt(activeWorld === 'land' ? 'land' : 'archive')
+      ui.clearPrompt(activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
       audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
     }
-    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : 'archive')
+    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
   }
 
   const openStatueInfo = (statue: StatueInfo) => {
@@ -155,7 +154,7 @@ async function boot(): Promise<void> {
   }
 
   const toggleNotebook = () => {
-    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
+    if (!live || !ui || (worlds && worlds.activeWorldId === 'land')) return
     input.unlockPointer()
     const open = ui.toggleNotebook()
     if (worlds) worlds.setInputLocked(open)
@@ -164,7 +163,7 @@ async function boot(): Promise<void> {
   }
 
   const backToNotebook = () => {
-    if (!live || !ui || (worlds && worlds.activeWorldId !== 'archive')) return
+    if (!live || !ui || (worlds && worlds.activeWorldId === 'land')) return
     input.unlockPointer()
     ui.closeInspection()
     if (!ui.isBlockingInput) {
@@ -175,10 +174,12 @@ async function boot(): Promise<void> {
     audio?.play('ui')
   }
 
-  const inspectCollected = (id: EvidenceId) => {
-    if (!scene || !ui || worlds?.activeWorldId === 'land' || !scene.isEvidenceCollected(id)) return
+  const inspectCollected = (id: string) => {
+    if (!scene || !ui || worlds?.activeWorldId === 'land') return
     ui.closeNotebook()
-    const record = scene.getEvidence(id)
+    const collected = worlds?.isEvidenceCollected(id) ?? scene.isEvidenceCollected(id as EvidenceId)
+    if (!collected) return
+    const record = worlds?.getEvidence(id) ?? scene.getEvidence(id as EvidenceId)
     if (!record) return
     input.unlockPointer()
     if (worlds) worlds.setInputLocked(true)
@@ -188,20 +189,14 @@ async function boot(): Promise<void> {
   }
 
   const resetProgress = () => {
-    if (!scene || !ui || worlds?.activeWorldId === 'land') return
-    scene.resetProgress()
+    if (!scene || !ui || !worlds || worlds.activeWorldId === 'land') return
+    if (!worlds.resetProgress()) return
     saveProgress([])
+    saveLandProgress(localStorage, [])
+    saveEconomyProgress(localStorage, { collected: [], activities: [] })
     closeOverlay()
-    ui.sync({
-      objective: scene.getObjective(),
-      nearby: scene.getNearbyEvidence(),
-      nearbyGateway: scene.getNearbyGateway(),
-      zone: scene.getZoneLabel(),
-      progress: scene.progressCount,
-      total: scene.getMapState().total,
-      map: scene.getMapState(),
-      collected: scene.collectedIds,
-    })
+    ui.setCollected([])
+    ui.syncWorld(worlds.getHudState(), undefined, worlds.getCollectedEvidenceIds())
     audio?.play('ui')
   }
 
@@ -227,6 +222,7 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: loadProgress(),
+    initialEconomyUnlocked: loadLandProgress(localStorage).includes('land-missing-papyrus'),
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
   })
@@ -242,7 +238,7 @@ async function boot(): Promise<void> {
     const nearbyStatue = archiveActive && archiveInteractable?.kind === 'statue'
       ? archiveInteractable.statue
       : undefined
-    ui.syncWorld(state, nearbyStatue)
+    ui.syncWorld(state, nearbyStatue, worlds.getCollectedEvidenceIds())
   }
 
   const readLandProgress = (): string[] => {
@@ -252,6 +248,7 @@ async function boot(): Promise<void> {
       return []
     }
   }
+  const economyProgress = loadEconomyProgress(localStorage)
   worlds = new WorldManager(renderer!, input, scene, (phase, _world) => {
     if (phase === 'complete' || phase === 'error') syncWorldHud()
   }, {
@@ -263,12 +260,21 @@ async function boot(): Promise<void> {
         // Blocked storage must not interrupt LAND gameplay.
       }
     },
+    initialEconomyCollected: economyProgress.collected,
+    initialEconomyActivities: economyProgress.activities,
+    initialEconomyState: economyProgress.state,
+    initialEconomyPlayerPose: economyProgress.playerPose,
+    onEconomyProgress: state => {
+      try { saveEconomyProgress(localStorage, state) } catch { /* blocked storage must not interrupt ECONOMY */ }
+    },
   })
   const routeWorldInteraction = (interaction: WorldInteraction) => {
     if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)
       if (record) collectAndOpenDiscovery(record as EvidenceRecord)
-    } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive') {
+    } else if (interaction.type === 'economy-briefing') {
+      ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
+    } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive' || interaction.type === 'economy-activity') {
       void worlds?.request(interaction)
     } else if (interaction.type === 'sealed-gateway') {
       audio?.play('ui')

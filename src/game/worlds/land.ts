@@ -3,14 +3,14 @@ import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import type { BoxCollider } from '../archive/types'
 import { ExplorerController } from './explorer-controller'
-import { LAND_EVIDENCE_ID } from './land-progress'
+import { LAND_EVIDENCE_ID, LAND_EVIDENCE_IDS, LAND_PAPYRUS_ID } from './land-progress'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
 
 export const LAND_BOUNDS = { minX: -32, maxX: 32, minZ: -32, maxZ: 30 } as const
 export const LAND_CAMERA_BOUNDS = { minX: -35, maxX: 35, minZ: -35, maxZ: 33, minY: 0.65, maxY: 18 } as const
 export const LAND_SPAWN = { x: 0, y: 0, z: 14, yaw: Math.PI } as const
 
-export { LAND_EVIDENCE_ID }
+export { LAND_EVIDENCE_ID, LAND_PAPYRUS_ID }
 export const LAND_EVIDENCE: WorldEvidenceRecord = {
   id: LAND_EVIDENCE_ID,
   title: 'شظية ختم الأرض',
@@ -53,6 +53,20 @@ export const LAND_EVIDENCE: WorldEvidenceRecord = {
   position: new THREE.Vector3(6.5, 0.95, -2),
 }
 
+export const LAND_PAPYRUS: WorldEvidenceRecord = {
+  id: LAND_PAPYRUS_ID,
+  title: 'بردية الزراعة المفقودة',
+  location: 'ممر الأراضي المزروعة',
+  description: 'تظهر بردية ملفوفة بين أدوات القياس، وتحمل عنوانًا يذكر المحاصيل قبل أن ينقطع السطر الأخير.',
+  clue: 'هذه هي البردية المفقودة التي تفتح فصل الاقتصاد تلقائيًا.',
+  fictionalNote: 'قرينة تحقيق متخيّلة — تنتمي إلى عالم اللعبة وحده وليست بردية تاريخية حقيقية.',
+  discovery: { explanation: 'تعثر على بردية سردية عند ممر الأراضي. لا تقدم نفسها كوثيقة أثرية حقيقية، لكنها تحمل أثرًا يقود إلى سجل الاقتصاد.', terms: [{ term: 'البردية المفقودة', definition: 'عنصر قصصي يفتح بوابة الاقتصاد.' }], significance: 'تربط البردية فصل الأرض بفصل الاقتصاد وتفعّل البوابة التالية.', reference: 'مادة سردية أصلية داخل اللعبة.', fictionalNote: 'البردية ومحتواها عناصر خيالية صممت للعبة.' },
+  archive: { intro: 'تسجل البطاقة انتقال التحقيق من الأرض إلى الاقتصاد.', sections: [{ heading: 'القرينة', body: 'بردية قصصية تذكر المحاصيل قبل انقطاع السطر الأخير.' }], terms: [{ term: 'سجل المحاصيل', definition: 'مفهوم قصصي يمهد لمهمة سجل الزراعة المفقود.' }], significance: 'تفتح البردية مسار الاقتصاد بعد اكتمال بحث الأرض.', reference: 'مادة سردية أصلية داخل اللعبة.', textbookFacts: 'لا تنسب اللعبة إلى هذه البردية أي معلومة تاريخية حقيقية.', textbookLimitation: 'البردية عنصر خيالي.', fictionalElements: 'البردية والممر والسطر الناقص كلها عناصر خيالية.' },
+  position: new THREE.Vector3(20, 0.95, 4),
+}
+
+export const LAND_EVIDENCE_RECORDS = [LAND_EVIDENCE, LAND_PAPYRUS]
+
 export type LandWorldOptions = {
   initialCollected?: string[]
   onProgress?: (collected: string[]) => void
@@ -88,7 +102,7 @@ export class LandWorld implements PlayableWorld {
   private readonly rightDoorPivot: THREE.Group
   private readonly returnGlow: THREE.MeshStandardMaterial
   private readonly returnGatewayCollider: BoxCollider
-  private readonly evidenceMarker: THREE.Group
+  private readonly evidenceMarkers = new Map<string, THREE.Group>()
   private readonly collected = new Set<string>()
   private readonly onProgress?: (collected: string[]) => void
   private elapsed = 0
@@ -104,7 +118,7 @@ export class LandWorld implements PlayableWorld {
     this.input = input
     this.onProgress = options.onProgress
     for (const id of options.initialCollected ?? []) {
-      if (id === LAND_EVIDENCE_ID) this.collected.add(id)
+      if (LAND_EVIDENCE_IDS.includes(id as typeof LAND_EVIDENCE_IDS[number])) this.collected.add(id)
     }
     this.camera = controller.camera
     this.scene.background = new THREE.Color('#d79c63')
@@ -127,7 +141,7 @@ export class LandWorld implements PlayableWorld {
     this.buildRiverbed()
     this.buildEntryTerrace()
     this.buildLandmarks()
-    this.evidenceMarker = this.buildEvidenceMarker()
+    for (const record of LAND_EVIDENCE_RECORDS) this.evidenceMarkers.set(record.id, this.buildEvidenceMarker(record))
     const returnGateway = this.buildReturnGateway()
     this.leftDoorPivot = returnGateway.leftDoorPivot
     this.rightDoorPivot = returnGateway.rightDoorPivot
@@ -169,8 +183,7 @@ export class LandWorld implements PlayableWorld {
     if (!this.returnOpen) {
       this.returnGlow.emissiveIntensity = 1.2 + Math.sin(this.elapsed * 3) * 0.15
     }
-    this.evidenceMarker.rotation.y = this.elapsed * 0.55
-    this.evidenceMarker.visible = !this.collected.has(LAND_EVIDENCE_ID)
+    for (const [id, marker] of this.evidenceMarkers) { marker.rotation.y = this.elapsed * 0.55; marker.visible = !this.collected.has(id) }
     if (this.returnOpen && this.returnGatewayCollider.active !== false) {
       const opening = advanceReturnGatewayRotation(this.returnDoorAngle, dt)
       this.returnDoorAngle = opening
@@ -195,14 +208,16 @@ export class LandWorld implements PlayableWorld {
     return {
       world: 'land',
       identity: 'الأرض / THE LAND',
-      objective: this.collected.has(LAND_EVIDENCE_ID)
-        ? 'اكتملت قرينة الأرض. عد إلى بوابة العودة وافتح طريق الأرشيف.'
-        : 'اعثر على شظية ختم الأرض عند المسلة الشرقية لتثبيت أول قرينة.',
+      objective: this.collected.has(LAND_PAPYRUS_ID)
+        ? 'عُثر على البردية المفقودة. بوابة الاقتصاد مفتوحة في الأرشيف.'
+        : this.collected.has(LAND_EVIDENCE_ID)
+          ? 'اعثر على بردية الزراعة المفقودة لفتح بوابة الاقتصاد.'
+          : 'اعثر على شظية ختم الأرض عند المسلة الشرقية لتثبيت أول قرينة.',
       zone: p.z > 7 ? 'بوابة العودة إلى قاعة الأرشيف' : p.z < -8 ? 'حافة الوادي الجاف' : p.x < -8 ? 'خرائب الطين والحدود' : p.x > 8 ? 'ممر الأراضي المزروعة' : 'مصطبة الأرض الأولى',
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyGateway: this.isNearReturn() ? 'العودة إلى الأرشيف' : undefined,
       progress: collected.length,
-      total: 1,
+      total: LAND_EVIDENCE_RECORDS.length,
       collected,
       archiveControls: false,
     }
@@ -219,7 +234,7 @@ export class LandWorld implements PlayableWorld {
   }
 
   getEvidence(id: string): WorldEvidenceRecord | undefined {
-    return id === LAND_EVIDENCE_ID ? LAND_EVIDENCE : undefined
+    return LAND_EVIDENCE_RECORDS.find(record => record.id === id)
   }
 
   isEvidenceCollected(id: string): boolean {
@@ -267,9 +282,8 @@ export class LandWorld implements PlayableWorld {
   }
 
   private getNearbyEvidence(): WorldEvidenceRecord | undefined {
-    if (this.collected.has(LAND_EVIDENCE_ID)) return undefined
     const p = this.controller.player.position
-    return Math.hypot(p.x - LAND_EVIDENCE.position.x, p.z - LAND_EVIDENCE.position.z) < 3.4 ? LAND_EVIDENCE : undefined
+    return LAND_EVIDENCE_RECORDS.find(record => !this.collected.has(record.id) && Math.hypot(p.x - record.position.x, p.z - record.position.z) < 3.4)
   }
 
   private add(mesh: THREE.Object3D): void {
@@ -350,12 +364,13 @@ export class LandWorld implements PlayableWorld {
     this.add(temple)
   }
 
-  private buildEvidenceMarker(): THREE.Group {
+  private buildEvidenceMarker(record: WorldEvidenceRecord): THREE.Group {
     const root = new THREE.Group()
-    root.position.set(LAND_EVIDENCE.position.x, 0, LAND_EVIDENCE.position.z)
+    root.name = `land-evidence-${record.id}`
+    root.position.set(record.position.x, 0, record.position.z)
     root.add(this.box(1.6, 0.28, 1.1, new THREE.Vector3(0, 0.14, 0), this.material('#8e5a3d')))
     const markerMaterial = new THREE.MeshStandardMaterial({ color: '#4b78a6', emissive: '#183957', emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.45 })
-    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), markerMaterial)
+    const shard = new THREE.Mesh(record.id === LAND_PAPYRUS_ID ? new THREE.CylinderGeometry(0.34, 0.34, 0.85, 8) : new THREE.OctahedronGeometry(0.42, 0), markerMaterial)
     shard.position.set(0, 0.78, 0)
     shard.scale.set(0.75, 1.25, 0.75)
     root.add(shard)

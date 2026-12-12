@@ -1,5 +1,7 @@
 export const LAND_SAVE_KEY = 'missing-record.land.progress.v1'
 export const LAND_EVIDENCE_ID = 'land-seal-fragment'
+export const LAND_PAPYRUS_ID = 'land-missing-papyrus'
+export const LAND_EVIDENCE_IDS = [LAND_EVIDENCE_ID, LAND_PAPYRUS_ID] as const
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -11,7 +13,7 @@ export function loadLandProgress(storage: StorageLike): string[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as LandSaveData
     if (!Array.isArray(parsed.collected)) return []
-    return [...new Set(parsed.collected.filter(id => id === LAND_EVIDENCE_ID))]
+    return [...new Set(parsed.collected.filter(id => LAND_EVIDENCE_IDS.includes(id as typeof LAND_EVIDENCE_IDS[number])))]
   } catch {
     return []
   }
@@ -20,7 +22,7 @@ export function loadLandProgress(storage: StorageLike): string[] {
 export function saveLandProgress(storage: StorageLike, collected: string[]): void {
   try {
     storage.setItem(LAND_SAVE_KEY, JSON.stringify({
-      collected: [...new Set(collected.filter(id => id === LAND_EVIDENCE_ID))],
+      collected: [...new Set(collected.filter(id => LAND_EVIDENCE_IDS.includes(id as typeof LAND_EVIDENCE_IDS[number])))],
       savedAt: new Date().toISOString(),
     }))
   } catch {

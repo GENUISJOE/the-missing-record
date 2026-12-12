@@ -6,6 +6,8 @@ import type { ArchiveScene } from '../src/game/archive'
 import { EVIDENCE } from '../src/game/archive'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
+import type { EconomyActivityId } from '../src/game/worlds/economy-types'
+import type { EconomyActivityState } from '../src/game/worlds/economy'
 import { WorldManager } from '../src/game/worlds/world-manager'
 
 function createFixture(options: {
@@ -14,6 +16,9 @@ function createFixture(options: {
   transitionCallback?: (phase: string, world: string) => void
   initialLandCollected?: string[]
   onLandProgress?: (collected: string[]) => void
+  initialEconomyCollected?: string[]
+  initialEconomyActivities?: EconomyActivityId[]
+  initialEconomyState?: Partial<EconomyActivityState>
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -34,6 +39,7 @@ function createFixture(options: {
   const controller = new ExplorerController(renderer, input)
   const archiveScene = new THREE.Scene()
   const collectedArchive = new Set<string>()
+  let economyUnlocked = false
   const archiveStep = vi.fn()
   const archiveAnimationUpdate = vi.fn()
   let inputLocked = false
@@ -41,6 +47,8 @@ function createFixture(options: {
     scene: archiveScene,
     getController: () => controller,
     get progressComplete() { return collectedArchive.size === EVIDENCE.length },
+    get collectedIds() { return [...collectedArchive] },
+    get economyGatewayIsOpen() { return economyUnlocked },
     step: archiveStep,
     updateExplorerAnimation: archiveAnimationUpdate,
     render: vi.fn(),
@@ -53,6 +61,8 @@ function createFixture(options: {
       collectedArchive.add(id)
       return true
     },
+    resetProgress: () => { collectedArchive.clear() },
+    setEconomyGatewayUnlocked: (unlocked: boolean) => { economyUnlocked = unlocked },
     setInputLocked: (locked: boolean) => { inputLocked = locked },
     refreshQualitySettings: vi.fn(),
     openLandGateway: vi.fn(),
@@ -75,6 +85,9 @@ function createFixture(options: {
   }, {
     initialLandCollected: options.initialLandCollected,
     onLandProgress: options.onLandProgress,
+    initialEconomyCollected: options.initialEconomyCollected,
+    initialEconomyActivities: options.initialEconomyActivities,
+    initialEconomyState: options.initialEconomyState,
   })
   return { manager, controller, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
@@ -82,6 +95,13 @@ function createFixture(options: {
 async function enterLand(fixture: ReturnType<typeof createFixture>): Promise<void> {
   for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
   const request = fixture.manager.request({ type: 'enter-world', worldId: 'land' })
+  await vi.advanceTimersByTimeAsync(1050)
+  await request
+}
+
+async function enterEconomy(fixture: ReturnType<typeof createFixture>): Promise<void> {
+  ;(fixture.archive as unknown as { setEconomyGatewayUnlocked: (unlocked: boolean) => void }).setEconomyGatewayUnlocked(true)
+  const request = fixture.manager.request({ type: 'enter-world', worldId: 'economy' })
   await vi.advanceTimersByTimeAsync(1050)
   await request
 }
@@ -170,8 +190,49 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.activeWorldId).toBe('archive')
 
     await enterLand(fixture)
-    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 1, collected: [LAND_EVIDENCE_ID] })
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 2, collected: [LAND_EVIDENCE_ID] })
     expect(fixture.manager.getHudState().nearbyEvidence).toBeUndefined()
+  })
+
+  it('unions Archive, saved LAND, and ECONOMY evidence without duplicates before lazy worlds load', () => {
+    const fixture = createFixture({ initialLandCollected: [LAND_EVIDENCE_ID, LAND_EVIDENCE_ID], initialEconomyCollected: ['economy-broken-seal', 'economy-broken-seal'] })
+    fixture.manager.collectEvidence(EVIDENCE[0].id)
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([EVIDENCE[0].id, LAND_EVIDENCE_ID, 'economy-broken-seal'])
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(true)
+    expect(fixture.manager.getEvidence('economy-broken-seal')?.id).toBe('economy-broken-seal')
+  })
+
+  it('resets Archive, LAND, and ECONOMY evidence and cached Economy state on explicit restart', async () => {
+    const fixture = createFixture({ initialLandCollected: [LAND_EVIDENCE_ID], initialEconomyCollected: ['economy-broken-seal'], initialEconomyActivities: ['scribe-briefing'], initialEconomyState: { fishingStarted: true, fishCaught: 3 } })
+    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+    await enterEconomy(fixture)
+    expect(fixture.manager.getHudState().collected).toContain('economy-broken-seal')
+    expect(fixture.manager.getCollectedEvidenceIds()).toContain(LAND_EVIDENCE_ID)
+
+    expect(fixture.manager.resetProgress()).toBe(true)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([])
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(false)
+
+    await enterEconomy(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 0, collected: [] })
+    const economy = (fixture.manager as unknown as { economy: { isActivityComplete(id: EconomyActivityId): boolean; getActivityState(): EconomyActivityState } }).economy
+    expect(economy.isActivityComplete('scribe-briefing')).toBe(false)
+    expect(economy.getActivityState()).toMatchObject({ fishCaught: 0, fishingStarted: false })
+  })
+
+  it('invalidates cached LAND progress and returns to Archive when explicitly restarted in LAND', async () => {
+    const fixture = createFixture({ initialLandCollected: [LAND_EVIDENCE_ID] })
+    await enterLand(fixture)
+    expect(fixture.manager.getHudState().collected).toContain(LAND_EVIDENCE_ID)
+    expect(fixture.manager.resetProgress()).toBe(true)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([])
+
+    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+    await enterLand(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 0, collected: [] })
   })
 
   it('keeps the player in LAND until the return-opening interval completes', async () => {

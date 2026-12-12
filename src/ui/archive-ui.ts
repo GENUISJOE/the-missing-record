@@ -1,4 +1,6 @@
 import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
+import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
+import { LAND_EVIDENCE_RECORDS } from '../game/worlds/land'
 import type { Quality } from '../engine/save'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 
@@ -28,21 +30,22 @@ export type ArchiveUiActions = {
   closeInspection(): void
   closeNotebook?(): void
   backToNotebook?(): void
-  inspectCollected?(id: EvidenceId): void
+  inspectCollected?(id: string): void
   resetProgress?(): void
 }
 
 export type ArchiveUiState = {
-  world?: 'archive' | 'land'
+  world?: 'archive' | 'land' | 'economy'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
+  nearbyActivity?: { id: string; label: string; completed: false }
   nearbyStatue?: StatueInfo
   nearbyGateway?: string
   zone?: string
   progress: number
   total: number
   map?: ArchiveMapState
-  collected?: EvidenceId[]
+  collected?: string[]
 }
 
 export class ArchiveUi {
@@ -74,6 +77,7 @@ export class ArchiveUi {
   private inspectionOpen = false
   private notebookOpen = false
   private settingsOpen = false
+  private economyBriefingAccept?: () => void
 
   private lastObjective = ''
   private lastProgressKey = ''
@@ -84,7 +88,7 @@ export class ArchiveUi {
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
-  private activeWorld: 'archive' | 'land' = 'archive'
+  private activeWorld: 'archive' | 'land' | 'economy' = 'archive'
 
   constructor(private readonly actions: ArchiveUiActions) {
     this.root = document.getElementById('ui')!
@@ -172,12 +176,14 @@ export class ArchiveUi {
     if (!this.lastZone) this.characterStatusEl.textContent = status
   }
 
-  setProgress(progress: number, total: number, world: 'archive' | 'land' = 'archive'): void {
+  setProgress(progress: number, total: number, world: 'archive' | 'land' | 'economy' = 'archive'): void {
     const key = `${world}:${progress}/${total}`
     if (this.lastProgressKey === key) return
     this.lastProgressKey = key
     this.progressEl.innerHTML = world === 'land'
       ? `قرائن الأرض الموثقة <span dir="ltr">${progress} / ${total}</span>`
+      : world === 'economy'
+        ? `أنشطة الاقتصاد الموثقة <span dir="ltr">${progress} / ${total}</span>`
       : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
@@ -188,11 +194,13 @@ export class ArchiveUi {
     this.objectiveEl.textContent = objective
   }
 
-  clearPrompt(world: 'archive' | 'land' = 'archive'): void {
+  clearPrompt(world: 'archive' | 'land' | 'economy' = 'archive'): void {
     this.lastPromptKey = 'idle'
     this.promptEl.classList.remove('is-visible')
     this.promptEl.innerHTML = world === 'land'
       ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
+      : world === 'economy'
+        ? '<span class="prompt-muted">تابع سجل الزراعة بين الحقول والسوق والمخزن</span>'
       : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
   }
 
@@ -245,6 +253,8 @@ export class ArchiveUi {
     const archiveComplete = world === 'archive' && state.total > 0 && state.progress >= state.total
     const promptKey = state.nearby
       ? `ev:${state.nearby.id}`
+      : state.nearbyActivity
+        ? `activity:${state.nearbyActivity.id}`
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
         : state.nearbyGateway
@@ -255,6 +265,8 @@ export class ArchiveUi {
       this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyGateway))
       if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
+      } else if (state.nearbyActivity) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>${this.escape(state.nearbyActivity.label)}</span>`
       } else if (state.nearbyStatue) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>تمثال ${this.escape(state.nearbyStatue.title)}</b></span>`
       } else if (state.nearbyGateway) {
@@ -266,6 +278,8 @@ export class ArchiveUi {
       } else {
         this.promptEl.innerHTML = world === 'land'
           ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
+          : world === 'economy'
+            ? '<span class="prompt-muted">تابع سجل الزراعة بين الحقول والسوق والمخزن</span>'
           : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
       }
     }
@@ -273,11 +287,11 @@ export class ArchiveUi {
     if (state.collected) this.setCollected(state.collected)
   }
 
-  setCollected(collected: EvidenceId[]): void {
+  setCollected(collected: string[]): void {
     const collectedKey = collected.slice().sort().join(',')
     if (this.lastCollectedKey === collectedKey) return
     this.lastCollectedKey = collectedKey
-    for (const record of EVIDENCE) {
+    for (const record of [...EVIDENCE, ...LAND_EVIDENCE_RECORDS, ...ECONOMY_EVIDENCE]) {
       const has = collected.includes(record.id)
       const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
       row?.classList.toggle('is-collected', has)
@@ -300,7 +314,23 @@ export class ArchiveUi {
       </section>`
   }
 
-  showDiscovery(record: EvidenceRecord | undefined, world: 'archive' | 'land' = 'archive'): void {
+  showEconomyBriefing(accept: () => void): void {
+    this.economyBriefingAccept = accept
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'briefing'
+    this.inspectionModeBadge.textContent = 'تكليف جديد'
+    this.inspectionSavedPill.textContent = 'استمع إلى الكاتب ثم اقبل التحقيق'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'مخزن الحبوب — القرية'
+    this.inspection.querySelector('.inspection-title')!.textContent = 'تكليف الكاتب'
+    this.inspectionBody.innerHTML = `<p class="inspection-description">اختفى سجل الزراعة المفقود من مخزن الحبوب.</p><section class="edu-section"><h3>ما الذي كان في السجل؟</h3><p>كان يحتوي على معلومات عن المحاصيل والحصاد وكميات الحبوب المخزنة.</p></section><section class="edu-section edu-significance"><h3>لماذا يهم العثور عليه؟</h3><p>قد يكشف السجل مسار الحبوب ويصل بين الحقول والقنوات والمخزن، ويساعدنا على فهم القرينة الناقصة.</p></section><button type="button" class="quiet-button" data-action="accept-economy-briefing">أقبل التحقيق</button>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+  }
+
+  showDiscovery(record: EvidenceRecord | undefined, world: 'archive' | 'land' | 'economy' = 'archive'): void {
     if (!record) return
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
@@ -311,6 +341,8 @@ export class ArchiveUi {
     this.inspectionModeBadge.textContent = 'اكتشاف جديد'
     this.inspectionSavedPill.textContent = world === 'land'
       ? 'تم الحفظ تلقائيًا في سجل الأرض'
+      : world === 'economy'
+        ? 'تم الحفظ تلقائيًا في سجل الاقتصاد'
       : 'تم الحفظ تلقائيًا في الأرشيف'
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
@@ -334,7 +366,7 @@ export class ArchiveUi {
     this.inspectionPanel.scrollTop = 0
   }
 
-  showArchiveEntry(record: EvidenceRecord | undefined): void {
+  showArchiveEntry(record: WorldEvidenceRecord | undefined): void {
     if (!record) return
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
@@ -456,6 +488,7 @@ export class ArchiveUi {
     const target = rawTarget.closest<HTMLElement>('[data-action]')
     if (!target) return
     const action = target.dataset.action
+    if (action === 'accept-economy-briefing') { this.economyBriefingAccept?.(); this.economyBriefingAccept = undefined; return }
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()
     if (action === 'notebook') this.actions.toggleNotebook()
@@ -483,8 +516,8 @@ export class ArchiveUi {
     return value.replace(/[<>&"']/g, character => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
   }
 
-  syncWorld(state: WorldHudState, nearbyStatue?: StatueInfo): void {
-    const world = state.world === 'archive' ? 'archive' : 'land'
+  syncWorld(state: WorldHudState, nearbyStatue?: StatueInfo, notebookCollected: string[] = state.collected): void {
+    const world = state.world === 'archive' ? 'archive' : state.world === 'economy' ? 'economy' : 'land'
     if (this.activeWorld !== world) {
       this.activeWorld = world
       this.root.dataset.world = world
@@ -500,27 +533,25 @@ export class ArchiveUi {
     const identity = state.identity.split('/')[0].trim()
     this.identityEl.textContent = identity
     this.brandIdentityEl.textContent = identity
-    const collected = state.world === 'archive'
-      ? state.collected.filter((id): id is EvidenceId => EVIDENCE.some(record => record.id === id))
-      : undefined
     this.sync({
       world,
       objective: state.objective ?? '',
       nearby: nearbyStatue ? undefined : state.nearbyEvidence,
       nearbyStatue: world === 'archive' ? nearbyStatue : undefined,
+      nearbyActivity: state.nearbyActivity,
       nearbyGateway: state.nearbyGateway,
       zone: state.zone,
       progress: state.progress,
       total: state.total,
       map: state.map,
-      collected,
+      collected: notebookCollected,
     })
   }
 
   private template(): string {
-    const evidenceRows = EVIDENCE.map(record => `
+    const evidenceRows = [...EVIDENCE, ...LAND_EVIDENCE_RECORDS, ...ECONOMY_EVIDENCE].map((record, index) => `
       <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
-        <span class="evidence-row-index" dir="ltr">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
+        <span class="evidence-row-index" dir="ltr">${String(index + 1).padStart(2, '0')}</span>
         <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
         <span class="evidence-row-state">غير مكتشف</span>
       </button>`).join('')
