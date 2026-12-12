@@ -44,11 +44,21 @@ export class ExplorerController {
   get cameraMode(): CameraMode { return this.cameraMode_ }
   get cameraModeLabel(): string { return this.cameraMode_ === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث' }
   get playerYaw(): number { return this.yaw }
+  get pitchAngle(): number { return this.pitch }
   get groundedState(): boolean { return this.grounded }
   get moving(): boolean { return Boolean(this.player.userData.moving) }
   get sprinting(): boolean { return Boolean(this.player.userData.sprinting) }
 
   setInputLocked(locked: boolean): void { this.inputLocked = locked }
+
+  setYaw(yaw: number): void {
+    this.yaw = yaw
+    this.player.rotation.y = yaw - EXPLORER_LOCAL_FORWARD_OFFSET
+  }
+
+  setPitch(pitch: number): void {
+    this.pitch = THREE.MathUtils.clamp(pitch, -0.78, 0.68)
+  }
 
   setScriptedCamera(pos: THREE.Vector3, target: THREE.Vector3): void {
     if (!this.scriptedCamera) {

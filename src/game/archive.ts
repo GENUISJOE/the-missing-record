@@ -76,11 +76,15 @@ const modelModules = import.meta.glob('/assets/models/*.glb', { eager: true, que
 
 const glyphs = ['eye', 'reed', 'ankh', 'bird', 'lotus', 'sun', 'reed', 'eye', 'bird', 'ankh', 'lotus', 'sun'] as const
 
+const ECONOMY_PORTAL_PASSAGE = { minX: -1.45, maxX: 1.45, minZ: -14.55, maxZ: -12.0 } as const
+const ECONOMY_PORTAL_THRESHOLD_Z = -13.85
+
 import { EXPLORER_LOCAL_FORWARD_OFFSET } from './archive/types'
 
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
   initialRecordRestored?: boolean
+  initialEconomyUnlocked?: boolean
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
 }
@@ -132,6 +136,12 @@ export class ArchiveScene {
   private landGatewayLeftDoor?: THREE.Group
   private landGatewayRightDoor?: THREE.Group
   private landGatewayOpening = false
+  private economyGatewayUnlocked = false
+  private economyGatewayOpening = false
+  private economyGatewayCollider?: BoxCollider
+  private economyGatewayLeftDoor?: THREE.Group
+  private economyGatewayRightDoor?: THREE.Group
+  private economyPortalTriggered = false
   private landGatewayProgress = 0
   private landPortalTriggered = false
   private landPortalGroup?: THREE.Group
@@ -155,7 +165,7 @@ export class ArchiveScene {
   readonly ready: Promise<void>
   private explorerMixer?: THREE.AnimationMixer
   private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
-  private explorerState: ExplorerState = 'idle'
+  private explorerState_: ExplorerState = 'idle'
   private fallbackLimbs?: {
     leftLeg: THREE.Group
     rightLeg: THREE.Group
@@ -168,7 +178,7 @@ export class ArchiveScene {
   private shadowRefreshTimer = 0
   private wasExplorerActive = false
 
-  constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
+  constructor(private readonly renderer: Renderer, readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
     this.controller = controller ?? new ExplorerController(renderer, input)
     this.player = this.controller.player
     this.playerVisual = this.controller.playerVisual
@@ -328,6 +338,8 @@ export class ArchiveScene {
     this.buildReliefGallery()
     this.buildArtifacts()
     this.buildFutureGateways()
+    this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
+    if (this.economyGatewayUnlocked) this.openEconomyGateway()
     if (this.progressComplete) this.openLandGateway()
     this.buildTorches()
 
@@ -344,6 +356,18 @@ export class ArchiveScene {
   }
 
   get cameraModeLabel(): string { return this.controller.cameraModeLabel }
+  get yaw(): number { return this.controller.playerYaw }
+  set yaw(value: number) { this.controller.setYaw(value) }
+  get pitch(): number { return this.controller.pitchAngle }
+  set pitch(value: number) { this.controller.setPitch(value) }
+  get cameraMode(): CameraMode { return this.controller.cameraMode }
+  get explorerState(): ExplorerState { return this.explorerState_ }
+  get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
+  setEconomyGatewayUnlocked(unlocked: boolean): void {
+    this.economyGatewayUnlocked = unlocked
+    if (unlocked) this.openEconomyGateway()
+    else this.resetEconomyGateway()
+  }
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
@@ -351,17 +375,22 @@ export class ArchiveScene {
   getController(): ExplorerController { return this.controller }
 
   getCollisionContext(): WorldCollisionContext {
-    const portalOpen = this.isLandPortalTraversable()
-    const inLandDoorwayX = portalOpen && this.player.position.x >= LAND_PORTAL_PASSAGE.minX && this.player.position.x <= LAND_PORTAL_PASSAGE.maxX
+    const landPortalOpen = this.isLandPortalTraversable()
+    const economyPortalOpen = this.isEconomyPortalTraversable()
+    const passages = [
+      ...(landPortalOpen ? [LAND_PORTAL_PASSAGE] : []),
+      ...(economyPortalOpen ? [ECONOMY_PORTAL_PASSAGE] : []),
+    ]
+    const x = this.player.position.x
+    const inLandDoorway = landPortalOpen && x >= LAND_PORTAL_PASSAGE.minX && x <= LAND_PORTAL_PASSAGE.maxX
+    const inEconomyDoorway = economyPortalOpen && x >= ECONOMY_PORTAL_PASSAGE.minX && x <= ECONOMY_PORTAL_PASSAGE.maxX
     return {
       colliders: this.colliders,
-      bounds: portalOpen
-        ? { ...ARCHIVE_ROOM_BOUNDS, passages: [LAND_PORTAL_PASSAGE] }
-        : ARCHIVE_ROOM_BOUNDS,
+      bounds: passages.length ? { ...ARCHIVE_ROOM_BOUNDS, passages } : ARCHIVE_ROOM_BOUNDS,
       cameraBounds: {
         minX: -22.2,
         maxX: 22.2,
-        minZ: inLandDoorwayX ? -14.7 : -13.6,
+        minZ: inLandDoorway || inEconomyDoorway ? -14.7 : -13.6,
         maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75,
         minY: 0.65,
         maxY: 11.0,
@@ -375,6 +404,7 @@ export class ArchiveScene {
 
   attachPlayer(): void {
     this.landPortalTriggered = false
+    this.economyPortalTriggered = false
     this.controller.attachTo(this.scene)
   }
 
@@ -483,14 +513,32 @@ export class ArchiveScene {
 
   resetProgress(): void {
     this.collected.clear()
-    for (const [, marker] of this.evidenceMarkers) {
-      marker.visible = true
-    }
+    for (const [, marker] of this.evidenceMarkers) marker.visible = true
     this.resetLandGateway()
+    this.setEconomyGatewayUnlocked(false)
+    this.recordRestored = false
+    this.recordRestoring = false
+    this.recordRestoreProgress = 0
+    if (this.missingRecordSlot) this.missingRecordSlot.visible = true
+    if (this.missingRecordInlay) {
+      this.missingRecordInlay.visible = false
+      this.missingRecordInlay.position.set(-0.28, 3.135, -1.32)
+    }
+    if (this.missingRecordLight) this.missingRecordLight.intensity = 0
   }
 
   isLandPortalTraversable(): boolean {
     return this.progressComplete && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+  }
+
+  isEconomyPortalTraversable(): boolean {
+    return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false
+  }
+
+  private isInsideEconomyPortalThreshold(): boolean {
+    return this.isEconomyPortalTraversable()
+      && Math.abs(this.player.position.x) <= 1.45
+      && this.player.position.z <= ECONOMY_PORTAL_THRESHOLD_Z
   }
 
   private isInsideLandPortalThreshold(): boolean {
@@ -537,6 +585,7 @@ export class ArchiveScene {
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyGateway: this.getNearbyGateway(),
       landPortalOpen: this.isLandPortalTraversable(),
+      economyGatewayOpen: this.isEconomyPortalTraversable(),
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -556,12 +605,20 @@ export class ArchiveScene {
       this.landPortalTriggered = true
       return { type: 'enter-world', worldId: 'land' }
     }
+    if (!this.economyPortalTriggered && this.isInsideEconomyPortalThreshold()) {
+      this.economyPortalTriggered = true
+      return { type: 'enter-world', worldId: 'economy' }
+    }
 
     if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     if (nearby?.kind === 'evidence') return { type: 'evidence', evidenceId: nearby.record.id }
 
     const gateway = this.getNearbyGateway()
-    if (gateway === 'الاقتصاد') return { type: 'sealed-gateway', worldId: 'economy' }
+    if (gateway === 'الاقتصاد') {
+      return this.economyGatewayUnlocked
+        ? { type: 'enter-world', worldId: 'economy' }
+        : { type: 'sealed-gateway', worldId: 'economy' }
+    }
     if (gateway === 'المملكة') return { type: 'sealed-gateway', worldId: 'kingdom' }
     return undefined
   }
@@ -607,6 +664,20 @@ export class ArchiveScene {
     if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = 0
     if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 0
     this.applyLandGatewayVisualProgress(0)
+  }
+
+  resetEconomyGateway(): void {
+    this.economyGatewayOpening = false
+    this.economyPortalTriggered = false
+    if (this.economyGatewayCollider) this.economyGatewayCollider.active = true
+    if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = 0
+    if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 0
+  }
+
+  private openEconomyGateway(): void {
+    if (!this.economyGatewayUnlocked || !this.economyGatewayCollider || !this.economyGatewayLeftDoor || !this.economyGatewayRightDoor) return
+    if (this.economyGatewayOpening || this.economyGatewayCollider.active === false) return
+    this.economyGatewayOpening = true
   }
 
   getMapState(): {
@@ -702,8 +773,8 @@ export class ArchiveScene {
   }
 
   private playExplorerState(state: ExplorerState): void {
-    if (this.explorerState === state) return
-    this.explorerState = state
+    if (this.explorerState_ === state) return
+    this.explorerState_ = state
     const next = this.explorerActions[state] ?? this.explorerActions.idle
     if (!next) return
     for (const action of Object.values(this.explorerActions)) if (action && action !== next) action.fadeOut(0.16)
@@ -753,12 +824,23 @@ export class ArchiveScene {
         this.landGatewayOpening = false
       }
     }
+    if (this.economyGatewayOpening && this.economyGatewayCollider?.active !== false) {
+      const current = Math.abs(this.economyGatewayLeftDoor?.rotation.y ?? 0)
+      const opening = current + (1.35 - current) * (1 - Math.exp(-7 * dt))
+      if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = -opening
+      if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = opening
+      if (Math.abs(1.35 - opening) <= 0.01) {
+        if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = -1.35
+        if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 1.35
+        if (this.economyGatewayCollider) this.economyGatewayCollider.active = false
+        this.economyGatewayOpening = false
+      }
+    }
     if (this.landGatewayProgress > 0) {
       this.applyLandGatewayVisualProgress(this.landGatewayProgress)
     }
-    if (this.landPortalTriggered && this.player.position.z > -13.2) {
-      this.landPortalTriggered = false
-    }
+    if (this.landPortalTriggered && this.player.position.z > -13.2) this.landPortalTriggered = false
+    if (this.economyPortalTriggered && this.player.position.z > -13.2) this.economyPortalTriggered = false
     if (this.recordRestoring && this.missingRecordInlay) {
       this.recordRestoreProgress = Math.min(1, this.recordRestoreProgress + dt / 1.45)
       const p = this.recordRestoreProgress
@@ -1927,15 +2009,40 @@ export class ArchiveScene {
         emblem.position.set(halfWidth, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
+      } else if (i === 1) {
+        const halfWidth = 3.125
+        const leftDoor = new THREE.Group()
+        leftDoor.name = 'ECONOMY gateway grain door left hinge'
+        leftDoor.position.set(-halfWidth, 0, -0.58)
+        leftDoor.add(this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.bronze, true, true))
+        const rightDoor = new THREE.Group()
+        rightDoor.name = 'ECONOMY gateway grain door right hinge'
+        rightDoor.position.set(halfWidth, 0, -0.58)
+        rightDoor.add(this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.bronze, true, true))
+        for (const door of [leftDoor, rightDoor]) {
+          for (const y of [1.7, 2.7, 3.7, 4.7]) door.add(this.box(2.1, 0.08, 0.08, 0, y, 0.16, this.gold, false, false))
+        }
+        const emblem = this.makeGatewayEmblem(labels[i])
+        emblem.position.set(halfWidth, 3.4, 0.15)
+        leftDoor.add(emblem)
+        gate.add(leftDoor, rightDoor)
+        for (const x of [-4.2, 4.2]) {
+          gate.add(this.box(0.65, 2.2, 0.65, x, 1.1, 0, this.vesselGold, true, true))
+          for (const offset of [-0.22, 0.22]) gate.add(this.box(0.12, 1.1, 0.12, x + offset, 2.45, 0, this.gold, false, false))
+        }
+        this.economyGatewayLeftDoor = leftDoor
+        this.economyGatewayRightDoor = rightDoor
       } else {
         gate.add(this.box(6.25, 5.95, 0.22, 0, 3.3, -0.58, this.basalt, false, true))
         gate.add(this.makeGatewayEmblem(labels[i]))
       }
-      this.scene.add(i === 0 ? gate : mergeStaticGroup(gate))
+      this.scene.add(i === 0 || i === 1 ? gate : mergeStaticGroup(gate))
       if (i === 0) {
         this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
         this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
         this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
+      } else if (i === 1) {
+        this.economyGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
       } else {
         this.addCollider(xs[i], -13.65, 3.9, 0.55)
       }

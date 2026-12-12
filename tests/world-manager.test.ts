@@ -14,6 +14,7 @@ function createFixture(options: {
   transitionCallback?: (phase: string, world: string) => void
   initialLandCollected?: string[]
   onLandProgress?: (collected: string[]) => void
+  economyUnlocked?: boolean
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -41,6 +42,8 @@ function createFixture(options: {
     scene: archiveScene,
     getController: () => controller,
     get progressComplete() { return collectedArchive.size === EVIDENCE.length },
+    get economyGatewayIsOpen() { return options.economyUnlocked ?? false },
+    setEconomyGatewayUnlocked: vi.fn(),
     step: archiveStep,
     updateExplorerAnimation: archiveAnimationUpdate,
     render: vi.fn(),
@@ -124,6 +127,23 @@ describe('WorldManager transition lifecycle', () => {
     expect(LAND_EVIDENCE.fictionalNote).toContain('ليست أثرًا تاريخيًا حقيقيًا')
   })
 
+  it('does not allow ECONOMY entry while its Archive gateway is locked', async () => {
+    const fixture = createFixture()
+    await fixture.manager.request({ type: 'enter-world', worldId: 'economy' })
+    expect(fixture.manager.activeWorldId).toBe('archive')
+  })
+
+  it('enters the ECONOMY world after the gateway is unlocked and restores the requested HUD world', async () => {
+    const fixture = createFixture({ economyUnlocked: true })
+    const request = fixture.manager.request({ type: 'enter-world', worldId: 'economy' })
+    await vi.advanceTimersByTimeAsync(1050)
+    await request
+    expect(fixture.manager.activeWorldId).toBe('economy')
+    expect(fixture.manager.getHudState().world).toBe('economy')
+    expect(fixture.controller.player.parent).not.toBe(fixture.archive.scene)
+    expect(fixture.archive.setEconomyGatewayUnlocked).toHaveBeenCalledWith(true)
+  })
+
   it('updates the shared Archive character animation exactly once while LAND owns movement', async () => {
     const fixture = createFixture()
     await enterLand(fixture)
@@ -160,6 +180,7 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
     expect(fixture.manager.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
     expect(saved).toEqual([[LAND_EVIDENCE_ID]])
+    expect(fixture.archive.setEconomyGatewayUnlocked).toHaveBeenCalledWith(true)
 
     fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
