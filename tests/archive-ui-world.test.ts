@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EVIDENCE, type EvidenceRecord } from '../src/game/archive'
 import { LAND_EVIDENCE } from '../src/game/worlds/land'
+import { ECONOMY_EVIDENCE } from '../src/game/worlds/economy'
 import type { WorldHudState } from '../src/game/worlds/types'
 import { ArchiveUi } from '../src/ui/archive-ui'
 
@@ -97,6 +98,38 @@ describe('ArchiveUi multi-world presentation', () => {
 
     ui.syncWorld({ ...landState, nearbyEvidence: LAND_EVIDENCE, nearbyGateway: undefined })
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain(LAND_EVIDENCE.title)
+  })
+
+  it('shows ECONOMY activity prompts, gateway state, and collected evidence without disturbing LAND UI', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+    const economyState: WorldHudState = {
+      world: 'economy',
+      identity: 'الاقتصاد / ECONOMY',
+      objective: 'ابدأ بمهمة الكاتب.',
+      nearbyActivity: { id: 'scribe-briefing', label: 'تحدث إلى الكاتب لقبول التحقيق', completed: false },
+      progress: 0,
+      total: 12,
+      collected: [],
+      archiveControls: false,
+    }
+
+    ui.syncWorld(economyState)
+    expect(root.dataset.world).toBe('economy')
+    expect(root.querySelector('.world-identity').textContent).toBe('الاقتصاد')
+    expect(root.querySelector('.evidence-progress-copy').innerHTML).toContain('أنشطة الاقتصاد الموثقة')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('تحدث إلى الكاتب لقبول التحقيق')
+
+    ui.setCollected([ECONOMY_EVIDENCE[0].id])
+    expect(root.querySelector(`[data-notebook-evidence="${ECONOMY_EVIDENCE[0].id}"]`).classList.contains('is-collected')).toBe(true)
+
+    ui.syncWorld({ ...economyState, nearbyActivity: undefined, nearbyGateway: 'الاقتصاد', economyGatewayOpen: true })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة الاقتصاد مفتوحة')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('اعبر البوابة للدخول إلى الاقتصاد')
+
+    ui.syncWorld({ ...economyState, nearbyActivity: undefined, nearbyGateway: 'العودة إلى الأرشيف' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('>E</span>')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('العودة إلى الأرشيف')
   })
 
   it('updates the nearby LAND gateway prompt at 3/3 while keeping other Archive gates sealed', () => {
