@@ -454,9 +454,8 @@ button {
 
 #ui[data-world='land'] .archive-map,
 #ui[data-world='land'] .archive-controls,
-#ui[data-world='land'] .notebook-list,
-#ui[data-world='land'] .notebook-footer,
-#ui[data-world='archive'] .notebook-land-section {
+#ui[data-world='economy'] .archive-map,
+#ui[data-world='economy'] .archive-controls {
   display: none !important;
 }
 
@@ -1496,6 +1495,33 @@ button {
 }
 
 .notebook-land-empty {
+  padding: 14px 16px;
+  border: 1px dashed rgba(201, 153, 87, 0.35);
+  color: rgba(236, 209, 167, 0.78);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.notebook-economy-section {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(201, 153, 87, 0.24);
+}
+
+.notebook-economy-heading {
+  margin-bottom: 10px;
+  color: #e0bd88;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.notebook-economy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notebook-economy-empty {
   padding: 14px 16px;
   border: 1px dashed rgba(201, 153, 87, 0.35);
   color: rgba(236, 209, 167, 0.78);

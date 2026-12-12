@@ -23,8 +23,8 @@ async function openGame(context, errors) {
   await page.evaluate(async () => {
     await document.fonts.ready
     const family = getComputedStyle(document.querySelector('.intro-card h2')).fontFamily
-    if (!family.startsWith('ManusCC0')) throw new Error(`Unexpected archive font: ${family}`)
-    if (!document.querySelector('.intro-card')?.textContent?.toLowerCase().includes('fictional')) throw new Error('fictional framing missing')
+    if (!family.startsWith('"Noto Sans Arabic"')) throw new Error(`Unexpected archive font: ${family}`)
+    if (!document.querySelector('.intro-card')?.textContent?.includes('متخيّل')) throw new Error('fictional framing missing')
   })
   return page
 }
@@ -144,7 +144,7 @@ try {
   if (!near(thirdPerson.playerRotation, 0, 0.4) || thirdPerson.explorerState !== 'run') throw new Error(`sprint orientation/state incorrect: yaw=${thirdPerson.playerRotation} state=${thirdPerson.explorerState}`)
   await page.keyboard.press('c')
   await page.waitForTimeout(120)
-  if (!(await page.locator('.mode-label').textContent()).includes('FIRST PERSON')) throw new Error('camera switch while moving failed')
+  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الأول')) throw new Error('camera switch while moving failed')
   await page.keyboard.up('KeyW')
   await page.keyboard.up('ShiftLeft')
   await page.waitForTimeout(80)
@@ -156,18 +156,18 @@ try {
 
   await page.keyboard.press('c')
   await page.waitForTimeout(120)
-  if (!(await page.locator('.mode-label').textContent()).includes('THIRD PERSON')) throw new Error('C did not switch to third person')
+  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الثالث')) throw new Error('C did not switch to third person')
   await page.keyboard.press('c')
-  if (!(await page.locator('.mode-label').textContent()).includes('FIRST PERSON')) throw new Error('C did not switch back to first person')
+  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الأول')) throw new Error('C did not switch back to first person')
 
   await page.evaluate(() => window.__game.scene.player.position.set(0, 0, 2.2))
   await page.keyboard.press('e')
   await page.waitForSelector('.inspection-modal.is-open')
-  if (!(await page.locator('.inspection-title').textContent()).toLowerCase().includes('incomplete')) throw new Error('record inspection did not open')
+  if (!(await page.locator('.inspection-title').textContent()).includes('السجل الناقص')) throw new Error('record inspection did not open')
+  if (!(await page.locator('.inspection-mode-badge').textContent()).includes('اكتشاف جديد')) throw new Error('discovery status did not appear')
+  if (!(await page.locator('.inspection-saved-pill').textContent()).includes('تم الحفظ تلقائيًا')) throw new Error('automatic evidence save status did not appear')
+  if (!(await page.evaluate(() => window.__game.scene.collectedIds.includes('record-fragment')))) throw new Error('evidence was not collected automatically')
   await page.screenshot({ path: `${out}/03-inspection.png` })
-  await page.click('[data-action="collect-evidence"]')
-  await page.waitForTimeout(120)
-  if (!(await page.locator('.collect-button').isDisabled())) throw new Error('evidence was not collected')
   if (!(await page.locator('.evidence-progress').textContent()).includes('1 / 3')) throw new Error('evidence progress did not update')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
@@ -175,9 +175,12 @@ try {
   await page.keyboard.press('n')
   await page.waitForSelector('.notebook-drawer.is-open')
   if (await page.locator('.evidence-row.is-collected').count() !== 1) throw new Error('notebook did not show collected evidence')
+  const collectedRow = page.locator('[data-notebook-evidence="record-fragment"]')
+  if (!(await collectedRow.getAttribute('class'))?.includes('is-collected')) throw new Error('discovered evidence row was not marked collected')
+  if (!(await collectedRow.locator('.evidence-row-state').textContent()).includes('مؤرشف')) throw new Error('discovered evidence status did not appear in notebook')
   await page.screenshot({ path: `${out}/04-notebook.png` })
   await page.keyboard.press('Escape')
-  await page.waitForSelector('.notebook-drawer:not(.is-open)')
+  await page.waitForFunction(() => !document.querySelector('.notebook-drawer')?.classList.contains('is-open'))
 
   await desktop.close()
   if (errors.length) throw new Error(`console errors:\n  ${errors.join('\n  ')}`)
