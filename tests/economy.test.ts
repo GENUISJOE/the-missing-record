@@ -225,3 +225,74 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(donkey.world.completeActivity('donkey-transport')).toBe(false)
   })
 })
+
+describe('Economy Phase 3 investigation activities', () => {
+  const phase2 = ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport'] as const
+
+  it('completes the three-step market trade from delivered inventory exactly once', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: [...phase2], initialState: { marketGrain: 3, marketFish: 3, boatUnloaded: true, donkeyUnloaded: true } })
+    interactAt(controller, pressed, 4, -13)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ grainWeighed: true, marketGrain: 3 })
+    interactAt(controller, pressed, 4, -13)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ fishExchanged: true, marketFish: 0 })
+    interactAt(controller, pressed, 4, -13)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'market-trade' })
+    expect(world.completeActivity('market-trade')).toBe(true)
+    expect(world.completeActivity('market-trade')).toBe(false)
+  })
+
+  it('requires administration explanation and map examination before completion', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: [...phase2, 'market-trade'] })
+    interactAt(controller, pressed, -20, -16)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState().stateAdminInspected).toBe(true)
+    interactAt(controller, pressed, -20, -16)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'state-role' })
+    expect(world.completeActivity('state-role')).toBe(true)
+    expect(world.getActivityState().stateMapExamined).toBe(true)
+  })
+
+  it('requires both records and explicit discrepancy identification', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: [...phase2, 'market-trade', 'state-role'] })
+    interactAt(controller, pressed, -22.5, -18)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState().oldRecordViewed).toBe(true)
+    interactAt(controller, pressed, -17.5, -18)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState().stateRecordViewed).toBe(true)
+    interactAt(controller, pressed, -17.5, -18)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'record-comparison' })
+    expect(world.completeActivity('record-comparison')).toBe(true)
+  })
+
+  it('activates the mechanism, enters the chamber, then collects the record before completion', () => {
+    const initialCollected = ['economy-broken-seal', 'economy-canal-symbol', 'economy-clay-tablet', 'economy-market-discrepancy']
+    const activities = [...phase2, 'market-trade', 'state-role', 'record-comparison'] as const
+    const { world, controller, pressed } = createWorld({ initialCollected, initialActivities: [...activities] })
+    interactAt(controller, pressed, 8, 4.5)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState()).toMatchObject({ mechanismActivated: true, chamberOpen: true, chamberEntered: false })
+    controller.player.position.set(8, -3, 8)
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getActivityState().chamberEntered).toBe(true)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('economy-missing-register')
+    expect(world.collectEvidence('economy-missing-register')).toBe(true)
+    expect(world.collectEvidence('economy-missing-register')).toBe(false)
+    interactAt(controller, pressed, 8, 8)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'hidden-chamber' })
+    expect(world.completeActivity('hidden-chamber')).toBe(true)
+    controller.player.position.set(12, 0, 8)
+    interactAt(controller, pressed, 12, 8)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'scribe-confirm' })
+    expect(world.completeActivity('scribe-confirm')).toBe(true)
+  })
+
+  it('round-trips Phase 3 state and clamps invalid quantities without duplicating records', () => {
+    const store = storage()
+    saveEconomyProgress(store, { collected: ['economy-missing-register', 'economy-missing-register'], activities: ['market-trade', 'hidden-chamber', 'not-valid'] as never[], state: { marketGrain: 4.8, marketFish: -2, grainWeighed: true, tradeCompleted: true, chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true } })
+    expect(loadEconomyProgress(store)).toEqual({ collected: ['economy-missing-register'], activities: ['market-trade', 'hidden-chamber'], state: { marketGrain: 4, marketFish: 0, grainWeighed: true, tradeCompleted: true, chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true } })
+  })
+})

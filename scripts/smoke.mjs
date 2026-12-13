@@ -29,17 +29,18 @@ async function openGame(context, errors) {
   return page
 }
 const playerState = page => page.evaluate(() => {
-  const { scene } = window.__game
-  const position = scene.player?.position
+  const { scene, worlds } = window.__game
+  const controller = worlds?.controllerRef ?? scene.getController()
+  const position = controller.player?.position
   return {
     x: position?.x ?? 0,
     y: position?.y ?? 0,
     z: position?.z ?? 0,
-    yaw: scene.yaw,
-    pitch: scene.pitch,
-    playerRotation: scene.player?.rotation.y ?? 0,
-    explorerState: scene.explorerState,
-    cameraMode: scene.cameraMode,
+    yaw: controller.playerYaw,
+    pitch: controller.pitch,
+    playerRotation: controller.player?.rotation.y ?? 0,
+    explorerState: controller.sprinting ? 'run' : controller.moving ? 'walk' : 'idle',
+    cameraMode: controller.cameraMode,
   }
 })
 async function moveFor(page, code, milliseconds = 240) {
@@ -65,14 +66,14 @@ try {
   await page.locator('#game').click({ position: { x: 720, y: 450 } })
   await page.waitForTimeout(100)
   if (!(await page.evaluate(() => document.pointerLockElement === document.getElementById('game')))) throw new Error('canvas did not acquire pointer lock')
-  await page.evaluate(() => { window.__game.scene.pitch = 0 })
+  await page.evaluate(() => { window.__game.worlds.controllerRef.pitch = 0 })
   await page.mouse.move(720, 350)
   await page.waitForTimeout(120)
-  const realMouseUpPitch = await page.evaluate(() => window.__game.scene.pitch)
+  const realMouseUpPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
   if (!(realMouseUpPitch > 0)) throw new Error(`real mouse up did not look up: ${realMouseUpPitch}`)
   await page.mouse.move(720, 450)
   await page.waitForTimeout(120)
-  const realMouseDownPitch = await page.evaluate(() => window.__game.scene.pitch)
+  const realMouseDownPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
   if (!(realMouseDownPitch < realMouseUpPitch)) throw new Error(`real mouse down did not look down: ${realMouseDownPitch}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
@@ -80,21 +81,22 @@ try {
 
   // Validate mouse vertical sign: synthetic negative movementY is mouse-up and must raise pitch;
   // positive movementY is mouse-down and must lower it.
-  const initialPitch = await page.evaluate(() => window.__game.scene.pitch)
-  await page.evaluate(() => { window.__game.scene.input.look.y = -0.25 })
+  const initialPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
+  await page.evaluate(() => { window.__game.input.look.y = -0.25 })
   await page.waitForTimeout(100)
-  const pitchAfterMouseUp = await page.evaluate(() => window.__game.scene.pitch)
+  const pitchAfterMouseUp = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
   if (!(pitchAfterMouseUp > initialPitch)) throw new Error('mouse up did not look up')
-  await page.evaluate(() => { window.__game.scene.input.look.y = 0.25 })
+  await page.evaluate(() => { window.__game.input.look.y = 0.25 })
   await page.waitForTimeout(100)
-  const pitchAfterMouseDown = await page.evaluate(() => window.__game.scene.pitch)
+  const pitchAfterMouseDown = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
   if (!(pitchAfterMouseDown < pitchAfterMouseUp)) throw new Error('mouse down did not look down')
 
   // Freeze a predictable heading: yaw PI faces -Z, with screen-right +X.
   await page.evaluate(() => {
-    const { scene } = window.__game
-    scene.yaw = Math.PI
-    scene.pitch = 0
+    const { scene, worlds } = window.__game
+    const controller = worlds.controllerRef
+    controller.setYaw(Math.PI)
+    controller.pitch = 0
     scene.player.position.set(0, 0, 6)
   })
   const directionalCases = [
@@ -122,9 +124,11 @@ try {
 
   // Third-person visual orientation: fallback explorer faces -Z at idle, then follows travel.
   await page.evaluate(() => {
-    const { scene } = window.__game
-    scene.setCameraMode('third')
-    scene.yaw = Math.PI
+    const { scene, worlds } = window.__game
+    const controller = worlds.controllerRef
+    controller.setCameraMode('third')
+    controller.setYaw(Math.PI)
+    controller.pitch = 0
     scene.player.position.set(0, 0, 6)
     scene.player.rotation.y = 0
   })
@@ -179,7 +183,8 @@ try {
   if (!(await collectedRow.getAttribute('class'))?.includes('is-collected')) throw new Error('discovered evidence row was not marked collected')
   if (!(await collectedRow.locator('.evidence-row-state').textContent()).includes('مؤرشف')) throw new Error('discovered evidence status did not appear in notebook')
   await page.screenshot({ path: `${out}/04-notebook.png` })
-  await page.keyboard.press('Escape')
+  await page.keyboard.press('n')
+  await page.waitForTimeout(500)
   await page.waitForFunction(() => !document.querySelector('.notebook-drawer')?.classList.contains('is-open'))
 
   await desktop.close()

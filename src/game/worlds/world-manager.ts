@@ -71,14 +71,19 @@ export class WorldManager {
   getHudState(): WorldHudState {
     if (this.activeWorld === 'archive') {
       return { ...this.archive.getHudState(), economyPortalOpen: this.archive.isEconomyPortalTraversable?.() ?? this.archive.economyGatewayIsOpen,
-        collected: this.getCollectedEvidenceIds(), notebookEntries: this.getWorldNotebookEntries() }
+        collected: this.archive.collectedIds, notebookEntries: this.getWorldNotebookEntries() }
     }
     if (this.activeWorld === 'land') {
-      return { ...(this.land?.getHudState() ?? this.emptyHud('land')), collected: this.getCollectedEvidenceIds(),
+      return { ...(this.land?.getHudState() ?? this.emptyHud('land')), collected: this.getActiveWorldCollected('land'),
         notebookEntries: this.getWorldNotebookEntries() }
     }
-    return { ...(this.economy?.getHudState() ?? this.emptyHud('economy')), collected: this.getCollectedEvidenceIds(),
+    return { ...(this.economy?.getHudState() ?? this.emptyHud('economy')), collected: this.getActiveWorldCollected('economy'),
       notebookEntries: this.getWorldNotebookEntries() }
+  }
+
+  private getActiveWorldCollected(world: 'land' | 'economy'): string[] {
+    if (world === 'land') return [...new Set([...(this.options.initialLandCollected ?? []), ...(this.land?.getHudState().collected ?? [])])]
+    return [...new Set([...(this.options.initialEconomyCollected ?? []), ...(this.economy?.getHudState().collected ?? [])])]
   }
 
   consumeInteraction(): WorldInteraction | undefined {

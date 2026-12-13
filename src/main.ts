@@ -332,6 +332,17 @@ async function boot(): Promise<void> {
     } else if (interaction.type === 'economy-briefing') {
       ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
     } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive' || interaction.type === 'economy-activity') {
+      if (interaction.type === 'economy-activity') {
+        const messages: Partial<Record<typeof interaction.activityId, string>> = {
+          'market-trade': 'تم وزن الحبوب وتبادل السمك وتسجيل نتيجة السوق.',
+          'state-role': 'يوضح سجل الإدارة دور الدولة في تنظيم الري والإنتاج والنقل والتبادل.',
+          'record-comparison': 'قورنت دفاتر السوق والدولة وحدد فرق الكمية المرتبط بالنقل.',
+          'hidden-chamber': 'فُتحت الحجرة الخفية واكتُشف طريق سجل الزراعة المفقود.',
+          'scribe-confirm': 'أكّد الكاتب استعادة سجل الزراعة؛ افتُتحت بوابة العودة إلى الأرشيف.',
+        }
+        const message = messages[interaction.activityId]
+        if (message) ui?.showRestorationBanner(message)
+      }
       void worlds?.request(interaction)
     } else if (interaction.type === 'sealed-gateway') {
       audio?.play('ui')
