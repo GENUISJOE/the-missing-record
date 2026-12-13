@@ -196,7 +196,7 @@ export class EconomyWorld implements PlayableWorld {
     if (id === 'record-comparison' && !this.state.discrepancyIdentified) return false
     if (id === 'hidden-chamber' && !this.state.missingRecordCollected) return false
     if (id === 'scribe-confirm' && !this.state.scribeConfirmed) return false
-    this.activities.add(id); this.applyVisualState(); this.emitProgress(); return true
+    this.activities.add(id); if (id === 'scribe-confirm') this.returnOpen = true; this.applyVisualState(); this.emitProgress(); return true
   }
 
   step(dt: number): void {
