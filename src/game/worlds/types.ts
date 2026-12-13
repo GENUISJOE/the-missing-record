@@ -7,11 +7,19 @@ import type { EconomyActivityId } from './economy-types'
 
 export type WorldId = 'archive' | 'land' | 'economy' | 'kingdom'
 
+export type WorldBoundsPassage = {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
 export type WorldBounds = {
   minX: number
   maxX: number
   minZ: number
   maxZ: number
+  passages?: readonly WorldBoundsPassage[]
 }
 
 export type CameraBounds = WorldBounds & {
@@ -23,10 +31,13 @@ export type WorldCollisionContext = {
   colliders: readonly BoxCollider[]
   bounds: WorldBounds
   cameraBounds: CameraBounds
+  getFloorHeight?: (x: number, z: number, currentY: number) => number
 }
 
 export type WorldInteraction =
   | { type: 'evidence'; evidenceId: string }
+  | { type: 'inspect'; title: string; subtitle: string; location: string; fact: string; reference: string; note?: string }
+  | { type: 'judgment' }
   | { type: 'enter-world'; worldId: 'land' | 'economy' }
   | { type: 'economy-activity'; activityId: EconomyActivityId }
   | { type: 'economy-briefing' }
@@ -38,11 +49,20 @@ export type WorldHudState = {
   identity: string
   objective?: string
   nearbyEvidence?: WorldEvidenceRecord
+  nearbyInspectable?: { id: string; title: string; actionLabel?: string }
   nearbyGateway?: string
+  landPortalOpen?: boolean
+  economyPortalOpen?: boolean
   nearbyActivity?: { id: EconomyActivityId; label: string; completed: false }
   zone?: string
   progress: number
   total: number
+  clues?: string[]
+  judgmentPassed?: boolean
+  missionActive?: boolean
+  missionComplete?: boolean
+  notebookEntries?: WorldEvidenceRecord[]
+  shallowWater?: boolean
   map?: {
     x: number
     z: number

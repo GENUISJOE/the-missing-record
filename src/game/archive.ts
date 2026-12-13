@@ -19,6 +19,9 @@ import {
 import {
   ARCHIVE_ROOM_BOUNDS,
   EVIDENCE,
+  LAND_GATEWAY_CENTER_X,
+  LAND_PORTAL_PASSAGE,
+  LAND_PORTAL_THRESHOLD_Z,
   NARMER_PALETTE_DISPLAY,
   PLAYER_COLLISION_RADIUS,
   STATUE_INFOS,
@@ -30,6 +33,7 @@ import {
   type EvidenceId,
   type EvidenceRecord,
   type EvidenceTerm,
+  type GlyphKind,
   type StatueId,
   type StatueInfo,
   type StatuePlacement,
@@ -72,12 +76,11 @@ const modelModules = import.meta.glob('/assets/models/*.glb', { eager: true, que
 
 const glyphs = ['eye', 'reed', 'ankh', 'bird', 'lotus', 'sun', 'reed', 'eye', 'bird', 'ankh', 'lotus', 'sun'] as const
 
-// The procedural explorer is authored facing -Z. Keep the logical player heading independent
-// from the visual's local forward axis so future GLBs can be normalized at load time as well.
-const EXPLORER_LOCAL_FORWARD_OFFSET = Math.PI
+import { EXPLORER_LOCAL_FORWARD_OFFSET } from './archive/types'
 
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
+  initialRecordRestored?: boolean
   initialEconomyUnlocked?: boolean
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
@@ -130,11 +133,26 @@ export class ArchiveScene {
   private landGatewayLeftDoor?: THREE.Group
   private landGatewayRightDoor?: THREE.Group
   private landGatewayOpening = false
+  private landGatewayProgress = 0
+  private landPortalTriggered = false
+  private landPortalGroup?: THREE.Group
+  private landPortalMaterial?: THREE.ShaderMaterial
+  private landPortalMotesMaterial?: THREE.ShaderMaterial
+  private landPortalLight?: THREE.PointLight
+  private landGateGoldAccent?: THREE.MeshStandardMaterial
+  private landGateTurquoiseAccent?: THREE.MeshStandardMaterial
+  private missingRecordSlot?: THREE.Mesh
+  private missingRecordInlay?: THREE.Group
+  private missingRecordLight?: THREE.PointLight
+  private recordRestored = false
+  private recordRestoreProgress = 0
+  private recordRestoring = false
   private economyGatewayUnlocked = false
   private economyGatewayOpening = false
   private economyGatewayCollider?: BoxCollider
   private economyGatewayLeftDoor?: THREE.Group
   private economyGatewayRightDoor?: THREE.Group
+  private economyPortalTriggered = false
   private readonly gltfLoader = new GLTFLoader()
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
   private readonly sun: THREE.DirectionalLight
@@ -144,7 +162,7 @@ export class ArchiveScene {
   readonly ready: Promise<void>
   private explorerMixer?: THREE.AnimationMixer
   private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
-  private explorerState_: ExplorerState = 'idle'
+  private explorerState: ExplorerState = 'idle'
   private fallbackLimbs?: {
     leftLeg: THREE.Group
     rightLeg: THREE.Group
@@ -157,7 +175,7 @@ export class ArchiveScene {
   private shadowRefreshTimer = 0
   private wasExplorerActive = false
 
-  constructor(private readonly renderer: Renderer, readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
+  constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
     this.controller = controller ?? new ExplorerController(renderer, input)
     this.player = this.controller.player
     this.playerVisual = this.controller.playerVisual
@@ -315,6 +333,7 @@ export class ArchiveScene {
     const statueReady = this.buildStatueCourt()
     this.buildReliefGallery()
     this.buildArtifacts()
+    if (options.initialRecordRestored) this.restoreMissingRecord(false)
     this.buildFutureGateways()
     this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
     if (this.economyGatewayUnlocked) this.openEconomyGateway()
@@ -334,33 +353,25 @@ export class ArchiveScene {
   }
 
   get cameraModeLabel(): string { return this.controller.cameraModeLabel }
-  get yaw(): number { return this.controller.playerYaw }
-  set yaw(value: number) { this.controller.setYaw(value) }
-  get pitch(): number { return this.controller.pitchAngle }
-  set pitch(value: number) { this.controller.setPitch(value) }
-  get cameraMode(): CameraMode { return this.controller.cameraMode }
-  get explorerState(): ExplorerState { return this.explorerState_ }
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
-  get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
-
-  setEconomyGatewayUnlocked(unlocked: boolean): void {
-    this.economyGatewayUnlocked = unlocked
-    if (unlocked) this.openEconomyGateway()
-    else this.resetEconomyGateway()
-  }
+  get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false }
 
   getController(): ExplorerController { return this.controller }
 
   getCollisionContext(): WorldCollisionContext {
+    const portalOpen = this.isLandPortalTraversable()
+    const inLandDoorwayX = portalOpen && this.player.position.x >= LAND_PORTAL_PASSAGE.minX && this.player.position.x <= LAND_PORTAL_PASSAGE.maxX
     return {
       colliders: this.colliders,
-      bounds: ARCHIVE_ROOM_BOUNDS,
+      bounds: portalOpen
+        ? { ...ARCHIVE_ROOM_BOUNDS, passages: [LAND_PORTAL_PASSAGE] }
+        : ARCHIVE_ROOM_BOUNDS,
       cameraBounds: {
         minX: -22.2,
         maxX: 22.2,
-        minZ: -13.6,
+        minZ: inLandDoorwayX ? -14.7 : -13.6,
         maxZ: Math.abs(this.player.position.x) < 5.4 ? 14.55 : 13.75,
         minY: 0.65,
         maxY: 11.0,
@@ -372,7 +383,10 @@ export class ArchiveScene {
     return { position: new THREE.Vector3(0, 0, 11.2), yaw: Math.PI }
   }
 
-  attachPlayer(): void { this.controller.attachTo(this.scene) }
+  attachPlayer(): void {
+    this.landPortalTriggered = false
+    this.controller.attachTo(this.scene)
+  }
 
   detachPlayer(): void { this.controller.detach() }
 
@@ -484,6 +498,25 @@ export class ArchiveScene {
     }
     this.resetLandGateway()
     this.setEconomyGatewayUnlocked(false)
+    this.resetMissingRecord()
+  }
+
+  isLandPortalTraversable(): boolean {
+    return this.progressComplete && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+  }
+
+  private isInsideLandPortalThreshold(): boolean {
+    return (
+      this.isLandPortalTraversable() &&
+      Math.abs(this.player.position.x - LAND_GATEWAY_CENTER_X) <= 1.45 &&
+      this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
+    )
+  }
+
+  private isInsideEconomyPortalThreshold(): boolean {
+    return this.economyGatewayIsOpen &&
+      Math.abs(this.player.position.x) <= 1.45 &&
+      this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
   }
 
   getZoneLabel(): string {
@@ -521,6 +554,8 @@ export class ArchiveScene {
       objective: this.getObjective(),
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyGateway: this.getNearbyGateway(),
+      landPortalOpen: this.isLandPortalTraversable(),
+      economyPortalOpen: this.economyGatewayIsOpen,
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -534,14 +569,21 @@ export class ArchiveScene {
     const nearby = this.getNearbyInteractable()
     // Leave the key available to the established Archive statue-inspection handler.
     if (nearby?.kind === 'statue') return undefined
-    if (this.getNearbyGateway() === 'الاقتصاد' && this.economyGatewayUnlocked) return { type: 'enter-world', worldId: 'economy' }
+
+    // Automatically enter THE LAND once the player physically crosses the open portal threshold.
+    if (!this.landPortalTriggered && this.isInsideLandPortalThreshold()) {
+      this.landPortalTriggered = true
+      return { type: 'enter-world', worldId: 'land' }
+    }
+    if (!this.economyPortalTriggered && this.isInsideEconomyPortalThreshold()) {
+      this.economyPortalTriggered = true
+      return { type: 'enter-world', worldId: 'economy' }
+    }
+
     if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     if (nearby?.kind === 'evidence') return { type: 'evidence', evidenceId: nearby.record.id }
 
     const gateway = this.getNearbyGateway()
-    if (gateway === 'الأرض') {
-      return this.progressComplete ? { type: 'enter-world', worldId: 'land' } : undefined
-    }
     if (gateway === 'الاقتصاد') return this.economyGatewayUnlocked ? { type: 'enter-world', worldId: 'economy' } : { type: 'sealed-gateway', worldId: 'economy' }
     if (gateway === 'المملكة') return { type: 'sealed-gateway', worldId: 'kingdom' }
     return undefined
@@ -553,24 +595,73 @@ export class ArchiveScene {
     this.landGatewayOpening = true
   }
 
-  resetLandGateway(): void {
-    this.landGatewayOpening = false
-    if (this.landGatewayCollider) this.landGatewayCollider.active = true
-    if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = 0
-    if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 0
-  }
-
-  resetEconomyGateway(): void {
-    this.economyGatewayOpening = false
-    if (this.economyGatewayCollider) this.economyGatewayCollider.active = true
-    if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = 0
-    if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 0
+  setEconomyGatewayUnlocked(unlocked: boolean): void {
+    this.economyGatewayUnlocked = unlocked
+    if (unlocked) this.openEconomyGateway()
+    else this.resetEconomyGateway()
   }
 
   private openEconomyGateway(): void {
     if (!this.economyGatewayUnlocked || !this.economyGatewayCollider || !this.economyGatewayLeftDoor || !this.economyGatewayRightDoor) return
     if (this.economyGatewayOpening || this.economyGatewayCollider.active === false) return
     this.economyGatewayOpening = true
+  }
+
+  resetEconomyGateway(): void {
+    this.economyGatewayOpening = false
+    this.economyPortalTriggered = false
+    if (this.economyGatewayCollider) this.economyGatewayCollider.active = true
+    if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = 0
+    if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 0
+  }
+
+  get isMissingRecordRestored(): boolean {
+    return this.recordRestored
+  }
+
+  restoreMissingRecord(animate = true): void {
+    if (this.recordRestored) return
+    this.recordRestored = true
+    if (animate) {
+      this.recordRestoring = true
+      this.recordRestoreProgress = 0
+      if (this.missingRecordInlay) {
+        this.missingRecordInlay.visible = true
+        this.missingRecordInlay.position.set(-0.28, 3.62, -1.32)
+      }
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 2.2
+    } else {
+      this.recordRestoring = false
+      this.recordRestoreProgress = 1
+      if (this.missingRecordSlot) this.missingRecordSlot.visible = false
+      if (this.missingRecordInlay) {
+        this.missingRecordInlay.visible = true
+        this.missingRecordInlay.position.set(-0.28, 3.135, -1.32)
+      }
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 0.75
+    }
+  }
+
+  resetLandGateway(): void {
+    this.landGatewayOpening = false
+    this.landGatewayProgress = 0
+    this.landPortalTriggered = false
+    if (this.landGatewayCollider) this.landGatewayCollider.active = true
+    if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = 0
+    if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 0
+    this.applyLandGatewayVisualProgress(0)
+  }
+
+  private resetMissingRecord(): void {
+    this.recordRestored = false
+    this.recordRestoreProgress = 0
+    this.recordRestoring = false
+    if (this.missingRecordSlot) this.missingRecordSlot.visible = true
+    if (this.missingRecordInlay) {
+      this.missingRecordInlay.visible = false
+      this.missingRecordInlay.position.set(-0.28, 3.62, -1.32)
+    }
+    if (this.missingRecordLight) this.missingRecordLight.intensity = 0
   }
 
   getMapState(): {
@@ -631,7 +722,7 @@ export class ArchiveScene {
     const grounded = this.controller.groundedState
     const state: ExplorerState = !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
     this.playExplorerState(state)
-    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.035 : 0.02) : 0
+    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.03 : 0.018) : 0
     this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 12, dt)
     this.explorerMixer?.update(dt)
 
@@ -639,14 +730,14 @@ export class ArchiveScene {
       const targetSwing = !grounded
         ? 0.42
         : moving
-          ? Math.sin(this.explorerElapsed * (sprinting ? 12 : 8)) * (sprinting ? 0.58 : 0.36)
+          ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.62 : 0.40)
           : 0
       const targetOpp = !grounded ? -0.32 : -targetSwing
-      const k = 1 - Math.exp(-12 * dt)
+      const k = 1 - Math.exp(-13 * dt)
       this.fallbackLimbs.leftLeg.rotation.x += (targetSwing - this.fallbackLimbs.leftLeg.rotation.x) * k
       this.fallbackLimbs.rightLeg.rotation.x += (targetOpp - this.fallbackLimbs.rightLeg.rotation.x) * k
-      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.72 - this.fallbackLimbs.leftArm.rotation.x) * k
-      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.72 - this.fallbackLimbs.rightArm.rotation.x) * k
+      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.68 - this.fallbackLimbs.leftArm.rotation.x) * k
+      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.68 - this.fallbackLimbs.rightArm.rotation.x) * k
     }
 
     if (this.controller.cameraMode === 'third') {
@@ -666,26 +757,62 @@ export class ArchiveScene {
   }
 
   private playExplorerState(state: ExplorerState): void {
-    if (this.explorerState_ === state) return
-    this.explorerState_ = state
+    if (this.explorerState === state) return
+    this.explorerState = state
     const next = this.explorerActions[state] ?? this.explorerActions.idle
     if (!next) return
     for (const action of Object.values(this.explorerActions)) if (action && action !== next) action.fadeOut(0.16)
     next.reset().fadeIn(0.16).play()
   }
 
+  private applyLandGatewayVisualProgress(progress: number): void {
+    const p = THREE.MathUtils.clamp(progress, 0, 1)
+    const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
+    const surge = Math.sin(p * Math.PI) * 0.95
+    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0
+
+    if (this.landPortalGroup) this.landPortalGroup.visible = p > 0.002
+    if (this.landPortalMaterial) {
+      this.landPortalMaterial.uniforms.uTime.value = this.elapsed
+      this.landPortalMaterial.uniforms.uActivation.value = activation
+    }
+    if (this.landPortalMotesMaterial) {
+      this.landPortalMotesMaterial.uniforms.uTime.value = this.elapsed
+      this.landPortalMotesMaterial.uniforms.uActivation.value = activation
+    }
+    if (this.landPortalLight) {
+      this.landPortalLight.intensity = activation * 2.9 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : 0)
+    }
+    if (this.landGateGoldAccent) {
+      const goldPower = THREE.MathUtils.smoothstep(p, 0.0, 0.35)
+      this.landGateGoldAccent.emissiveIntensity = 0.05 + goldPower * 0.95 + surge * 0.85 + idlePulse * 0.45
+    }
+    if (this.landGateTurquoiseAccent) {
+      const turqPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
+      this.landGateTurquoiseAccent.emissiveIntensity = 0.04 + turqPower * 1.45 + surge * 1.1 + idlePulse * 0.85
+    }
+  }
+
   private updateWorld(dt: number): void {
     if (this.landGatewayOpening && this.landGatewayCollider?.active !== false) {
-      const current = Math.abs(this.landGatewayLeftDoor?.rotation.y ?? 0)
-      const opening = current + (1.35 - current) * (1 - Math.exp(-8 * dt))
+      this.landGatewayProgress = Math.min(1, this.landGatewayProgress + dt / 1.35)
+      const p = this.landGatewayProgress
+      const smooth = p * p * (3 - 2 * p)
+      const opening = 1.35 * (0.12 * p + 0.88 * smooth)
       if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -opening
       if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = opening
-      if (Math.abs(1.35 - opening) <= 0.01) {
+      if (p >= 1) {
         if (this.landGatewayLeftDoor) this.landGatewayLeftDoor.rotation.y = -1.35
         if (this.landGatewayRightDoor) this.landGatewayRightDoor.rotation.y = 1.35
         if (this.landGatewayCollider) this.landGatewayCollider.active = false
         this.landGatewayOpening = false
       }
+    }
+    if (this.landGatewayProgress > 0) {
+      this.applyLandGatewayVisualProgress(this.landGatewayProgress)
+    }
+    if (this.landPortalTriggered && this.player.position.z > -13.2) {
+      this.landPortalTriggered = false
     }
     if (this.economyGatewayOpening && this.economyGatewayCollider?.active !== false) {
       const current = Math.abs(this.economyGatewayLeftDoor?.rotation.y ?? 0)
@@ -697,6 +824,20 @@ export class ArchiveScene {
         if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 1.35
         if (this.economyGatewayCollider) this.economyGatewayCollider.active = false
         this.economyGatewayOpening = false
+      }
+    }
+    if (this.economyPortalTriggered && this.player.position.z > -13.2) {
+      this.economyPortalTriggered = false
+    }
+    if (this.recordRestoring && this.missingRecordInlay) {
+      this.recordRestoreProgress = Math.min(1, this.recordRestoreProgress + dt / 1.45)
+      const p = this.recordRestoreProgress
+      const smooth = p * p * (3 - 2 * p)
+      this.missingRecordInlay.position.y = THREE.MathUtils.lerp(3.62, 3.135, smooth)
+      if (this.missingRecordLight) this.missingRecordLight.intensity = 2.4 - smooth * 1.65
+      if (p >= 1) {
+        this.recordRestoring = false
+        if (this.missingRecordSlot) this.missingRecordSlot.visible = false
       }
     }
     this.torches.forEach((light, i) => {
@@ -767,7 +908,7 @@ export class ArchiveScene {
         model.rotation.y = EXPLORER_LOCAL_FORWARD_OFFSET
         const bounds = new THREE.Box3().setFromObject(model)
         const size = bounds.getSize(new THREE.Vector3())
-        const scale = 3.25 / Math.max(size.y, 0.001)
+        const scale = 1.75 / Math.max(size.y, 0.001)
         model.scale.setScalar(scale)
         model.position.y = -bounds.min.y * scale
         model.traverse(object => {
@@ -804,42 +945,71 @@ export class ArchiveScene {
   }
 
   private buildFallbackExplorer(): void {
-    const cloth = this.sandstoneLight.clone()
-    cloth.color.set('#b78359')
-    const darkCloth = this.sandstoneDark.clone()
-    const skin = this.sandstoneLight.clone()
-    skin.color.set('#b77d58')
-    const scarf = this.lapis.clone()
-    scarf.color.set('#3d5367')
-    const torso = this.rounded(0.86, 1.45, 0.52, 0.1, cloth)
-    torso.position.y = 1.45
-    this.playerVisual.add(torso)
-    // Balanced expedition vest wrapping front & back of torso symmetrically
-    const vest = this.rounded(0.92, 0.78, 0.56, 0.08, darkCloth)
-    vest.position.set(0, 1.56, 0)
-    vest.castShadow = false
-    this.playerVisual.add(vest)
+    // Realistic modern field explorer (~1.75m tall, ~0.48m shoulder width, authored facing -Z)
+    const shirt = new THREE.MeshStandardMaterial({ color: '#d7c3a3', roughness: 0.85, metalness: 0.02 })
+    const vest = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.86, metalness: 0.02 })
+    const trousers = new THREE.MeshStandardMaterial({ color: '#4d4136', roughness: 0.88, metalness: 0.02 })
+    const bootMat = new THREE.MeshStandardMaterial({ color: '#3a2a1e', roughness: 0.72, metalness: 0.08 })
+    const skin = new THREE.MeshStandardMaterial({ color: '#c48962', roughness: 0.68, metalness: 0.02 })
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#271e19', roughness: 0.78, metalness: 0.05 })
+    const scarfMat = new THREE.MeshStandardMaterial({ color: '#355169', roughness: 0.84, metalness: 0.02 })
+    const packMat = new THREE.MeshStandardMaterial({ color: '#6b533b', roughness: 0.85, metalness: 0.04 })
 
+    // Pelvis, belt & buckle
+    const pelvis = this.rounded(0.31, 0.14, 0.19, 0.03, trousers)
+    pelvis.position.set(0, 0.89, 0)
+    const belt = this.rounded(0.325, 0.048, 0.20, 0.015, bootMat)
+    belt.position.set(0, 0.945, 0)
+    const buckle = this.box(0.05, 0.04, 0.02, 0, 0.945, -0.102, this.gold, false, true)
+    this.playerVisual.add(pelvis, belt, buckle)
+
+    // Upper shirt torso + tailored khaki field vest with front pocket reliefs
+    const torso = this.rounded(0.33, 0.48, 0.19, 0.04, shirt)
+    torso.position.set(0, 1.19, 0)
+    const fieldVest = this.rounded(0.35, 0.41, 0.205, 0.035, vest)
+    fieldVest.position.set(0, 1.18, 0)
+    const pocketL = this.rounded(0.085, 0.10, 0.02, 0.008, packMat)
+    pocketL.position.set(-0.085, 1.24, -0.102)
+    const pocketR = pocketL.clone()
+    pocketR.position.x = 0.085
+    this.playerVisual.add(torso, fieldVest, pocketL, pocketR)
+
+    // Slim modern canvas backpack (+Z rear, compact depth to avoid corridor clipping)
+    const backpack = this.rounded(0.24, 0.34, 0.11, 0.03, packMat)
+    backpack.position.set(0, 1.20, 0.15)
+    const packFlap = this.rounded(0.245, 0.09, 0.12, 0.02, bootMat)
+    packFlap.position.set(0, 1.33, 0.155)
+    this.playerVisual.add(backpack, packFlap)
+
+    // Articulated legs + hiking boots grounded cleanly at y = 0
     const makeLegPivot = (side: -1 | 1) => {
       const pivot = new THREE.Group()
-      pivot.position.set(side * 0.22, 1.05, 0)
-      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.78, 4, 8), darkCloth)
-      leg.position.set(0, -0.4, 0)
-      const boot = this.rounded(0.34, 0.22, 0.55, 0.05, this.bronze)
-      boot.position.set(0, -0.92, -0.1)
-      pivot.add(leg, boot)
+      pivot.position.set(side * 0.088, 0.86, 0)
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.56, 4, 10), trousers)
+      leg.position.set(0, -0.355, 0)
+      leg.castShadow = true
+      const cargoPocket = this.rounded(0.03, 0.11, 0.09, 0.01, vest)
+      cargoPocket.position.set(side * 0.062, -0.24, 0)
+      const boot = this.rounded(0.11, 0.105, 0.22, 0.025, bootMat)
+      boot.position.set(0, -0.807, -0.035)
+      boot.castShadow = true
+      pivot.add(leg, cargoPocket, boot)
       this.playerVisual.add(pivot)
       return pivot
     }
     const makeArmPivot = (side: -1 | 1) => {
       const pivot = new THREE.Group()
-      pivot.position.set(side * 0.57, 1.95, 0)
-      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.7, 4, 8), cloth)
-      arm.position.set(0, -0.4, 0)
-      arm.rotation.z = side * -0.08
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), skin)
-      hand.position.set(side * 0.02, -0.87, 0)
-      pivot.add(arm, hand)
+      pivot.position.set(side * 0.205, 1.38, 0)
+      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 8), shirt)
+      sleeve.position.set(0, -0.12, 0)
+      sleeve.rotation.z = side * -0.05
+      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.20, 4, 8), skin)
+      forearm.position.set(side * 0.012, -0.33, -0.01)
+      forearm.rotation.z = side * -0.04
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), skin)
+      hand.scale.set(0.85, 1.12, 0.72)
+      hand.position.set(side * 0.018, -0.49, -0.02)
+      pivot.add(sleeve, forearm, hand)
       this.playerVisual.add(pivot)
       return pivot
     }
@@ -850,38 +1020,45 @@ export class ArchiveScene {
       rightArm: makeArmPivot(1),
     }
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.18, 10), skin)
-    neck.position.y = 2.23
-    this.playerVisual.add(neck)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 16, 12), skin)
-    head.scale.set(0.9, 1.08, 0.9)
-    head.position.y = 2.55
-    this.playerVisual.add(head)
-    const hood = this.rounded(0.78, 0.3, 0.72, 0.12, darkCloth)
-    hood.position.set(0, 2.75, 0.02)
-    this.playerVisual.add(hood)
-    // Wrapped expedition neck scarf collar + short shoulder drape
-    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.14, 14), scarf)
-    scarfCollar.position.set(0, 2.24, 0)
-    this.playerVisual.add(scarfCollar)
-    const scarfDrape = this.rounded(0.24, 0.36, 0.08, 0.03, scarf)
-    scarfDrape.position.set(0.14, 2.02, 0.28)
-    scarfDrape.rotation.x = 0.12
-    this.playerVisual.add(scarfDrape)
-    const satchel = this.rounded(0.34, 0.5, 0.16, 0.05, this.bronze)
-    satchel.position.set(-0.48, 1.1, -0.16)
-    satchel.rotation.z = -0.2
-    this.playerVisual.add(satchel)
+    // Neck, scarf collar, head with facial features & sculpted hair
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.064, 0.10, 10), skin)
+    neck.position.set(0, 1.46, 0)
+    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.075, 14), scarfMat)
+    scarfCollar.position.set(0, 1.43, 0)
+    this.playerVisual.add(neck, scarfCollar)
+
+    const headGroup = new THREE.Group()
+    headGroup.position.set(0, 1.61, 0)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), skin)
+    head.scale.set(0.88, 1.12, 0.96)
+    head.castShadow = true
+    const nose = this.rounded(0.022, 0.036, 0.028, 0.008, skin)
+    nose.position.set(0, -0.005, -0.105)
+    for (const ex of [-0.034, 0.034]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), hairMat)
+      eye.position.set(ex, 0.014, -0.098)
+      const brow = this.box(0.028, 0.008, 0.012, ex, 0.032, -0.101, hairMat, false, false)
+      headGroup.add(eye, brow)
+    }
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.116, 16, 12), hairMat)
+    hair.scale.set(0.92, 1.05, 1.01)
+    hair.position.set(0, 0.028, 0.012)
+    headGroup.add(head, nose, hair)
+    this.playerVisual.add(headGroup)
   }
 
   private buildRoom(): THREE.Group {
     const room = new THREE.Group()
     room.name = 'Monumental sandstone archive chamber'
     room.add(this.box(48, 0.6, 30, 0, -0.35, 0, this.sandstoneDark, true, true))
-    room.add(this.box(48, 13, 0.9, 0, 6, -14.7, this.sandstone, true, true))
+    // North perimeter wall carved cleanly around the LAND doorway opening (x in [-17.0, -13.6], y < 6.35).
+    room.add(this.box(7.0, 13, 0.9, -20.5, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(37.6, 13, 0.9, 5.2, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(3.4, 6.15, 0.9, LAND_GATEWAY_CENTER_X, 9.425, -14.7, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
-    room.add(this.box(48, 0.55, 1.2, 0, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(7.0, 0.55, 1.2, -20.5, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(37.6, 0.55, 1.2, 5.2, 0.5, -14.15, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, -23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, 23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(48, 0.7, 1.35, 0, 11.6, -14.05, this.sandstoneLight, true, true))
@@ -1154,6 +1331,30 @@ export class ArchiveScene {
     seal.position.set(0.36, 3.17, -0.14)
     group.add(seal)
     this.scene.add(mergeStaticGroup(group))
+
+    // Visible missing section cavity & restorable papyrus-gold inlay on the existing tablet (no duplicate display)
+    const slotMesh = this.box(0.46, 0.05, 0.56, -0.28, 3.13, -1.32, this.cartoucheCavity, false, false)
+    slotMesh.rotation.y = -0.08
+    this.missingRecordSlot = slotMesh
+    this.scene.add(slotMesh)
+
+    const inlay = new THREE.Group()
+    inlay.position.set(-0.28, 3.135, -1.32)
+    inlay.rotation.y = -0.08
+    inlay.add(this.box(0.45, 0.06, 0.54, 0, 0, 0, this.sandstoneLight, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, -0.2, this.gold, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, 0.0, this.gold, false, false))
+    inlay.add(this.box(0.41, 0.072, 0.06, 0, 0.005, 0.2, this.gold, false, false))
+    inlay.visible = false
+    this.missingRecordInlay = inlay
+    this.scene.add(inlay)
+
+    const restoreLight = new THREE.PointLight('#ffd478', 0, 4.5, 2)
+    restoreLight.position.set(-0.28, 3.55, -1.32)
+    restoreLight.castShadow = false
+    this.missingRecordLight = restoreLight
+    this.scene.add(restoreLight)
+
     this.addCollider(0, -1.2, 3.08, 2.75)
   }
 
@@ -1692,6 +1893,87 @@ export class ArchiveScene {
       gate.add(this.box(7.8, 1.35, 1.15, 0, 7.0, 0, this.sandstone, true, true))
       gate.add(this.box(5.7, 0.16, 0.24, 0, 6.24, 0.56, this.gold, false, false))
       if (i === 0) {
+        const goldAccent = new THREE.MeshStandardMaterial({
+          color: '#d9a44c',
+          roughness: 0.36,
+          metalness: 0.78,
+          emissive: '#f5b842',
+          emissiveIntensity: 0.05,
+        })
+        const turqAccent = new THREE.MeshStandardMaterial({
+          color: '#1b8a8f',
+          roughness: 0.28,
+          metalness: 0.24,
+          emissive: '#22e3dc',
+          emissiveIntensity: 0.04,
+        })
+        this.landGateGoldAccent = goldAccent
+        this.landGateTurquoiseAccent = turqAccent
+
+        // Egyptian illuminated inlays around the LAND jambs, lintel winged sun disc, and threshold sill.
+        gate.add(this.box(3.52, 0.06, 1.55, 0, -0.02, -0.78, this.sandstoneDark, false, true))
+        gate.add(this.box(3.38, 0.025, 0.12, 0, 0.015, -0.35, turqAccent, false, false))
+        for (const side of [-1, 1]) {
+          gate.add(this.box(0.14, 5.6, 0.06, side * 2.18, 3.15, 0.57, goldAccent, false, false))
+          gate.add(this.box(0.06, 5.4, 0.07, side * 2.18, 3.15, 0.59, turqAccent, false, false))
+          for (let row = 0; row < 4; row += 1) {
+            const glyph = this.makeGatewayAccentGlyph(glyphs[(row * 2 + (side > 0 ? 1 : 0)) % glyphs.length], goldAccent, turqAccent)
+            glyph.position.set(side * 2.75, 1.45 + row * 1.32, 0.59)
+            gate.add(glyph)
+          }
+        }
+        // Winged solar disc frieze above the LAND lintel band.
+        const sunRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 24), goldAccent)
+        sunRing.position.set(0, 6.95, 0.6)
+        const sunCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 20), turqAccent)
+        sunCore.rotation.x = Math.PI / 2
+        sunCore.position.set(0, 6.95, 0.61)
+        gate.add(sunRing, sunCore)
+        for (const side of [-1, 1]) {
+          for (let w = 0; w < 3; w += 1) {
+            const wing = this.box(0.68 - w * 0.12, 0.1, 0.06, side * (0.95 + w * 0.58), 7.05 - w * 0.14, 0.59, w === 1 ? turqAccent : goldAccent, false, false)
+            wing.rotation.z = -side * (0.14 + w * 0.06)
+            gate.add(wing)
+          }
+        }
+
+        // Recessed stone passage frame + deep backdrop + animated luminous turquoise-gold portal surface.
+        gate.add(this.box(0.18, 6.45, 1.15, -1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+        gate.add(this.box(0.18, 6.45, 1.15, 1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+        gate.add(this.box(3.7, 0.25, 1.15, 0, 6.42, -1.12, this.sandstoneDark, false, true))
+
+        const portalGroup = new THREE.Group()
+        portalGroup.name = 'LAND gateway portal'
+        portalGroup.visible = false
+        const backdrop = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.56, 6.45),
+          new THREE.MeshBasicMaterial({ color: '#031319', side: THREE.DoubleSide }),
+        )
+        backdrop.position.set(0, 3.16, -1.56)
+        portalGroup.add(backdrop)
+
+        const portalMat = makeLandPortalShaderMaterial()
+        this.landPortalMaterial = portalMat
+        const portalSurface = new THREE.Mesh(new THREE.PlaneGeometry(3.38, 6.28, 12, 20), portalMat)
+        portalSurface.name = 'LAND gateway portal surface'
+        portalSurface.position.set(0, 3.12, -0.94)
+        portalGroup.add(portalSurface)
+
+        const motesMat = makeLandPortalMotesMaterial()
+        this.landPortalMotesMaterial = motesMat
+        const motes = new THREE.Points(makeLandPortalMotesGeometry(28), motesMat)
+        motes.name = 'LAND gateway portal motes'
+        motes.position.set(0, 3.12, -0.82)
+        portalGroup.add(motes)
+
+        const portalLight = new THREE.PointLight('#3ae3dc', 0, 12, 2)
+        portalLight.position.set(0, 3.1, 0.7)
+        portalLight.castShadow = false
+        this.landPortalLight = portalLight
+        portalGroup.add(portalLight)
+        gate.add(portalGroup)
+        this.landPortalGroup = portalGroup
+
         const halfWidth = 3.125
         const leftDoor = new THREE.Group()
         leftDoor.name = 'LAND gateway left door hinge'
@@ -1711,27 +1993,27 @@ export class ArchiveScene {
         rightDoor.add(rightLeaf)
         this.landGatewayRightDoor = rightDoor
 
-        const emblem = this.makeGatewayEmblem(labels[i])
+        const emblem = this.makeGatewayEmblem(labels[i], goldAccent, turqAccent)
         emblem.position.set(halfWidth, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
       } else if (i === 1) {
         const halfWidth = 3.125
         const leftDoor = new THREE.Group()
-        leftDoor.name = 'ECONOMY gateway grain door left hinge'
+        leftDoor.name = 'ECONOMY gateway left door hinge'
         leftDoor.position.set(-halfWidth, 0, -0.58)
         leftDoor.add(this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.bronze, true, true))
         const rightDoor = new THREE.Group()
-        rightDoor.name = 'ECONOMY gateway grain door right hinge'
+        rightDoor.name = 'ECONOMY gateway right door hinge'
         rightDoor.position.set(halfWidth, 0, -0.58)
         rightDoor.add(this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.bronze, true, true))
-        for (const door of [leftDoor, rightDoor]) for (const y of [1.7, 2.7, 3.7, 4.7]) door.add(this.box(2.1, 0.08, 0.08, 0, y, 0.16, this.gold, false, false))
-        const emblem = this.makeGatewayEmblem(labels[i]); emblem.position.set(0, 3.4, 0.15); leftDoor.add(emblem)
-        gate.add(leftDoor, rightDoor)
-        for (const x of [-4.2, 4.2]) {
-          gate.add(this.box(0.65, 2.2, 0.65, x, 1.1, 0, this.vesselGold, true, true))
-          for (const offset of [-0.22, 0.22]) gate.add(this.box(0.12, 1.1, 0.12, x + offset, 2.45, 0, this.gold, false, false))
+        for (const door of [leftDoor, rightDoor]) {
+          for (const y of [1.7, 2.7, 3.7, 4.7]) door.add(this.box(2.1, 0.08, 0.08, 0, y, 0.16, this.gold, false, false))
         }
+        const emblem = this.makeGatewayEmblem(labels[i])
+        emblem.position.set(halfWidth, 3.4, 0.15)
+        leftDoor.add(emblem)
+        gate.add(leftDoor, rightDoor)
         this.economyGatewayLeftDoor = leftDoor
         this.economyGatewayRightDoor = rightDoor
       } else {
@@ -1739,16 +2021,47 @@ export class ArchiveScene {
         gate.add(this.makeGatewayEmblem(labels[i]))
       }
       this.scene.add(i === 0 || i === 1 ? gate : mergeStaticGroup(gate))
-      const collider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
-      if (i === 0) this.landGatewayCollider = collider
-      if (i === 1) this.economyGatewayCollider = collider
+      if (i === 0) {
+        this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
+        this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
+        this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
+      } else {
+        const collider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
+        if (i === 1) this.economyGatewayCollider = collider
+      }
     }
   }
 
-  private makeGatewayEmblem(kind: 'الأرض' | 'الاقتصاد' | 'المملكة'): THREE.Group {
+  private makeGatewayAccentGlyph(
+    kind: GlyphKind,
+    goldMat: THREE.Material,
+    accentMat: THREE.Material,
+  ): THREE.Group {
+    const g = new THREE.Group()
+    g.add(this.box(0.58, 0.58, 0.04, 0, 0, -0.01, this.sandstoneDark, false, false))
+    const glyph = this.makeGlyph(kind)
+    glyph.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) mesh.material = goldMat
+    })
+    glyph.scale.setScalar(0.85)
+    glyph.position.z = 0.02
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), accentMat)
+    gem.position.set(0, -0.34, 0.02)
+    g.add(glyph, gem)
+    return g
+  }
+
+  private makeGatewayEmblem(
+    kind: 'الأرض' | 'الاقتصاد' | 'المملكة',
+    goldAccent?: THREE.Material,
+    turqAccent?: THREE.Material,
+  ): THREE.Group {
     const emblem = new THREE.Group()
     emblem.position.set(0, 3.4, -0.43)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), this.vesselGold)
+    const ringMat = goldAccent ?? this.vesselGold
+    const highlightMat = turqAccent ?? this.gold
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), ringMat)
     emblem.add(ring)
     const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.04, 24), this.basalt)
     backDisc.rotation.x = Math.PI / 2
@@ -1757,13 +2070,13 @@ export class ArchiveScene {
 
     if (kind === 'الأرض') {
       // Land: horizon mound + solar disc + lotus shoots
-      emblem.add(this.box(0.84, 0.1, 0.07, 0, -0.22, 0.02, this.gold, false, false))
-      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18), this.vesselGold)
+      emblem.add(this.box(0.84, 0.1, 0.07, 0, -0.22, 0.02, ringMat, false, false))
+      const sun = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18), highlightMat)
       sun.rotation.x = Math.PI / 2
       sun.position.set(0, 0.08, 0.03)
       emblem.add(sun)
       for (const s of [-1, 0, 1]) {
-        const stem = this.box(0.055, 0.36, 0.06, s * 0.22, -0.02, 0.02, this.gold, false, false)
+        const stem = this.box(0.055, 0.36, 0.06, s * 0.22, -0.02, 0.02, ringMat, false, false)
         stem.rotation.z = -s * 0.28
         emblem.add(stem)
       }
@@ -3063,6 +3376,156 @@ function makeRisingEmbersMaterial(torchSeed: number): THREE.ShaderMaterial {
         float fade = smoothstep(0.0, 0.12, vLife) * smoothstep(1.0, 0.55, vLife);
         vec3 col = mix(vec3(1.0, 0.88, 0.42), vec3(0.95, 0.28, 0.02), smoothstep(0.15, 0.85, vLife));
         gl_FragColor = vec4(col, radial * fade * 0.9);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+}
+
+function makeLandPortalShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uActivation: { value: 0 },
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uActivation;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float edgeMask = smoothstep(0.0, 0.18, uv.x) * smoothstep(1.0, 0.82, uv.x)
+                       * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.86, uv.y);
+        float ripple = sin(uv.y * 12.0 - uTime * 2.6) * cos(uv.x * 9.0 + uTime * 1.9);
+        pos.z += ripple * 0.045 * edgeMask * uActivation;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uActivation;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      void main() {
+        if (uActivation <= 0.002) discard;
+
+        vec2 p = vUv * 2.0 - 1.0;
+        vec2 ap = vec2(p.x * 0.72, p.y);
+        float r = length(ap);
+        float angle = atan(ap.y, ap.x);
+
+        float swirl = angle + (1.45 - r) * 2.6 - uTime * 0.85;
+        vec2 flowUv = vec2(cos(swirl) * r * 2.4, sin(swirl) * r * 2.4) + vec2(0.0, -uTime * 0.35);
+        float n1 = noise2(flowUv * 1.9 + vec2(uTime * 0.25, -uTime * 0.3));
+        float n2 = noise2(flowUv * 3.8 - vec2(uTime * 0.42, uTime * 0.22));
+        float energy = clamp(n1 * 0.62 + n2 * 0.38, 0.0, 1.0);
+
+        float rippleWave = 0.5 + 0.5 * sin(r * 16.0 - uTime * 3.2 + n1 * 2.6);
+        float innerDepth = smoothstep(1.05, 0.05, r);
+        float coreHorizon = smoothstep(0.62, 0.0, length(vec2(ap.x * 0.9, ap.y + 0.06)));
+
+        vec3 deepTeal = vec3(0.02, 0.16, 0.22);
+        vec3 turquoise = vec3(0.07, 0.68, 0.72);
+        vec3 azureGlow = vec3(0.28, 0.88, 0.96);
+        vec3 goldAccent = vec3(0.96, 0.76, 0.32);
+
+        vec3 col = mix(deepTeal, turquoise, smoothstep(0.2, 0.85, energy * 0.75 + innerDepth * 0.38));
+        col = mix(col, azureGlow, smoothstep(0.55, 0.98, rippleWave * 0.55 + energy * 0.55) * innerDepth);
+
+        float ring1 = smoothstep(0.022, 0.0, abs(r - 0.54 + 0.015 * sin(angle * 4.0 + uTime * 1.4)));
+        float ring2 = smoothstep(0.016, 0.0, abs(r - 0.31 - 0.012 * cos(angle * 6.0 - uTime * 1.8)));
+        float rays = pow(max(0.0, cos(angle * 12.0 + uTime * 0.45)), 12.0) * smoothstep(0.22, 0.46, r) * smoothstep(0.75, 0.42, r);
+        float goldMask = clamp(ring1 * 0.65 + ring2 * 0.75 + rays * 0.55 + coreHorizon * 0.32 * energy, 0.0, 1.0);
+        col = mix(col, goldAccent, goldMask * 0.68);
+        col += goldAccent * (coreHorizon * 0.24 * uActivation);
+
+        float frameX = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
+        float frameY = smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
+        float reveal = smoothstep(r * 0.88, r * 0.88 + 0.28, uActivation * 1.32);
+        float alpha = frameX * frameY * reveal * clamp(0.68 + 0.32 * energy + goldMask * 0.25, 0.0, 0.96);
+        if (alpha < 0.005) discard;
+
+        gl_FragColor = vec4(col * (0.65 + 0.65 * uActivation), alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+}
+
+function makeLandPortalMotesGeometry(count: number): THREE.BufferGeometry {
+  const positions = new Float32Array(count * 3)
+  const seeds = new Float32Array(count)
+  for (let i = 0; i < count; i += 1) {
+    seeds[i] = (i + 0.27) / count
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+  return geometry
+}
+
+function makeLandPortalMotesMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uActivation: { value: 0 },
+    },
+    vertexShader: `
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uActivation;
+      varying float vLife;
+      varying float vGold;
+      void main() {
+        float life = fract(uTime * (0.18 + aSeed * 0.14) + aSeed * 3.7);
+        vLife = life;
+        vGold = step(0.68, fract(aSeed * 7.13));
+        float angle = uTime * (0.65 + aSeed * 0.5) + aSeed * 18.84;
+        float radiusX = (0.35 + 1.05 * fract(aSeed * 3.91)) * (1.0 - 0.18 * life);
+        vec3 pos = vec3(
+          cos(angle) * radiusX,
+          -2.4 + life * 4.9,
+          sin(angle) * 0.22 + 0.08
+        );
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = clamp((24.0 * uActivation * (1.0 - 0.35 * life)) / max(-mvPosition.z, 0.75), 1.5, 9.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uActivation;
+      varying float vLife;
+      varying float vGold;
+      void main() {
+        if (uActivation <= 0.02) discard;
+        float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+        if (d > 1.0) discard;
+        float radial = pow(1.0 - d, 2.0);
+        float fade = smoothstep(0.0, 0.18, vLife) * smoothstep(1.0, 0.62, vLife);
+        vec3 col = mix(vec3(0.28, 0.94, 0.96), vec3(0.98, 0.80, 0.36), vGold);
+        gl_FragColor = vec4(col, radial * fade * uActivation * 0.85);
       }
     `,
     transparent: true,

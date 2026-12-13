@@ -369,7 +369,7 @@ async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null>
   return cached ? cached.slice(0) : null
 }
 
-async function parseGlbFromUrl(url: string, maxTextureSize: 1024 | 2048): Promise<THREE.Group | null> {
+export async function parseGlbFromUrl(url: string, maxTextureSize: 1024 | 2048): Promise<THREE.Group | null> {
   const buffer = await fetchValidatedGlbBuffer(url)
   if (!buffer) return null
   const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {

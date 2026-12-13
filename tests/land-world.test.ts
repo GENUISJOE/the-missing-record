@@ -1,0 +1,344 @@
+import * as THREE from 'three'
+import { describe, expect, it, vi } from 'vitest'
+import { resolveCircleBoxCollisions } from '../src/game/archive/collision'
+import { PLAYER_COLLISION_RADIUS } from '../src/game/archive/types'
+import type { Input } from '../src/engine/input'
+import type { Renderer } from '../src/engine/renderer'
+import { ExplorerController } from '../src/game/worlds/explorer-controller'
+import {
+  LAND_CLUES,
+  LAND_CLUE_IDS,
+  LAND_EVIDENCE,
+  LAND_EVIDENCE_ID,
+  LandWorld,
+} from '../src/game/worlds/land'
+import { GOD_STATUE_PLACEMENTS } from '../src/game/worlds/land/god-statues'
+import { JUDGMENT_CHALLENGE } from '../src/game/worlds/land/types'
+
+function createLandHarness() {
+  const pressed = new Set<string>()
+  const input = {
+    move: { x: 0, y: 0 },
+    look: { x: 0, y: 0 },
+    held: () => false,
+    consume: (action: string) => pressed.delete(action),
+    takeLook: () => ({ x: 0, y: 0 }),
+    unlockPointer: vi.fn(),
+  } as unknown as Input
+  const renderer = {
+    shadowMapSize: 256,
+    maxAnisotropy: 2,
+    render: vi.fn(),
+    invalidateShadows: vi.fn(),
+  } as unknown as Renderer
+  const controller = new ExplorerController(renderer, input)
+  const stateUpdates: Array<{ collected: string[]; clues: string[]; judgmentPassed: boolean }> = []
+  const land = new LandWorld(renderer, controller, input, {
+    onStateChange: s => stateUpdates.push(s),
+  })
+  land.attachPlayer()
+  return { land, controller, pressed, stateUpdates }
+}
+
+describe('LAND World architecture, educational fidelity & progression', () => {
+  it('constructs the Small Aten Temple with all 106 instanced offering tables and Northern Annex', () => {
+    const { land } = createLandHarness()
+    let instancedTables = 0
+    land.scene.traverse(obj => {
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+        const inst = obj as THREE.InstancedMesh
+        if (inst.name === 'Aten Temple 106 Offering Tables') {
+          instancedTables = inst.count
+        }
+      }
+    })
+    expect(instancedTables).toBe(106)
+
+    // Verify player can walk inside Northern Annex (x: 65..82, z: -45..-36) through gateway without blockage
+    const ctx = land.getCollisionContext()
+    const pos = new THREE.Vector3(73, 0, -37.2)
+    resolveCircleBoxCollisions(pos, 0.36, ctx.colliders, ctx.bounds, 0)
+    expect(pos.z).toBeCloseTo(-37.2, 2)
+    land.dispose()
+  })
+
+  it('supports vertical height elevation inside Khufu, Khafre (both north entrances), and Mastaba #1', () => {
+    const { land } = createLandHarness()
+    const ctx = land.getCollisionContext()
+    const getY = ctx.getFloorHeight!
+
+    // Khufu northern entry steps & elevated entrance -> descending -> subterranean -> ascending -> queen -> grand gallery -> king chamber
+    expect(getY(-30, -142.5, 1.5)).toBeCloseTo(1.52, 1)
+    expect(getY(-30, -135, 0.5)).toBeCloseTo(0.75, 1)
+    expect(getY(-30, -112.5, -5.0)).toBeCloseTo(-5.2, 1) // Subterranean Chamber
+    expect(getY(-25.8, -124, 2.2)).toBeCloseTo(2.24, 1) // Ascending passage
+    expect(getY(-25.8, -115.2, 4.2)).toBeCloseTo(4.2, 1) // Queen's Chamber
+    expect(getY(-22.4, -106.5, 8.6)).toBeCloseTo(8.6, 1) // King's Chamber
+
+    // Verify Descending -> Ascending junction gap is open (no blocking wall collider in [-132.6, -129.4] at x = -28.6)
+    const junctionPos = new THREE.Vector3(-28.6, 0.5, -131.0)
+    resolveCircleBoxCollisions(junctionPos, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0.5)
+    expect(Math.abs(junctionPos.x + 28.6)).toBeLessThan(0.2)
+
+    // Verify narrowed Khufu descending, ascending, and Grand Gallery passages remain smoothly navigable at PLAYER_COLLISION_RADIUS
+    const khufuWalkPoints: Array<[number, number, number]> = [
+      [-30, 0.75, -135],
+      [-25.8, 2.24, -124],
+      [-22.4, 5.2, -124],
+      [-22.4, 8.6, -106.5],
+    ]
+    for (const [kx, ky, kz] of khufuWalkPoints) {
+      const kp = new THREE.Vector3(kx, ky, kz)
+      resolveCircleBoxCollisions(kp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, ky)
+      expect(kp.x).toBeCloseTo(kx, 2)
+      expect(kp.z).toBeCloseTo(kz, 2)
+    }
+
+    // Khafre BOTH entrances converge into Burial Chamber (y=0.2) + Side Chamber (-2.6)
+    expect(getY(21.2, -162, 1.8)).toBeCloseTo(2.0, 1)
+    expect(getY(26.8, -161, 0)).toBeCloseTo(-0.47, 1)
+    expect(getY(24, -141, 0.2)).toBeCloseTo(0.2, 1)
+    expect(getY(29.8, -152, -2.5)).toBeCloseTo(-2.6, 1) // Side Chamber
+
+    // Mastaba #1 sloped shaft -> underground Burial Chamber #1 (-3.8) -> two-way concealed wall passage (x=50.8) -> Hidden Chamber #2
+    expect(getY(53, -104, 0)).toBeCloseTo(0, 1)
+    expect(getY(55, -119, -3.8)).toBeCloseTo(-3.8, 1)
+    expect(getY(47.2, -119, -3.8)).toBeCloseTo(-3.8, 1)
+
+    // Walk West from Burial Chamber #1 across concealed wall threshold x = 50.8 -> Hidden Chamber #2
+    const walkWest = new THREE.Vector3(53.4, -3.8, -119)
+    for (let s = 0; s < 24; s += 1) {
+      walkWest.x -= 0.25
+      resolveCircleBoxCollisions(walkWest, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    }
+    expect(walkWest.x).toBeLessThan(48.5)
+
+    // Walk back East from Hidden Chamber #2 across concealed wall threshold x = 50.8 -> Burial Chamber #1
+    const walkEast = new THREE.Vector3(47.6, -3.8, -119)
+    for (let s = 0; s < 24; s += 1) {
+      walkEast.x += 0.25
+      resolveCircleBoxCollisions(walkEast, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    }
+    expect(walkEast.x).toBeGreaterThan(52.5)
+
+    // Outer West/North/South walls of Hidden Chamber #2 hold boundary solidly
+    const outerWestStop = new THREE.Vector3(44.2, -3.8, -119)
+    resolveCircleBoxCollisions(outerWestStop, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3.8)
+    expect(outerWestStop.x).toBeGreaterThanOrEqual(44.45)
+
+    land.dispose()
+  })
+
+  it('connects Aten East exit cleanly to Giza & Mastaba and configures Isis, Hathor & Osiris GLB placements', () => {
+    const { land } = createLandHarness()
+    const ctx = land.getCollisionContext()
+
+    const routeWaypoints: Array<[number, number]> = [
+      [84, -23],
+      [88.5, -23],
+      [88.5, -58],
+      [54, -64],
+      [54, -95],
+      [26, -71],
+      [0, -76],
+    ]
+    for (const [rx, rz] of routeWaypoints) {
+      const p = new THREE.Vector3(rx, 0, rz)
+      resolveCircleBoxCollisions(p, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(p.x).toBeCloseTo(rx, 2)
+      expect(p.z).toBeCloseTo(rz, 2)
+    }
+
+    expect(GOD_STATUE_PLACEMENTS.map(g => g.id)).toEqual(['isis', 'hathor', 'osiris'])
+    expect(GOD_STATUE_PLACEMENTS[0].localYawOffset).toBeCloseTo(Math.PI / 2, 4)
+    expect(GOD_STATUE_PLACEMENTS[1].localYawOffset).toBeCloseTo(-Math.PI / 2, 4)
+    expect(GOD_STATUE_PLACEMENTS[2].localYawOffset).toBeCloseTo(Math.PI, 4)
+    expect(JUDGMENT_CHALLENGE.stages).toHaveLength(5)
+
+    // Verify direct Sanctuary East Portal -> Aten West Gate and Aten Annex North Gate -> Giza avenue are clear
+    const directWaypoints: Array<[number, number]> = [
+      [6.2, -44.4],
+      [9.2, -44.4],
+      [29, -23],
+      [73.5, -37.2],
+      [73.5, -45.5],
+      [62, -62],
+      [54, -74],
+      [0, -76],
+    ]
+    for (const [dx, dz] of directWaypoints) {
+      const dp = new THREE.Vector3(dx, 0, dz)
+      resolveCircleBoxCollisions(dp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(dp.x).toBeCloseTo(dx, 2)
+      expect(dp.z).toBeCloseTo(dz, 2)
+    }
+
+    // Verify Traditional Hypostyle clerestory transoms seal sky gaps while Aten remains open-air
+    const hallCeilingBoxes: THREE.Box3[] = []
+    const atenHighMeshes: THREE.Mesh[] = []
+    land.scene.traverse(obj => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh
+        if (mesh.name.includes('Hypostyle') && mesh.name.includes('Transom')) {
+          hallCeilingBoxes.push(new THREE.Box3().setFromObject(mesh))
+        }
+        const wp = new THREE.Vector3()
+        mesh.getWorldPosition(wp)
+        if (wp.x > 33 && wp.x < 81 && wp.z < -12 && wp.z > -35 && wp.y > 4.6) {
+          atenHighMeshes.push(mesh)
+        }
+      }
+    })
+    expect(hallCeilingBoxes.length).toBeGreaterThanOrEqual(2)
+    expect(atenHighMeshes).toHaveLength(0)
+
+    land.setJudgmentScaleMood('weighing')
+    land.setJudgmentScaleMood('tilted')
+    land.setJudgmentScaleMood('balanced')
+    land.setJudgmentFocus('assessors')
+    land.setJudgmentFocus('door')
+    land.setJudgmentFocus(null)
+    land.dispose()
+  })
+
+  it('requires Judgment Scale completion to unlock Field of Reeds, seals perimeter bypass, builds 42 3D judges, and smooths shoreline ramps', () => {
+    const { land, controller, pressed } = createLandHarness()
+    expect(land.getAssessorsCount()).toBe(42)
+
+    const assessorsFound = new Set<string>()
+    land.scene.traverse(obj => {
+      if (obj.name.startsWith('Assessor_')) assessorsFound.add(obj.name)
+    })
+    expect(assessorsFound.size).toBe(42)
+
+    const doorCollider = land.getCollisionContext().colliders.find(c => c.x === 0 && c.z === -225.5)!
+    expect(doorCollider.active).toBe(true)
+
+    // Locked bronze doors inspectable when approached directly
+    controller.player.position.set(0, 0.25, -223.8)
+    expect(land.getHudState().nearbyGateway).toContain('مغلقة')
+
+    // Valley perimeter at z = -236 blocks any exterior bypass into Field of Reeds
+    const ctx = land.getCollisionContext()
+    for (const bypassX of [-45, -20, 20, 50]) {
+      const bp = new THREE.Vector3(bypassX, 0, -236)
+      resolveCircleBoxCollisions(bp, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+      expect(bp.z).not.toBeCloseTo(-236, 1)
+    }
+
+    // Move to Balance Scale (0, 0.25, -208) -> triggers Judgment interaction
+    controller.player.position.set(0, 0.25, -206.0)
+    expect(land.getHudState().nearbyGateway).toContain('ميزان ماعت')
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toEqual({ type: 'judgment' })
+
+    // Pass Judgment -> doors open & collider clears
+    land.applyJudgmentResult(true)
+    expect(doorCollider.active).toBe(false)
+    expect(land.getHudState().judgmentPassed).toBe(true)
+
+    // Verify shallow water depth, flat island tops (+0.26), shoreline wading ramps, and central bridge (+0.46)
+    const getY = land.getCollisionContext().getFloorHeight!
+    const marshFloor = getY(8, -260, -0.1)
+    expect(marshFloor).toBeCloseTo(-0.22, 2)
+    expect(getY(-10, -249, 0.25)).toBeCloseTo(0.26, 2) // West island top
+    const rampY = getY(-3.3, -249, 0.0)
+    expect(rampY).toBeGreaterThan(-0.22)
+    expect(rampY).toBeLessThan(0.26)
+    expect(getY(0, -268.5, 0.45)).toBeCloseTo(0.46, 2) // Central stone bridge
+
+    land.dispose()
+  })
+
+  it('never auto-examines clues, starts mission on clue examination, reveals Missing Papyrus, and activates Separate Return Route', () => {
+    const { land, controller, pressed } = createLandHarness()
+    expect(land.getHudState().missionActive).toBe(false)
+
+    // Standing on Clue 1 without pressing E does NOT examine or start mission
+    controller.player.position.copy(LAND_CLUES[0].position)
+    land.step(0.1)
+    expect(land.getHudState().missionActive).toBe(false)
+    expect(land.getHudState().notebookEntries).toEqual([])
+    expect(land.getHudState().nearbyEvidence?.id).toBe(LAND_CLUE_IDS[0])
+
+    // Pressing E examines Clue 1 and starts the single LAND mission
+    pressed.add('interact')
+    const clueInteraction = land.consumeInteraction()
+    expect(clueInteraction).toEqual({ type: 'evidence', evidenceId: LAND_CLUE_IDS[0] })
+    expect(land.collectEvidence(LAND_CLUE_IDS[0])).toBe(true)
+    expect(land.getHudState().missionActive).toBe(true)
+    expect(land.getHudState().notebookEntries?.map(e => e.id)).toEqual([LAND_CLUE_IDS[0]])
+
+    // Walk into concealed chamber behind reed screen & collect Missing Papyrus
+    controller.player.position.copy(LAND_EVIDENCE.position).setY(0.2)
+    expect(land.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toEqual({ type: 'evidence', evidenceId: LAND_EVIDENCE_ID })
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    // Duplicate collection is ignored safely
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(false)
+    expect(land.getHudState().missionComplete).toBe(true)
+
+    // Return route in Field of Reeds transports straight to LAND entrance
+    controller.player.position.set(28, 0.18, -296)
+    expect(land.getHudState().nearbyGateway).toContain('طريق العودة')
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toBeUndefined()
+    expect(controller.player.position.z).toBeCloseTo(17.2, 1)
+
+    land.dispose()
+  })
+
+  it('restores the missing section of the central historical record cleanly and remains idempotent', async () => {
+    const fakeCtx = {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      fillRect: () => {},
+      strokeRect: () => {},
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      ellipse: () => {},
+      rect: () => {},
+      closePath: () => {},
+      fill: () => {},
+      stroke: () => {},
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+    }
+    vi.stubGlobal('document', {
+      createElement: () => ({ width: 128, height: 128, getContext: () => fakeCtx }),
+    })
+    const { ArchiveScene } = await import('../src/game/archive')
+    const pressed = new Set<string>()
+    const input = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: (action: string) => pressed.delete(action),
+      takeLook: () => ({ x: 0, y: 0 }),
+      unlockPointer: vi.fn(),
+    } as unknown as Input
+    const renderer = {
+      shadowMapSize: 256,
+      maxAnisotropy: 2,
+      render: vi.fn(),
+      invalidateShadows: vi.fn(),
+    } as unknown as Renderer
+    const archive = new ArchiveScene(renderer, input, {
+      initialCollected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'],
+    })
+    expect(archive.isMissingRecordRestored).toBe(false)
+    archive.restoreMissingRecord(true)
+    expect(archive.isMissingRecordRestored).toBe(true)
+    for (let i = 0; i < 40; i += 1) archive.step(0.05)
+    expect(archive.isMissingRecordRestored).toBe(true)
+    // Calling again is a safe no-op
+    archive.restoreMissingRecord(true)
+    expect(archive.isMissingRecordRestored).toBe(true)
+    vi.unstubAllGlobals()
+  })
+})

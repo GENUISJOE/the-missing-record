@@ -89,7 +89,7 @@ function createFixture(options: {
     initialEconomyActivities: options.initialEconomyActivities,
     initialEconomyState: options.initialEconomyState,
   })
-  return { manager, controller, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
+  return { manager, controller, renderer, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
 
 async function enterLand(fixture: ReturnType<typeof createFixture>): Promise<void> {
@@ -134,6 +134,7 @@ describe('WorldManager transition lifecycle', () => {
 
     expect(fixture.manager.activeWorldId).toBe('land')
     expect(fixture.archive.openLandGateway).toHaveBeenCalledTimes(1)
+    expect(fixture.renderer.invalidateShadows).toHaveBeenCalled()
   })
 
   it('provides the LAND evidence fields required by discovery and archive views without changing its identity', () => {
@@ -175,12 +176,12 @@ describe('WorldManager transition lifecycle', () => {
     const fixture = createFixture({ onLandProgress: collected => saved.push(collected) })
     await enterLand(fixture)
     const land = (fixture.manager as unknown as { land: LandWorld }).land
-    fixture.controller.player.position.set(6.5, 0, -2)
+    fixture.controller.player.position.set(18, 0.2, -310.5)
     expect(fixture.manager.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
     expect(fixture.manager.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
     expect(saved).toEqual([[LAND_EVIDENCE_ID]])
 
-    fixture.controller.player.position.set(0, 0, 9)
+    fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
     fixture.pressed.add('interact')
     const returnInteraction = land.consumeInteraction()
@@ -190,7 +191,7 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.activeWorldId).toBe('archive')
 
     await enterLand(fixture)
-    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 2, collected: [LAND_EVIDENCE_ID] })
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 1, collected: [LAND_EVIDENCE_ID] })
     expect(fixture.manager.getHudState().nearbyEvidence).toBeUndefined()
   })
 
@@ -239,12 +240,12 @@ describe('WorldManager transition lifecycle', () => {
     const fixture = createFixture()
     await enterLand(fixture)
     const land = (fixture.manager as unknown as { land: LandWorld }).land
-    fixture.controller.player.position.set(0, 0, 9)
+    fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
     fixture.pressed.add('interact')
     const interaction = land.consumeInteraction()
     expect(interaction?.type).toBe('return-to-archive')
-    const gateway = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === 9)!
+    const gateway = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === 21)!
 
     const request = fixture.manager.request(interaction!)
     land.step(0.05)
@@ -277,7 +278,7 @@ describe('WorldManager transition lifecycle', () => {
     await enterLand(fixture)
     const land = (fixture.manager as unknown as { land: LandWorld }).land
     const detachSpy = vi.spyOn(land, 'detachPlayer').mockImplementation(() => { throw new Error('injected LAND detachment failure') })
-    fixture.controller.player.position.set(0, 0, 9)
+    fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
     fixture.pressed.add('interact')
     const interaction = land.consumeInteraction()
@@ -296,7 +297,7 @@ describe('WorldManager transition lifecycle', () => {
     const fixture = createFixture({ attachThrows: true })
     await enterLand(fixture)
     const land = (fixture.manager as unknown as { land: LandWorld }).land
-    fixture.controller.player.position.set(0, 0, 9)
+    fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
     fixture.pressed.add('interact')
     const interaction = land.consumeInteraction()
@@ -325,7 +326,7 @@ describe('WorldManager transition lifecycle', () => {
     const poseSpy = vi.spyOn(fixture.controller, 'setPose').mockImplementation(() => {
       throw new Error('injected pose failure')
     })
-    fixture.controller.player.position.set(0, 0, 9)
+    fixture.controller.player.position.set(0, 0, 18.5)
     land.setInputLocked(false)
     fixture.pressed.add('interact')
     const interaction = land.consumeInteraction()

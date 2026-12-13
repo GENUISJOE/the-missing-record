@@ -116,10 +116,14 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>الأرض</b> المختومة')
     expect(root.querySelector('.interaction-prompt').innerHTML).not.toContain('مفتوحة')
 
-    ui.syncWorld({ ...archiveState, progress: 3, collected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'], nearbyGateway: 'الأرض' })
-    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة الأرض مفتوحة — اضغط')
-    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('class="prompt-key"')
-    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('>E</span>')
+    ui.syncWorld({ ...archiveState, progress: 3, collected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'], nearbyGateway: 'الأرض', landPortalOpen: false })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('تُفتح بوابة')
+
+    ui.syncWorld({ ...archiveState, progress: 3, collected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'], nearbyGateway: 'الأرض', landPortalOpen: true })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة الأرض مفتوحة —')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('اعبر البوابة للدخول إلى الأرض')
+    expect(root.querySelector('.interaction-prompt').innerHTML).not.toContain('class="prompt-key"')
+    expect(root.querySelector('.interaction-prompt').innerHTML).not.toContain('>E</span>')
 
     ui.syncWorld({ ...archiveState, progress: 3, nearbyGateway: 'الاقتصاد' })
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>الاقتصاد</b> المختومة')

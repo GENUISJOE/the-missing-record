@@ -109,6 +109,7 @@ export class Renderer {
   private preset: Preset
   private currentQuality: Quality
   private scene?: THREE.Scene
+  private lastRenderedScene?: THREE.Scene
   private camera?: THREE.PerspectiveCamera
   private readonly onResize = () => this.resize()
 
@@ -157,6 +158,8 @@ export class Renderer {
   private ensureComposer(scene: THREE.Scene, camera: THREE.PerspectiveCamera): EffectComposer | undefined {
     if (!this.preset.bloom) return undefined
     if (this.composer && this.scene === scene && this.camera === camera) return this.composer
+    this.bloom?.dispose()
+    this.composer?.dispose()
     this.scene = scene
     this.camera = camera
     const size = this.gl.getSize(new THREE.Vector2())
@@ -181,6 +184,10 @@ export class Renderer {
   }
 
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    if (this.lastRenderedScene !== scene) {
+      this.lastRenderedScene = scene
+      this.invalidateShadows()
+    }
     const w = this.canvas.clientWidth || window.innerWidth
     const h = this.canvas.clientHeight || window.innerHeight
     if (Math.abs(camera.aspect - w / h) > 1e-3) {
