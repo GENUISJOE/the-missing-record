@@ -7,8 +7,8 @@ export type EconomyProgress = { collected: string[]; activities: EconomyActivity
 const ACTIVITY_IDS: readonly EconomyActivityId[] = ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm']
 const PLOT_IDS = new Set(['furrow-west', 'furrow-centre', 'furrow-east'])
 const HARVEST_IDS = new Set(['crop-west', 'crop-centre', 'crop-east'])
-const BOOLEAN_STATE_KEYS = ['irrigationGatesOpen', 'irrigationCanalRepaired', 'fishingStarted', 'boatCargoLoaded', 'boatArrived', 'boatUnloaded', 'donkeyCargoLoaded', 'caravanArrived', 'donkeyUnloaded'] as const
-const NUMBER_STATE_KEYS = ['produce', 'fishCaught', 'boatCargoProduce', 'boatCargoFish', 'boatJourneyProgress', 'donkeyCargoProduce', 'caravanJourneyProgress'] as const
+const BOOLEAN_STATE_KEYS = ['irrigationGatesOpen', 'irrigationCanalRepaired', 'fishingStarted', 'boatCargoLoaded', 'boatArrived', 'boatUnloaded', 'donkeyCargoLoaded', 'caravanArrived', 'donkeyUnloaded', 'grainWeighed', 'fishExchanged', 'tradeCompleted', 'stateAdminInspected', 'stateMapExamined', 'oldRecordViewed', 'stateRecordViewed', 'discrepancyIdentified', 'mechanismActivated', 'chamberOpen', 'chamberEntered', 'missingRecordCollected', 'scribeConfirmed'] as const
+const NUMBER_STATE_KEYS = ['produce', 'fishCaught', 'boatCargoProduce', 'boatCargoFish', 'boatJourneyProgress', 'donkeyCargoProduce', 'caravanJourneyProgress', 'marketGrain', 'marketFish'] as const
 
 function validateState(value: unknown): Partial<EconomyActivityState> | undefined {
   if (!value || typeof value !== 'object') return undefined

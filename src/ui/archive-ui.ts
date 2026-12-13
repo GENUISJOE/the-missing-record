@@ -91,8 +91,6 @@ export class ArchiveUi {
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
-  private lastLandNotebookKey = ''
-  private lastEconomyNotebookKey = ''
   private activeWorld: 'archive' | 'land' | 'economy' = 'archive'
   private economyBriefingAccept?: () => void
   private bannerTimer = 0
@@ -318,11 +316,11 @@ export class ArchiveUi {
   }
 
   setLandNotebookEntries(entries: WorldEvidenceRecord[]): void {
-    this.lastLandNotebookKey = entries.map(e => e.id).join('|')
+    void entries
   }
 
   setEconomyNotebookEntries(entries: WorldEvidenceRecord[]): void {
-    this.lastEconomyNotebookKey = entries.map(e => e.id).join('|')
+    void entries
   }
 
   private renderTerms(terms: EvidenceTerm[], heading: string): string {
