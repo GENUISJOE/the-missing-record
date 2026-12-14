@@ -149,8 +149,7 @@ async function boot(): Promise<void> {
     const gates = getArchiveGates(archiveSequence, scene.progressComplete)
     scene.setEconomyGatewayUnlocked(gates.economy)
     scene.setKingdomGatewayUnlocked(gates.kingdom)
-    if (gates.land) scene.openLandGateway()
-    else scene.resetLandGateway()
+    scene.setLandGatewayUnlocked(gates.land)
     scene.setAvailableDeposit(getEligibleFinalObject(archiveSequence, sequenceReadiness()))
   }
 

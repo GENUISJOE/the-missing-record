@@ -188,6 +188,32 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.playerVisual.position.y).not.toBe(0)
   })
 
+  it('unlocks and opens the LAND gateway through the sequence controller and names the destination', () => {
+    const { scene } = createTestScene()
+    const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
+    const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
+    const rightDoor = scene.scene.getObjectByName('LAND gateway right door hinge') as THREE.Group
+
+    expect(scene.landGatewayIsOpen).toBe(false)
+    expect(collider.active).toBe(true)
+
+    scene.setLandGatewayUnlocked(true)
+    expect(scene.landGatewayIsOpen).toBe(true)
+    expect(scene.getObjective()).toBe('اتجه إلى بوابة الأرض.')
+
+    scene.step(0.05)
+    expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(0)
+    expect(rightDoor.rotation.y).toBeGreaterThan(0)
+    for (let i = 0; i < 40; i += 1) scene.step(0.05)
+    expect(collider.active).toBe(false)
+
+    scene.setLandGatewayUnlocked(false)
+    expect(scene.landGatewayIsOpen).toBe(false)
+    expect(collider.active).toBe(true)
+    expect(leftDoor.rotation.y).toBe(0)
+    expect(rightDoor.rotation.y).toBe(0)
+  })
+
   it('opens only the LAND double doors after all clues and keeps the collider until fully open, then resets it', () => {
     const locked = createTestScene()
     for (const record of EVIDENCE) locked.scene.collectEvidence(record.id)
@@ -211,7 +237,7 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(collider.active).not.toBe(false)
 
     scene.collectEvidence(EVIDENCE[2].id)
-    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
+    expect(scene.getObjective()).toBe('اتجه إلى بوابة الأرض.')
     scene.step(0.05)
     expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(0)
     expect(rightDoor.rotation.y).toBeGreaterThan(0)
@@ -238,13 +264,13 @@ describe('ArchiveScene solid environment collisions', () => {
     const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
     const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
 
-    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
+    expect(scene.getObjective()).toBe('اتجه إلى بوابة الأرض.')
     expect(collider.active).not.toBe(false)
     scene.step(0.05)
     expect(leftDoor.rotation.y).toBeLessThan(0)
 
     player.position.set(15.3, 0, -13.65)
-    expect(scene.getHudState().objective).toBe('اتجه إلى البوابة.')
+    expect(scene.getHudState().objective).toBe('اتجه إلى بوابة الأرض.')
   })
 
   it('carves a genuine opening behind the LAND gate, activates the portal, and transitions only when walking through the open doorway', () => {
@@ -821,7 +847,7 @@ describe('Arabic localization & RTL audit', () => {
     expect(scene.collectEvidence('stone-palette-fragment')).toBe(true)
     expect(scene.getObjective()).toContain('النقوش الهيروغليفية')
     expect(scene.collectEvidence('missing-cartouche')).toBe(true)
-    expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
+    expect(scene.getObjective()).toBe('اكتملت أدلة الأرشيف. تابع استعادة السجل عبر العوالم الثلاثة.')
 
     const paletteRecord = scene.getEvidence('stone-palette-fragment')
     expect(paletteRecord?.title).toBe('دليل صلاية نعرمر')
