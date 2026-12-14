@@ -354,7 +354,7 @@ export class ArchiveScene {
     this.buildFutureGateways()
     this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
     if (this.economyGatewayUnlocked) this.openEconomyGateway()
-    this.landGatewayUnlocked = options.initialLandUnlocked === true || this.progressComplete
+    this.landGatewayUnlocked = options.initialLandUnlocked === true
     if (this.landGatewayUnlocked) this.openLandGateway()
     this.kingdomGatewayUnlocked = options.initialKingdomUnlocked === true
     if (this.kingdomGatewayUnlocked) this.openKingdomGateway()
@@ -376,7 +376,7 @@ export class ArchiveScene {
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
-  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked || this.progressComplete }
+  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked }
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
   get kingdomGatewayIsOpen(): boolean { return this.kingdomGatewayUnlocked }
@@ -547,10 +547,6 @@ export class ArchiveScene {
     this.collected.add(id)
     const marker = this.evidenceMarkers.get(id)
     if (marker) marker.visible = false
-    if (this.progressComplete) {
-      this.landGatewayUnlocked = true
-      this.openLandGateway()
-    }
     return true
   }
 
@@ -579,7 +575,7 @@ export class ArchiveScene {
   }
 
   isLandPortalTraversable(): boolean {
-    return (this.progressComplete || this.landGatewayUnlocked) && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+    return this.landGatewayUnlocked && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
   }
 
   private isInsideLandPortalThreshold(): boolean {
@@ -674,7 +670,7 @@ export class ArchiveScene {
   }
 
   openLandGateway(): void {
-    if (!(this.progressComplete || this.landGatewayUnlocked) || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
+    if (!this.landGatewayUnlocked || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
     if (this.landGatewayOpening || this.landGatewayCollider.active === false) return
     this.landGatewayOpening = true
   }

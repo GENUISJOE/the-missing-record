@@ -333,7 +333,7 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: archiveSave.collected,
-    initialLandUnlocked: archiveLandUnlocked,
+    initialLandUnlocked: false,
     initialRecordRestored: landState.archiveRestored,
     initialKingdomUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).kingdom,
     initialEconomyUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).economy,

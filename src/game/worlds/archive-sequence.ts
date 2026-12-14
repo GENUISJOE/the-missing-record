@@ -5,7 +5,6 @@ import { LAND_EVIDENCE_ID } from './land-progress'
 export const ARCHIVE_SEQUENCE_SAVE_KEY = 'missing-record.archive.sequence.v1'
 export const ECONOMY_FINAL_OBJECT_ID = 'economy-missing-register'
 export const KINGDOM_FINAL_OBJECT_ID = 'stone-palette-fragment'
-const LEGACY_KINGDOM_FINAL_OBJECT_ID = 'kingdom-unfinished-record'
 export const LAND_FINAL_OBJECT_ID = LAND_EVIDENCE_ID
 
 export const FINAL_OBJECTS = [
@@ -44,7 +43,6 @@ export function normalizeDeposits(value: unknown): FinalObjectId[] {
   if (!Array.isArray(value)) return []
   const raw = new Set(value
     .filter((id): id is string => typeof id === 'string')
-    .map(id => id === LEGACY_KINGDOM_FINAL_OBJECT_ID ? KINGDOM_FINAL_OBJECT_ID : id)
     .filter((id): id is FinalObjectId => OBJECT_IDS.has(id)))
   const contiguous: FinalObjectId[] = []
   for (const item of FINAL_OBJECTS) {

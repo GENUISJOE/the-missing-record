@@ -25,13 +25,10 @@ const completeReadiness = {
 } as const
 
 describe('Archive sequence recovery and legacy migration', () => {
-  it('maps the legacy Kingdom final-object ID to the canonical palette-piece ID', () => {
-    expect(normalizeDeposits(['economy-missing-register', 'kingdom-unfinished-record'])).toEqual([
-      ECONOMY_FINAL_OBJECT_ID,
-      KINGDOM_FINAL_OBJECT_ID,
-    ])
+  it('does not treat the legacy administrative record as the physical Palette piece', () => {
+    expect(normalizeDeposits(['economy-missing-register', 'kingdom-unfinished-record'])).toEqual([ECONOMY_FINAL_OBJECT_ID])
     expect(normalizeArchiveSequence({ deposited: ['economy-missing-register', 'kingdom-unfinished-record'] })).toMatchObject({
-      deposited: [ECONOMY_FINAL_OBJECT_ID, KINGDOM_FINAL_OBJECT_ID],
+      deposited: [ECONOMY_FINAL_OBJECT_ID],
     })
   })
 
@@ -58,4 +55,16 @@ describe('Archive sequence recovery and legacy migration', () => {
     expect(finished.finaleCompleted).toBe(true)
     expect(markFinaleCompleted(finished)).toBeUndefined()
   })
+
+  it('does not bypass the physical Palette-piece requirement with Kingdom administrative progress', () => {
+    const withAdministrativeRecord = { ...completeReadiness, kingdomPalettePieceCollected: false }
+    const first = appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!
+    expect(getEligibleFinalObject(first, withAdministrativeRecord)).toBeUndefined()
+    expect(getArchiveGates(first, true)).toEqual({ economy: false, kingdom: true, land: false })
+  })
+
+  it('unlocks ECONOMY after Archive evidence, but never LAND directly', () => {
+    expect(getArchiveGates(EMPTY_ARCHIVE_SEQUENCE, true)).toEqual({ economy: true, kingdom: false, land: false })
+  })
+
 })
