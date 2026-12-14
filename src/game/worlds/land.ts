@@ -36,12 +36,22 @@ export const LAND_CAMERA_BOUNDS = { minX: -88, maxX: 110, minZ: -328, maxZ: 32, 
 
 export type LandZoneAmbience = 'temple' | 'desert' | 'interior' | 'reeds'
 
+export type LandPlayerPose = { x: number; y: number; z: number; yaw: number }
+
 export type LandWorldOptions = {
   initialCollected?: string[]
   initialClues?: string[]
   initialJudgmentPassed?: boolean
+  initialMissionComplete?: boolean
+  initialPlayerPose?: LandPlayerPose
   onProgress?: (collected: string[]) => void
-  onStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean }) => void
+  onStateChange?: (state: {
+    collected: string[]
+    clues: string[]
+    judgmentPassed: boolean
+    missionComplete: boolean
+    playerPose: LandPlayerPose
+  }) => void
 }
 
 const _targetBg = new THREE.Color()
@@ -67,6 +77,7 @@ export class LandWorld {
   private readonly collected: Set<string>
   private readonly cluesFound: Set<string>
   private judgmentPassed: boolean
+  private missionComplete: boolean
   private missionActive: boolean
 
   private readonly sunLight: THREE.DirectionalLight
@@ -83,6 +94,8 @@ export class LandWorld {
 
   private readonly returnDoorLeft: THREE.Mesh
   private readonly returnDoorRight: THREE.Mesh
+  private readonly returnPortalVeil: THREE.Mesh
+  private readonly returnPortalVeilMat: THREE.MeshBasicMaterial
   private readonly returnGatewayCollider: BoxCollider
   private readonly returnPortalPos = new THREE.Vector3(0, 0, 21)
 
@@ -92,7 +105,9 @@ export class LandWorld {
   private godStatuesReport?: LoadedGodStatuesReport
   private disposed = false
   private inputLocked = false
-  private returnOpening?: { remaining: number; resolve: () => void }
+  private returnGatewayTargetOpen = false
+  private returnGatewayAnim = 0
+  private returnOpening?: { resolve: () => void }
   private elapsed = 0
   private returnPortalCooldown = 0
   private lastAmbience: LandZoneAmbience = 'desert'
@@ -107,8 +122,9 @@ export class LandWorld {
     this.collected = new Set((options.initialCollected ?? []).filter(id => id === LAND_EVIDENCE_ID))
     const validClues = new Set<string>(LAND_CLUE_IDS)
     this.cluesFound = new Set((options.initialClues ?? []).filter(id => validClues.has(id)))
-    this.judgmentPassed = Boolean(options.initialJudgmentPassed || this.collected.has(LAND_EVIDENCE_ID))
-    this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID)
+    this.judgmentPassed = Boolean(options.initialJudgmentPassed || options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
+    this.missionComplete = Boolean(options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
+    this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID) || this.missionComplete
 
     this.scene.background = new THREE.Color('#c79f6f')
     this.fog = new THREE.FogExp2('#c79f6f', 0.0034)
@@ -241,7 +257,20 @@ export class LandWorld {
     const gate = this.buildReturnGateway(ctx)
     this.returnDoorLeft = gate.left
     this.returnDoorRight = gate.right
+    this.returnPortalVeil = gate.veil
+    this.returnPortalVeilMat = gate.veilMat
     this.returnGatewayCollider = gate.collider
+    this.disposables.push(this.returnPortalVeilMat)
+
+    if (this.missionComplete) {
+      this.returnGatewayTargetOpen = true
+      this.returnGatewayAnim = 1
+      this.returnDoorLeft.position.x = -2.75
+      this.returnDoorRight.position.x = 2.75
+      this.returnGatewayCollider.active = false
+      this.returnPortalVeil.visible = true
+      this.returnPortalVeilMat.opacity = 0.24
+    }
 
     // 3. Traditional Egyptian Temple + Small Aten Temple
     const temples = buildTemples(ctx, this.materials)
@@ -257,7 +286,7 @@ export class LandWorld {
       this.afterlife.setClueCollected(id, this.cluesFound.has(id))
     }
     this.afterlife.setPapyrusCollected(this.collected.has(LAND_EVIDENCE_ID), false)
-    this.afterlife.setReturnRouteActive(this.collected.has(LAND_EVIDENCE_ID))
+    this.afterlife.setReturnRouteActive(this.missionComplete)
 
     this.scene.traverse(obj => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -300,20 +329,22 @@ export class LandWorld {
     // Main desert floor covering (x: -95..118, z: -242..34)
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(220, 286), this.materials.sandDesert)
     floor.rotation.x = -Math.PI / 2
-    floor.position.set(12, -0.02, -104)
+    floor.position.set(12, -0.015, -104)
     floor.receiveShadow = true
     valley.add(floor)
 
-    // Compressed desert main paths (visual continuity without glowing markers)
+    // Compressed desert main paths aligned flush to y = 0.00 (micro-staggered to avoid coplanar overlap shimmer)
+    let pathIdx = 0
     const addPath = (x: number, z: number, w: number, d: number, rotY = 0) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), this.materials.sandPath)
-      m.position.set(x, 0, z)
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, d), this.materials.sandPath)
+      m.position.set(x, -0.006 - (pathIdx % 4) * 0.0004, z)
       m.rotation.y = rotY
       m.receiveShadow = true
       valley.add(m)
+      pathIdx += 1
     }
 
-    addPath(0, 6.5, 5.8, 25)             // Entrance -> Traditional Temple
+    addPath(0, 8.75, 5.8, 29.5)          // Return Gateway -> Entrance -> Traditional Temple
     addPath(21.5, -18.5, 19, 4.8, 0.35)   // Traditional Courtyard East exit -> Aten West entrance
     addPath(18.5, -33.5, 29, 4.6, 0.78)   // Direct Sanctuary East Portal (7,-44.4) -> Aten West Gate (29,-23)
     addPath(73.5, -51.5, 4.8, 12.5)       // Direct Aten Annex North Processional Exit (x=73.5, z=-45.5 -> -57.5)
@@ -385,17 +416,17 @@ export class LandWorld {
     rockInst.computeBoundingSphere()
     valley.add(rockInst)
 
-    // Distant horizon dune ridges framing the plateau outside playable bounds (visual depth against SkyDome)
+    // Distant horizon dune ridges framing the plateau strictly outside playable bounds & rim walls
     const duneSpots: Array<[number, number, number, number, number]> = [
-      [-132, -90, 42, 16, 85], [-138, -210, 48, 19, 95],
-      [152, -70, 45, 18, 88], [156, -200, 50, 21, 95],
-      [12, 68, 95, 14, 42], [12, -356, 120, 15, 48],
+      [-165, -90, 36, 16, 60], [-170, -210, 38, 18, 64],
+      [185, -70, 38, 17, 62], [190, -200, 40, 19, 64],
+      [12, 92, 85, 14, 34], [12, -385, 95, 15, 36],
     ]
     const duneGeo = new THREE.ConeGeometry(1, 1, 7)
     const duneInst = new THREE.InstancedMesh(duneGeo, this.materials.sandDesert, duneSpots.length)
     duneSpots.forEach(([dx, dz, sx, sy, sz], idx) => {
       dummy.position.set(dx, sy * 0.38, dz)
-      dummy.rotation.set(0, idx * 0.55, 0)
+      dummy.rotation.set(0, 0, 0)
       dummy.scale.set(sx, sy, sz)
       dummy.updateMatrix()
       duneInst.setMatrixAt(idx, dummy.matrix)
@@ -421,9 +452,12 @@ export class LandWorld {
   private buildReturnGateway(ctx: LandBuildContext): {
     left: THREE.Mesh
     right: THREE.Mesh
+    veil: THREE.Mesh
+    veilMat: THREE.MeshBasicMaterial
     collider: BoxCollider
   } {
     const gw = new THREE.Group()
+    gw.name = 'LAND Return Gateway'
     gw.position.copy(this.returnPortalPos)
     const pillar = (x: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.2, 1.5), this.materials.sandstone)
@@ -440,17 +474,35 @@ export class LandWorld {
     gw.add(cornice)
 
     const doorGeo = new THREE.BoxGeometry(1.9, 5.4, 0.42)
+    const trimGeo = new THREE.BoxGeometry(1.42, 4.4, 0.48)
     const left = new THREE.Mesh(doorGeo, this.materials.bronze)
+    left.name = 'ReturnGatewayDoorLeft'
     left.position.set(-0.98, 2.7, 0)
+    left.add(new THREE.Mesh(trimGeo, this.materials.gold))
     const right = new THREE.Mesh(doorGeo, this.materials.bronze)
+    right.name = 'ReturnGatewayDoorRight'
     right.position.set(0.98, 2.7, 0)
+    right.add(new THREE.Mesh(trimGeo, this.materials.gold))
     gw.add(left, right)
+
+    const veilMat = new THREE.MeshBasicMaterial({
+      color: '#efc572',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+    const veil = new THREE.Mesh(new THREE.PlaneGeometry(3.45, 5.8), veilMat)
+    veil.name = 'ReturnGatewayPortalVeil'
+    veil.position.set(0, 2.9, 0)
+    veil.visible = false
+    gw.add(veil)
 
     ctx.add(gw, true, true)
     ctx.addCollider(this.returnPortalPos.x - 2.6, this.returnPortalPos.z, 0.85, 0.8)
     ctx.addCollider(this.returnPortalPos.x + 2.6, this.returnPortalPos.z, 0.85, 0.8)
     const collider = ctx.addCollider(this.returnPortalPos.x, this.returnPortalPos.z, 2.0, 0.55)
-    return { left, right, collider }
+    return { left, right, veil, veilMat, collider }
   }
 
   getSpawn(): { position: THREE.Vector3; yaw: number } {
@@ -602,7 +654,7 @@ export class LandWorld {
   }
 
   private isNearReturnRoute(): boolean {
-    if (!this.collected.has(LAND_EVIDENCE_ID)) return false
+    if (!this.missionComplete) return false
     const rp = this.afterlife.getReturnRoutePosition()
     const pos = this.controller.player.position
     return Math.hypot(pos.x - rp.x, pos.z - rp.z) <= 3.0
@@ -615,6 +667,40 @@ export class LandWorld {
 
   getAssessorsCount(): number {
     return this.afterlife.getAssessorsCount()
+  }
+
+  isMissionComplete(): boolean {
+    return this.missionComplete
+  }
+
+  getMapState(): NonNullable<WorldHudState['map']> {
+    const pos = this.controller.player.position
+    const spanX = LAND_BOUNDS.maxX - LAND_BOUNDS.minX
+    const spanZ = LAND_BOUNDS.maxZ - LAND_BOUNDS.minZ
+    const normX = (wx: number) => THREE.MathUtils.clamp((wx - LAND_BOUNDS.minX) / spanX, 0.03, 0.97)
+    const normZ = (wz: number) => THREE.MathUtils.clamp((wz - LAND_BOUNDS.minZ) / spanZ, 0.03, 0.97)
+    return {
+      x: THREE.MathUtils.clamp((pos.x - LAND_BOUNDS.minX) / spanX, 0, 1),
+      z: THREE.MathUtils.clamp((pos.z - LAND_BOUNDS.minZ) / spanZ, 0, 1),
+      yaw: this.controller.playerYaw,
+      cameraMode: this.controller.cameraMode,
+      progress: this.collected.size,
+      total: 1,
+      evidencePins: [
+        ...LAND_CLUES.map(clue => ({
+          id: clue.id,
+          x: normX(clue.position.x),
+          z: normZ(clue.position.z),
+          collected: this.cluesFound.has(clue.id),
+        })),
+        {
+          id: LAND_EVIDENCE_ID,
+          x: normX(LAND_EVIDENCE_RECORD.position.x),
+          z: normZ(LAND_EVIDENCE_RECORD.position.z),
+          collected: this.collected.has(LAND_EVIDENCE_ID),
+        },
+      ],
+    }
   }
 
   getHudState(): WorldHudState {
@@ -631,12 +717,14 @@ export class LandWorld {
         : this.isNearLockedJudgmentDoor()
           ? 'بوابة حقل القصب مغلقة — أكمل محاكمة الميت عند ميزان ماعت أولًا'
           : this.isNearReturnGateway()
-            ? 'العودة إلى الأرشيف'
+            ? (this.missionComplete
+              ? 'بوابة العودة إلى الأرشيف مفتوحة — اعبر البوابة للعودة'
+              : 'العودة إلى الأرشيف')
             : undefined)
       : undefined
 
     let objective: string
-    if (this.collected.has(LAND_EVIDENCE_ID)) {
+    if (this.collected.has(LAND_EVIDENCE_ID) || this.missionComplete) {
       objective = 'عُثر على البردية المفقودة! اسلك طريق العودة المباشر وعد عبر البوابة إلى قاعة الأرشيف.'
     } else if (this.missionActive) {
       objective = `مهمة حقل القصب: تتبّع الأدلة الثلاثة (${this.cluesFound.size} / 3) واكتشف المخبأ المخفي للعثور على البردية المفقودة.`
@@ -675,15 +763,30 @@ export class LandWorld {
       clues: [...this.cluesFound],
       judgmentPassed: this.judgmentPassed,
       missionActive: this.missionActive,
-      missionComplete: this.collected.has(LAND_EVIDENCE_ID),
+      missionComplete: this.missionComplete,
       notebookEntries,
       shallowWater: zone.ambience === 'reeds' && this.afterlife.isShallowWater(pos.x, pos.z, pos.y),
+      map: this.getMapState(),
       archiveControls: false,
     }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
     if (this.inputLocked || this.returnOpening) return undefined
+
+    const pos = this.controller.player.position
+    if (
+      this.missionComplete
+      && this.returnGatewayTargetOpen
+      && !this.returnGatewayCollider.active
+      && this.returnPortalCooldown <= 0
+      && Math.abs(pos.x - this.returnPortalPos.x) <= 1.85
+      && pos.z >= this.returnPortalPos.z - 0.55
+      && pos.z <= this.returnPortalPos.z + 1.8
+    ) {
+      return { type: 'return-to-archive' }
+    }
+
     if (!this.input.consume('interact')) return undefined
 
     const papyrus = this.getNearbyPapyrus()
@@ -745,8 +848,11 @@ export class LandWorld {
     if (id === LAND_EVIDENCE_ID) {
       if (this.collected.has(id)) return false
       this.collected.add(id)
+      const wasComplete = this.missionComplete
+      this.missionComplete = true
       this.missionActive = true
-      this.afterlife.setPapyrusCollected(true, true)
+      this.returnGatewayTargetOpen = true
+      this.afterlife.setPapyrusCollected(true, !wasComplete)
       this.afterlife.setReturnRouteActive(true)
       this.options.onProgress?.([...this.collected])
       this.emitStateChange()
@@ -761,6 +867,22 @@ export class LandWorld {
     this.afterlife.setClueCollected(id, true)
     this.emitStateChange()
     return true
+  }
+
+  clearDiscoveries(): void {
+    this.collected.clear()
+    this.cluesFound.clear()
+    for (const id of LAND_CLUE_IDS) {
+      this.afterlife.setClueCollected(id, false)
+    }
+    this.afterlife.setPapyrusCollected(false, false)
+    this.afterlife.setReturnRouteActive(this.missionComplete)
+    this.missionActive = this.missionComplete
+    this.emitStateChange()
+  }
+
+  saveProgress(): void {
+    this.emitStateChange()
   }
 
   applyJudgmentResult(passed: boolean): void {
@@ -785,20 +907,28 @@ export class LandWorld {
   }
 
   private emitStateChange(): void {
+    const pos = this.controller.player.position
     this.options.onStateChange?.({
       collected: [...this.collected],
       clues: [...this.cluesFound],
       judgmentPassed: this.judgmentPassed,
+      missionComplete: this.missionComplete,
+      playerPose: { x: pos.x, y: pos.y, z: pos.z, yaw: this.controller.playerYaw },
     })
   }
 
   waitForReturnGatewayOpen(): Promise<void> {
+    if (this.returnGatewayTargetOpen && this.returnGatewayAnim >= 1) {
+      this.returnGatewayCollider.active = false
+      return Promise.resolve()
+    }
+    this.returnGatewayTargetOpen = true
     if (this.returnOpening) return new Promise(resolve => {
       const prev = this.returnOpening!.resolve
       this.returnOpening!.resolve = () => { prev(); resolve() }
     })
     return new Promise(resolve => {
-      this.returnOpening = { remaining: 0.65, resolve }
+      this.returnOpening = { resolve }
     })
   }
 
@@ -814,22 +944,32 @@ export class LandWorld {
     if (
       !this.inputLocked
       && this.returnPortalCooldown <= 0
-      && this.collected.has(LAND_EVIDENCE_ID)
+      && this.missionComplete
       && Math.hypot(pos.x - 28, pos.z + 296) <= 1.35
     ) {
       this.teleportToEntrance()
     }
 
-    if (this.returnOpening) {
-      this.returnOpening.remaining = Math.max(0, this.returnOpening.remaining - safeDt)
-      const p = 1 - this.returnOpening.remaining / 0.65
-      this.returnDoorLeft.position.x = -0.98 - p * 1.4
-      this.returnDoorRight.position.x = 0.98 + p * 1.4
-      if (this.returnOpening.remaining <= 0) {
+    if (this.returnGatewayTargetOpen) {
+      if (this.returnGatewayAnim < 1) {
+        this.returnGatewayAnim = Math.min(1, this.returnGatewayAnim + safeDt / 0.65)
+        const eased = 1 - Math.pow(1 - this.returnGatewayAnim, 2)
+        this.returnDoorLeft.position.x = -0.98 - eased * 1.77
+        this.returnDoorRight.position.x = 0.98 + eased * 1.77
+        this.returnPortalVeil.visible = eased > 0.08
+        this.returnPortalVeilMat.opacity = eased > 0.08 ? eased * (0.22 + Math.sin(this.elapsed * 3.0) * 0.06) : 0
+      } else {
+        this.returnPortalVeil.visible = true
+        this.returnPortalVeilMat.opacity = 0.22 + Math.sin(this.elapsed * 3.0) * 0.06
+      }
+
+      if (this.returnGatewayAnim >= 1) {
         this.returnGatewayCollider.active = false
-        const done = this.returnOpening.resolve
-        this.returnOpening = undefined
-        done()
+        if (this.returnOpening) {
+          const done = this.returnOpening.resolve
+          this.returnOpening = undefined
+          done()
+        }
       }
     }
 

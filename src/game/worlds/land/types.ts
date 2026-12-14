@@ -384,7 +384,8 @@ export const JUDGMENT_CHALLENGE: {
 
 export function computeLandFloorHeight(regions: readonly FloorRegion[], x: number, z: number, currentY: number): number {
   let bestY = 0
-  let bestDist = Math.abs(currentY - 0)
+  let bestPriority = Number.NEGATIVE_INFINITY
+  let bestDist = Number.POSITIVE_INFINITY
   let matchedSpecific = false
 
   for (const r of regions) {
@@ -404,12 +405,119 @@ export function computeLandFloorHeight(regions: readonly FloorRegion[], x: numbe
     const dy = Math.abs(currentY - y)
     if (dy > 2.2) continue
 
-    const score = dy - (r.priority ?? 0) * 0.05
-    if (!matchedSpecific || score < bestDist) {
+    const prio = r.priority ?? 0
+    if (
+      !matchedSpecific
+      || prio > bestPriority
+      || (prio === bestPriority && dy < bestDist)
+    ) {
       matchedSpecific = true
-      bestDist = score
+      bestPriority = prio
+      bestDist = dy
       bestY = y
     }
   }
   return bestY
+}
+
+export function makeSlopedRampMesh(
+  region: Pick<FloorRegion, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'yStart' | 'yEnd' | 'axis'>,
+  mat: THREE.Material,
+  baseY?: number,
+): THREE.Mesh {
+  const { minX, maxX, minZ, maxZ, yStart } = region
+  const yEnd = region.yEnd ?? yStart
+  const axis = region.axis ?? 'z'
+  const b = baseY ?? Math.min(yStart, yEnd) - 0.14
+
+  const yNW = yStart
+  const yNE = axis === 'z' ? yStart : yEnd
+  const ySW = axis === 'z' ? yEnd : yStart
+  const ySE = yEnd
+
+  const positions: number[] = []
+  const uvs: number[] = []
+  const uvScale = 0.28
+
+  const pushTri = (
+    ax: number, ay: number, az: number, au: number, av: number,
+    bx: number, by: number, bz: number, bu: number, bv: number,
+    cx: number, cy: number, cz: number, cu: number, cv: number,
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+    uvs.push(au, av, bu, bv, cu, cv)
+  }
+
+  // Top sloped surface (+Y normal)
+  pushTri(
+    minX, yNW, minZ, minX * uvScale, minZ * uvScale,
+    minX, ySW, maxZ, minX * uvScale, maxZ * uvScale,
+    maxX, ySE, maxZ, maxX * uvScale, maxZ * uvScale,
+  )
+  pushTri(
+    minX, yNW, minZ, minX * uvScale, minZ * uvScale,
+    maxX, ySE, maxZ, maxX * uvScale, maxZ * uvScale,
+    maxX, yNE, minZ, maxX * uvScale, minZ * uvScale,
+  )
+  // Bottom (-Y)
+  pushTri(
+    minX, b, minZ, minX * uvScale, minZ * uvScale,
+    maxX, b, minZ, maxX * uvScale, minZ * uvScale,
+    maxX, b, maxZ, maxX * uvScale, maxZ * uvScale,
+  )
+  pushTri(
+    minX, b, minZ, minX * uvScale, minZ * uvScale,
+    maxX, b, maxZ, maxX * uvScale, maxZ * uvScale,
+    minX, b, maxZ, minX * uvScale, maxZ * uvScale,
+  )
+  // West cheek (-X)
+  pushTri(
+    minX, b, minZ, minZ * uvScale, b * uvScale,
+    minX, b, maxZ, maxZ * uvScale, b * uvScale,
+    minX, ySW, maxZ, maxZ * uvScale, ySW * uvScale,
+  )
+  pushTri(
+    minX, b, minZ, minZ * uvScale, b * uvScale,
+    minX, ySW, maxZ, maxZ * uvScale, ySW * uvScale,
+    minX, yNW, minZ, minZ * uvScale, yNW * uvScale,
+  )
+  // East cheek (+X)
+  pushTri(
+    maxX, b, maxZ, maxZ * uvScale, b * uvScale,
+    maxX, b, minZ, minZ * uvScale, b * uvScale,
+    maxX, yNE, minZ, minZ * uvScale, yNE * uvScale,
+  )
+  pushTri(
+    maxX, b, maxZ, maxZ * uvScale, b * uvScale,
+    maxX, yNE, minZ, minZ * uvScale, yNE * uvScale,
+    maxX, ySE, maxZ, maxZ * uvScale, ySE * uvScale,
+  )
+  // North face (-Z)
+  pushTri(
+    maxX, b, minZ, maxX * uvScale, b * uvScale,
+    minX, b, minZ, minX * uvScale, b * uvScale,
+    minX, yNW, minZ, minX * uvScale, yNW * uvScale,
+  )
+  pushTri(
+    maxX, b, minZ, maxX * uvScale, b * uvScale,
+    minX, yNW, minZ, minX * uvScale, yNW * uvScale,
+    maxX, yNE, minZ, maxX * uvScale, yNE * uvScale,
+  )
+  // South face (+Z)
+  pushTri(
+    minX, b, maxZ, minX * uvScale, b * uvScale,
+    maxX, b, maxZ, maxX * uvScale, b * uvScale,
+    maxX, ySE, maxZ, maxX * uvScale, ySE * uvScale,
+  )
+  pushTri(
+    minX, b, maxZ, minX * uvScale, b * uvScale,
+    maxX, ySE, maxZ, maxX * uvScale, ySE * uvScale,
+    minX, ySW, maxZ, minX * uvScale, ySW * uvScale,
+  )
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.computeVertexNormals()
+  return new THREE.Mesh(geo, mat)
 }

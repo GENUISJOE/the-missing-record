@@ -1,7 +1,10 @@
+import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { resolveCircleBoxCollisions } from '../src/game/archive/collision'
+import { PLAYER_COLLISION_RADIUS } from '../src/game/archive/types'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
-import { ECONOMY_EVIDENCE, EconomyWorld } from '../src/game/worlds/economy'
+import { ECONOMY_CAMERA_BOUNDS, ECONOMY_EVIDENCE, EconomyWorld } from '../src/game/worlds/economy'
 import { loadEconomyProgress, saveEconomyProgress } from '../src/game/worlds/economy-progress'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 
@@ -294,5 +297,96 @@ describe('Economy Phase 3 investigation activities', () => {
     const store = storage()
     saveEconomyProgress(store, { collected: ['economy-missing-register', 'economy-missing-register'], activities: ['market-trade', 'hidden-chamber', 'not-valid'] as never[], state: { marketGrain: 4.8, marketFish: -2, grainWeighed: true, tradeCompleted: true, chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true } })
     expect(loadEconomyProgress(store)).toEqual({ collected: ['economy-missing-register'], activities: ['market-trade', 'hidden-chamber'], state: { marketGrain: 4, marketFish: 0, grainWeighed: true, tradeCompleted: true, chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true } })
+  })
+})
+
+describe('Economy world map, collision, underground camera, living rigs & discovery reset', () => {
+  it('publishes ECONOMY map pins and live dynamic markers for boat and donkeys', () => {
+    const { world, controller } = createWorld({ initialActivities: ['scribe-briefing'], initialState: { boatCargoLoaded: true, boatJourneyProgress: 0.5 } })
+    controller.player.position.set(0, 0, 14)
+    const hud = world.getHudState()
+    expect(hud.map).toBeDefined()
+    expect(hud.map!.evidencePins).toHaveLength(ECONOMY_EVIDENCE.length)
+    expect(hud.map!.dynamicMarkers?.map(m => m.id)).toEqual(['economy-boat', 'economy-donkeys'])
+    expect(hud.map!.dynamicMarkers?.find(m => m.id === 'economy-boat')?.active).toBe(true)
+  })
+
+  it('enforces granary perimeter colliders, underground chamber wall colliders, and underground third-person camera bounds', () => {
+    expect(ECONOMY_CAMERA_BOUNDS.minY).toBeLessThanOrEqual(-2.5)
+
+    const { world, controller } = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison'],
+      initialState: { mechanismActivated: true, chamberOpen: true, chamberEntered: true },
+    })
+    const ctx = world.getCollisionContext()
+
+    // Granary back wall at x = 11.45 blocks walking straight through the brick wall
+    const wallPush = new THREE.Vector3(11.4, 0, 8)
+    resolveCircleBoxCollisions(wallPush, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+    expect(Math.abs(wallPush.x - 11.4)).toBeGreaterThan(0.05)
+
+    // Underground chamber south wall at z = 12.0 (half-depth 0.28 + radius 0.28 -> max z 11.44) stops the player inside
+    const chamberWall = new THREE.Vector3(8, -3, 11.65)
+    resolveCircleBoxCollisions(chamberWall, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -3)
+    expect(chamberWall.z).toBeLessThan(11.46)
+
+    // Underground stairwell center remains open for descending cleanly into the chamber
+    const stairCenter = new THREE.Vector3(8, -1.5, 6.0)
+    resolveCircleBoxCollisions(stairCenter, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, -1.5)
+    expect(stairCenter.x).toBeCloseTo(8, 2)
+    expect(stairCenter.z).toBeCloseTo(6.0, 2)
+
+    controller.player.position.set(8, -3, 8)
+    controller.setCameraMode('third')
+    world.step(0.05)
+    expect(controller.camera.position.y).toBeLessThan(0)
+  })
+
+  it('animates articulated scribe, donkey, and goat rigs smoothly over step(dt)', () => {
+    const { world, controller } = createWorld()
+    const scribeRigs: Array<{ torsoPivot: THREE.Group; rightArmPivot: THREE.Group }> = []
+    const donkeyRigs: Array<{ legs: THREE.Group[] }> = []
+    const goatRigs: Array<{ group: THREE.Group; neckPivot: THREE.Group }> = []
+
+    world.scene.traverse(obj => {
+      const rig = obj.userData?.rig as Record<string, unknown> | undefined
+      if (!rig) return
+      if ('rightArmPivot' in rig) scribeRigs.push(rig as unknown as { torsoPivot: THREE.Group; rightArmPivot: THREE.Group })
+      else if ('headPivot' in rig && 'legs' in rig) donkeyRigs.push(rig as unknown as { legs: THREE.Group[] })
+      else if ('neckPivot' in rig && 'legs' in rig) goatRigs.push({ group: obj as THREE.Group, neckPivot: rig.neckPivot as THREE.Group })
+    })
+
+    expect(scribeRigs.length).toBeGreaterThanOrEqual(1)
+    expect(donkeyRigs.length).toBeGreaterThanOrEqual(2)
+    expect(goatRigs.length).toBeGreaterThanOrEqual(2)
+
+    // Approach scribe closely to trigger attentive welcome reaction
+    controller.player.position.set(11.5, 0, 8)
+    const scribeArmBefore = scribeRigs[0].rightArmPivot.rotation.x
+    const goatXBefore = goatRigs[0].group.position.x
+    const goatNeckBefore = goatRigs[0].neckPivot.rotation.x
+
+    for (let i = 0; i < 12; i += 1) world.step(0.05)
+
+    expect(scribeRigs[0].rightArmPivot.rotation.x).not.toBeCloseTo(scribeArmBefore, 3)
+    expect(goatRigs[0].group.position.x !== goatXBefore || goatRigs[0].neckPivot.rotation.x !== goatNeckBefore).toBe(true)
+  })
+
+  it('clears Economy discoveries while preserving activities and chamber state and allowing missing register re-collection', () => {
+    const activities = ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm'] as const
+    const { world, controller } = createWorld({
+      initialCollected: ['economy-broken-seal', 'economy-missing-register'],
+      initialActivities: [...activities],
+      initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true },
+    })
+
+    world.clearDiscoveries()
+    expect(world.getHudState().collected).toEqual([])
+    expect(world.isActivityComplete('hidden-chamber')).toBe(true)
+    expect(world.isActivityComplete('scribe-confirm')).toBe(true)
+
+    controller.player.position.set(8, -3, 8)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('economy-missing-register')
+    expect(world.collectEvidence('economy-missing-register')).toBe(true)
   })
 })

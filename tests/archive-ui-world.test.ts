@@ -28,6 +28,7 @@ class ElementStub {
   hidden = false
   scrollTop = 0
   private readonly children = new Map<string, ElementStub>()
+  private clickHandler?: (event: { target: unknown }) => void
 
   querySelector<T extends ElementStub = ElementStub>(selector: string): T {
     let child = this.children.get(selector)
@@ -38,12 +39,25 @@ class ElementStub {
     return child as T
   }
 
-  addEventListener(): void {}
+  addEventListener(type: string, handler: (event: { target: unknown }) => void): void {
+    if (type === 'click') this.clickHandler = handler
+  }
+  dispatchClick(action: string, dataset: Record<string, string> = {}): void {
+    const target = {
+      dataset: { action, ...dataset },
+      classList: new ClassListStub(),
+      closest: () => ({ dataset: { action, ...dataset }, classList: new ClassListStub() }),
+    }
+    this.clickHandler?.({ target })
+  }
   contains(): boolean { return false }
   setAttribute(name: string, value: string): void { this.attributes.set(name, value) }
 }
 
-function makeUi(root: ElementStub): ArchiveUi {
+function makeUi(
+  root: ElementStub,
+  extraActions: Partial<ConstructorParameters<typeof ArchiveUi>[0]> = {},
+): ArchiveUi {
   vi.stubGlobal('document', {
     getElementById: () => root,
     addEventListener: () => {},
@@ -53,6 +67,7 @@ function makeUi(root: ElementStub): ArchiveUi {
     toggleCamera: () => {},
     toggleNotebook: () => {},
     closeInspection: () => {},
+    ...extraActions,
   })
 }
 
@@ -97,6 +112,102 @@ describe('ArchiveUi multi-world presentation', () => {
 
     ui.syncWorld({ ...landState, nearbyEvidence: LAND_EVIDENCE, nearbyGateway: undefined })
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain(LAND_EVIDENCE.title)
+  })
+
+  it('renders LAND and ECONOMY map layers, pins, dynamic markers, and early return button', () => {
+    const root = new ElementStub()
+    const returnToArchive = vi.fn()
+    const ui = makeUi(root, { returnToArchive })
+
+    expect(root.innerHTML).toContain('data-action="return-archive"')
+    expect(root.innerHTML).toContain('map-layer-land')
+    expect(root.innerHTML).toContain('map-layer-economy')
+
+    ui.syncWorld({
+      world: 'land',
+      identity: 'الأرض / THE LAND',
+      objective: 'استكشف الأرض.',
+      progress: 0,
+      total: 1,
+      collected: [],
+      map: {
+        x: 0.442,
+        z: 0.85,
+        yaw: Math.PI,
+        cameraMode: 'third',
+        progress: 0,
+        total: 1,
+        evidencePins: [{ id: LAND_EVIDENCE.id, x: 0.537, z: 0.04, collected: false }],
+      },
+      archiveControls: false,
+    })
+
+    expect(root.querySelector('.map-label').innerHTML).toContain('خريطة الأرض')
+    expect(root.querySelector('.map-player').style.left).toBe('44.2%')
+    expect(root.querySelector(`[data-map-pin="${LAND_EVIDENCE.id}"]`).style.left).toBe('53.7%')
+
+    ui.syncWorld({
+      world: 'economy',
+      identity: 'الاقتصاد / ECONOMY',
+      objective: 'تابع الزراعة.',
+      progress: 2,
+      total: 5,
+      collected: ['economy-broken-seal'],
+      map: {
+        x: 0.5,
+        z: 0.72,
+        yaw: 0,
+        cameraMode: 'first',
+        progress: 2,
+        total: 5,
+        evidencePins: [{ id: 'economy-broken-seal', x: 0.64, z: 0.46, collected: true }],
+        dynamicMarkers: [
+          { id: 'economy-boat', x: 0.75, z: 0.75, active: true },
+          { id: 'economy-donkeys', x: 0.55, z: 0.58, active: false },
+        ],
+      },
+      archiveControls: false,
+    })
+
+    expect(root.querySelector('.map-label').innerHTML).toContain('خريطة الاقتصاد')
+    expect(root.querySelector('[data-map-pin="economy-broken-seal"]').classList.contains('is-collected')).toBe(true)
+    expect(root.querySelector('[data-map-dynamic="economy-boat"]').classList.contains('is-active')).toBe(true)
+    expect(parseFloat(root.querySelector('[data-map-dynamic="economy-donkeys"]').style.left)).toBeCloseTo(55, 2)
+
+    root.dispatchClick('return-archive')
+    expect(returnToArchive).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders 4 independent notebook categories and clears a category only after custom confirmation', () => {
+    const root = new ElementStub()
+    const clearCategoryDiscoveries = vi.fn()
+    const ui = makeUi(root, { clearCategoryDiscoveries })
+
+    for (const cat of ['archive', 'land', 'economy', 'kingdom']) {
+      expect(root.innerHTML).toContain(`data-category="${cat}"`)
+    }
+    expect(root.innerHTML).toContain('إعادة تعيين اللعبة بالكامل')
+
+    ui.setCollected(['record-fragment', 'land-seal-fragment', 'economy-broken-seal'])
+    expect(root.querySelector('[data-category-count="archive"]').textContent).toBe('1 / 3')
+    expect(root.querySelector('[data-category-count="land"]').textContent).toBe('1 / 4')
+    expect(root.querySelector('[data-category-count="economy"]').textContent).toBe('1 / 5')
+    expect(root.querySelector('[data-category-count="kingdom"]').textContent).toBe('0 / 1')
+
+    root.dispatchClick('clear-category', { category: 'land' })
+    expect(ui.isConfirmOpen).toBe(true)
+    expect(clearCategoryDiscoveries).not.toHaveBeenCalled()
+
+    root.dispatchClick('cancel-clear-category')
+    expect(ui.isConfirmOpen).toBe(false)
+    expect(clearCategoryDiscoveries).not.toHaveBeenCalled()
+
+    root.dispatchClick('clear-category', { category: 'economy' })
+    expect(ui.isConfirmOpen).toBe(true)
+    root.dispatchClick('confirm-clear-category')
+    expect(ui.isConfirmOpen).toBe(false)
+    expect(clearCategoryDiscoveries).toHaveBeenCalledTimes(1)
+    expect(clearCategoryDiscoveries).toHaveBeenCalledWith('economy')
   })
 
   it('updates the nearby LAND gateway prompt at 3/3 while keeping other Archive gates sealed', () => {

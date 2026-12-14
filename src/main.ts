@@ -17,25 +17,30 @@ import { TouchControls } from './ui/touch'
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
 
-type SaveData = { collected: EvidenceId[] }
+type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
 
-function loadProgress(): EvidenceId[] {
+function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
   try {
     const raw = localStorage.getItem(SAVE_KEY)
-    if (!raw) return []
+    if (!raw) return { collected: [], landUnlocked: false }
     const parsed = JSON.parse(raw) as SaveData
-    if (!Array.isArray(parsed.collected)) return []
+    if (!Array.isArray(parsed.collected)) return { collected: [], landUnlocked: Boolean(parsed.landUnlocked) }
     const valid = new Set<EvidenceId>(['record-fragment', 'stone-palette-fragment', 'missing-cartouche'])
-    return Array.from(new Set(parsed.collected.filter((id): id is EvidenceId => valid.has(id))))
+    const collected = Array.from(new Set(parsed.collected.filter((id): id is EvidenceId => valid.has(id))))
+    return { collected, landUnlocked: Boolean(parsed.landUnlocked || collected.length === 3) }
   } catch {
-    return []
+    return { collected: [], landUnlocked: false }
   }
 }
 
-function saveProgress(collected: EvidenceId[]): void {
+function saveArchiveData(collected: EvidenceId[], landUnlocked = false): void {
   try {
     const uniqueCollected = Array.from(new Set(collected))
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ collected: uniqueCollected, savedAt: new Date().toISOString() }))
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      collected: uniqueCollected,
+      landUnlocked: Boolean(landUnlocked || uniqueCollected.length === 3),
+      savedAt: new Date().toISOString(),
+    }))
   } catch {
     // Local progress is a convenience feature; a blocked storage context should not stop play.
   }
@@ -78,7 +83,7 @@ async function boot(): Promise<void> {
     try {
       return loadLandState(localStorage)
     } catch {
-      return { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
+      return { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     }
   }
   let landState = readLandState()
@@ -122,6 +127,9 @@ async function boot(): Promise<void> {
     }
   }
 
+  let archiveSave = loadArchiveData()
+  let archiveLandUnlocked = archiveSave.landUnlocked
+
   const collectAndOpenDiscovery = (record: EvidenceRecord) => {
     if (!ui || !scene || !worlds) return
     input.unlockPointer()
@@ -129,7 +137,10 @@ async function boot(): Promise<void> {
     const activeWorld = worlds.activeWorldId
     const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
-      if (activeWorld === 'archive') saveProgress(scene.collectedIds)
+      if (activeWorld === 'archive') {
+        if (scene.progressComplete) archiveLandUnlocked = true
+        saveArchiveData(scene.collectedIds, archiveLandUnlocked)
+      }
       const state = worlds.getHudState()
       ui.setCollected(worlds.getCollectedEvidenceIds())
       const uiWorld = activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive'
@@ -234,8 +245,9 @@ async function boot(): Promise<void> {
 
   const resetProgress = () => {
     if (!scene || !ui || !worlds || !worlds.resetProgress()) return
-    saveProgress([])
-    landState = { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
+    archiveLandUnlocked = false
+    saveArchiveData([], false)
+    landState = { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
     try { saveEconomyProgress(localStorage, { collected: [], activities: [] }) } catch { /* storage may be unavailable */ }
     try { saveKingdomProgress(localStorage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(localStorage) } catch { /* storage may be unavailable */ }
@@ -244,6 +256,23 @@ async function boot(): Promise<void> {
     ui.setLandNotebookEntries([])
     ui.setEconomyNotebookEntries([])
     ui.syncWorld(worlds.getHudState())
+    audio?.play('ui')
+  }
+
+  let syncWorldHud: () => void = () => {}
+
+  const returnToArchive = () => {
+    if (!live || !worlds || worlds.activeWorldId === 'archive') return
+    if (ui?.isBlockingInput) closeOverlay()
+    input.unlockPointer()
+    audio?.play('ui')
+    void worlds.request({ type: 'return-to-archive', immediate: true }).then(() => syncWorldHud())
+  }
+
+  const clearCategoryDiscoveries = (category: 'archive' | 'land' | 'economy' | 'kingdom') => {
+    if (!scene || !ui || !worlds || !worlds.clearCategoryDiscoveries(category)) return
+    ui.setCollected(worlds.getCollectedEvidenceIds())
+    syncWorldHud()
     audio?.play('ui')
   }
 
@@ -257,6 +286,8 @@ async function boot(): Promise<void> {
     closeNotebook: closeOverlay,
     backToNotebook,
     inspectCollected,
+    returnToArchive,
+    clearCategoryDiscoveries,
     resetProgress,
   })
   ui.setMuted(muted)
@@ -268,9 +299,10 @@ async function boot(): Promise<void> {
   ui.setQuality(initialQuality)
   ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
-    initialCollected: loadProgress(),
+    initialCollected: archiveSave.collected,
+    initialLandUnlocked: archiveLandUnlocked,
     initialRecordRestored: landState.archiveRestored,
-    initialEconomyUnlocked: landState.collected.includes(LAND_EVIDENCE_ID),
+    initialEconomyUnlocked: Boolean(landState.economyUnlocked || landState.collected.includes(LAND_EVIDENCE_ID)),
     initialKingdomUnlocked: economyComplete,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
@@ -279,7 +311,7 @@ async function boot(): Promise<void> {
   await scene.ready
   ui.setBootProgress(1)
 
-  const syncWorldHud = () => {
+  syncWorldHud = () => {
     if (!scene || !ui || !worlds) return
     const state = worlds.getHudState()
     const archiveActive = state.world === 'archive'
@@ -296,6 +328,8 @@ async function boot(): Promise<void> {
     initialLandCollected: landState.collected,
     initialLandClues: landState.clues,
     initialJudgmentPassed: landState.judgmentPassed,
+    initialLandMissionComplete: landState.missionComplete,
+    initialLandPlayerPose: landState.playerPose,
     initialEconomyCollected: economyProgress.collected,
     initialEconomyActivities: economyProgress.activities,
     initialEconomyState: economyProgress.state,
@@ -318,8 +352,29 @@ async function boot(): Promise<void> {
         collected: next.collected,
         clues: next.clues,
         judgmentPassed: next.judgmentPassed,
+        missionComplete: next.missionComplete,
+        economyUnlocked: Boolean(landState.economyUnlocked || next.missionComplete || next.collected.includes(LAND_EVIDENCE_ID)),
+        playerPose: next.playerPose,
       }
       persistLandState()
+    },
+    onCategoryDiscoveriesCleared: category => {
+      if (category === 'archive') {
+        saveArchiveData([], Boolean(scene?.landGatewayIsOpen || archiveLandUnlocked))
+      } else if (category === 'land') {
+        landState = { ...landState, collected: [], clues: [] }
+        persistLandState()
+      } else if (category === 'economy') {
+        try {
+          const cur = loadEconomyProgress(localStorage)
+          saveEconomyProgress(localStorage, { ...cur, collected: [] })
+        } catch {
+          // Blocked storage must not interrupt gameplay.
+        }
+      } else if (category === 'kingdom') {
+        kingdomProgress = { ...kingdomProgress, state: { ...kingdomProgress.state, unfinishedRecordCollected: false } }
+        try { saveKingdomProgress(localStorage, kingdomProgress) } catch { /* blocked storage must not interrupt gameplay */ }
+      }
     },
     onArchiveRecordRestored: () => {
       landState = { ...landState, archiveRestored: true }
@@ -423,7 +478,8 @@ async function boot(): Promise<void> {
     if (event.code === 'KeyC') toggleCamera()
     if (event.code === 'KeyN') toggleNotebook()
     if (event.code === 'Escape') {
-      if (ui?.isBlockingInput) closeOverlay()
+      if (ui?.isConfirmOpen) ui.closeConfirmModal()
+      else if (ui?.isBlockingInput) closeOverlay()
       else if (ui?.isSettingsOpen) ui.closeSettings()
       else input.unlockPointer()
     }
