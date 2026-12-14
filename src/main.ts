@@ -8,6 +8,7 @@ import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } f
 import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { LAND_EVIDENCE_ID } from './game/worlds/land'
 import { loadEconomyProgress, saveEconomyProgress } from './game/worlds/economy-progress'
+import { loadKingdomProgress, saveKingdomProgress } from './game/worlds/kingdom-progress'
 import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
@@ -81,6 +82,9 @@ async function boot(): Promise<void> {
     }
   }
   let landState = readLandState()
+  const economyProgress = loadEconomyProgress(localStorage)
+  let kingdomProgress = loadKingdomProgress(localStorage)
+  const economyComplete = economyProgress.activities.length >= 12 && economyProgress.collected.length >= 5
   const persistLandState = () => {
     try {
       saveLandState(localStorage, landState)
@@ -128,18 +132,19 @@ async function boot(): Promise<void> {
       if (activeWorld === 'archive') saveProgress(scene.collectedIds)
       const state = worlds.getHudState()
       ui.setCollected(worlds.getCollectedEvidenceIds())
-      ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
+      const uiWorld = activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive'
+      ui.setProgress(state.progress, state.total, uiWorld)
       ui.setObjective(state.objective ?? '')
       if (state.notebookEntries) {
         ui.setLandNotebookEntries(state.notebookEntries.filter(entry => !entry.id.startsWith('economy-')))
         ui.setEconomyNotebookEntries(state.notebookEntries.filter(entry => entry.id.startsWith('economy-')))
       }
-      ui.clearPrompt(activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
+      ui.clearPrompt(uiWorld)
       audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : activeWorld === 'land' && state.missionComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
     }
-    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
+    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
   }
 
   const openStatueInfo = (statue: StatueInfo) => {
@@ -233,6 +238,7 @@ async function boot(): Promise<void> {
     landState = { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
     persistLandState()
     try { saveEconomyProgress(localStorage, { collected: [], activities: [] }) } catch { /* storage may be unavailable */ }
+    try { saveKingdomProgress(localStorage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(localStorage) } catch { /* storage may be unavailable */ }
     closeOverlay()
     ui.setCollected([])
     ui.setLandNotebookEntries([])
@@ -265,14 +271,13 @@ async function boot(): Promise<void> {
     initialCollected: loadProgress(),
     initialRecordRestored: landState.archiveRestored,
     initialEconomyUnlocked: landState.collected.includes(LAND_EVIDENCE_ID),
+    initialKingdomUnlocked: economyComplete,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
   })
   ui.setBootProgress(0.78)
   await scene.ready
   ui.setBootProgress(1)
-
-  const economyProgress = loadEconomyProgress(localStorage)
 
   const syncWorldHud = () => {
     if (!scene || !ui || !worlds) return
@@ -297,6 +302,15 @@ async function boot(): Promise<void> {
     initialEconomyPlayerPose: economyProgress.playerPose,
     onEconomyProgress: snapshot => {
       try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+      const complete = snapshot.activities.length >= 12 && snapshot.collected.length >= 5
+      scene?.setKingdomGatewayUnlocked(complete)
+    },
+    initialKingdomMissions: kingdomProgress.missions,
+    initialKingdomState: kingdomProgress.state,
+    initialKingdomPlayerPose: kingdomProgress.playerPose,
+    onKingdomProgress: snapshot => {
+      kingdomProgress = snapshot
+      try { saveKingdomProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
     },
     onLandStateChange: next => {
       landState = {
@@ -331,6 +345,10 @@ async function boot(): Promise<void> {
       openJudgmentChallenge()
     } else if (interaction.type === 'economy-briefing') {
       ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
+    } else if (interaction.type === 'kingdom-dialogue') {
+      input.unlockPointer()
+      worlds?.setInputLocked(true)
+      ui?.showKingdomDialogue(interaction.missionId, interaction.speaker, interaction.stage)
     } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive' || interaction.type === 'economy-activity') {
       if (interaction.type === 'economy-activity') {
         const messages: Partial<Record<typeof interaction.activityId, string>> = {

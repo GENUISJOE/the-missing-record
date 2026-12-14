@@ -8,6 +8,7 @@ import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
 import type { EconomyActivityId } from '../src/game/worlds/economy-types'
 import type { EconomyActivityState } from '../src/game/worlds/economy'
+import type { KingdomMissionId, KingdomProgressState } from '../src/game/worlds/kingdom-types'
 import { WorldManager } from '../src/game/worlds/world-manager'
 
 function createFixture(options: {
@@ -19,6 +20,8 @@ function createFixture(options: {
   initialEconomyCollected?: string[]
   initialEconomyActivities?: EconomyActivityId[]
   initialEconomyState?: Partial<EconomyActivityState>
+  initialKingdomMissions?: KingdomMissionId[]
+  initialKingdomState?: Partial<KingdomProgressState>
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -40,6 +43,7 @@ function createFixture(options: {
   const archiveScene = new THREE.Scene()
   const collectedArchive = new Set<string>()
   let economyUnlocked = false
+  let kingdomUnlocked = false
   const archiveStep = vi.fn()
   const archiveAnimationUpdate = vi.fn()
   let inputLocked = false
@@ -49,6 +53,7 @@ function createFixture(options: {
     get progressComplete() { return collectedArchive.size === EVIDENCE.length },
     get collectedIds() { return [...collectedArchive] },
     get economyGatewayIsOpen() { return economyUnlocked },
+    get kingdomGatewayIsOpen() { return kingdomUnlocked },
     step: archiveStep,
     updateExplorerAnimation: archiveAnimationUpdate,
     render: vi.fn(),
@@ -63,6 +68,7 @@ function createFixture(options: {
     },
     resetProgress: () => { collectedArchive.clear() },
     setEconomyGatewayUnlocked: (unlocked: boolean) => { economyUnlocked = unlocked },
+    setKingdomGatewayUnlocked: (unlocked: boolean) => { kingdomUnlocked = unlocked },
     setInputLocked: (locked: boolean) => { inputLocked = locked },
     refreshQualitySettings: vi.fn(),
     openLandGateway: vi.fn(),
@@ -88,6 +94,8 @@ function createFixture(options: {
     initialEconomyCollected: options.initialEconomyCollected,
     initialEconomyActivities: options.initialEconomyActivities,
     initialEconomyState: options.initialEconomyState,
+    initialKingdomMissions: options.initialKingdomMissions,
+    initialKingdomState: options.initialKingdomState,
   })
   return { manager, controller, renderer, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
@@ -102,6 +110,13 @@ async function enterLand(fixture: ReturnType<typeof createFixture>): Promise<voi
 async function enterEconomy(fixture: ReturnType<typeof createFixture>): Promise<void> {
   ;(fixture.archive as unknown as { setEconomyGatewayUnlocked: (unlocked: boolean) => void }).setEconomyGatewayUnlocked(true)
   const request = fixture.manager.request({ type: 'enter-world', worldId: 'economy' })
+  await vi.advanceTimersByTimeAsync(1050)
+  await request
+}
+
+async function enterKingdom(fixture: ReturnType<typeof createFixture>): Promise<void> {
+  ;(fixture.archive as unknown as { setKingdomGatewayUnlocked: (unlocked: boolean) => void }).setKingdomGatewayUnlocked(true)
+  const request = fixture.manager.request({ type: 'enter-world', worldId: 'kingdom' })
   await vi.advanceTimersByTimeAsync(1050)
   await request
 }
@@ -135,6 +150,24 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.activeWorldId).toBe('land')
     expect(fixture.archive.openLandGateway).toHaveBeenCalledTimes(1)
     expect(fixture.renderer.invalidateShadows).toHaveBeenCalled()
+  })
+
+  it('enters KINGDOM only when its Archive gateway is unlocked and returns through the shared lifecycle', async () => {
+    const fixture = createFixture()
+    const lockedRequest = fixture.manager.request({ type: 'enter-world', worldId: 'kingdom' })
+    await lockedRequest
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.phases).toEqual([])
+
+    await enterKingdom(fixture)
+    expect(fixture.manager.activeWorldId).toBe('kingdom')
+    expect(fixture.controller.player.parent).not.toBe(fixture.archive.scene)
+    expect(fixture.manager.getHudState()).toMatchObject({ world: 'kingdom', progress: 0, total: 4 })
+
+    const returnRequest = fixture.manager.request({ type: 'return-to-archive' })
+    await returnRequest
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
   })
 
   it('provides the LAND evidence fields required by discovery and archive views without changing its identity', () => {
@@ -222,6 +255,17 @@ describe('WorldManager transition lifecycle', () => {
     const economy = (fixture.manager as unknown as { economy: { isActivityComplete(id: EconomyActivityId): boolean; getActivityState(): EconomyActivityState } }).economy
     expect(economy.isActivityComplete('scribe-briefing')).toBe(false)
     expect(economy.getActivityState()).toMatchObject({ fishCaught: 0, fishingStarted: false })
+  })
+
+  it('clears Kingdom progress and re-seals its Archive gateway on explicit restart', async () => {
+    const fixture = createFixture({ initialKingdomMissions: ['pharaoh-governor'], initialKingdomState: { pharaohBriefed: true } })
+    await enterKingdom(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 4 })
+    expect(fixture.manager.resetProgress()).toBe(true)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect((fixture.archive as unknown as { kingdomGatewayIsOpen: boolean }).kingdomGatewayIsOpen).toBe(false)
+    await enterKingdom(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 0, total: 4 })
   })
 
   it('invalidates cached LAND progress and returns to Archive when explicitly restarted in LAND', async () => {
