@@ -201,6 +201,8 @@ export class ArchiveScene {
   private anubis?: THREE.Group
   private anubisLight?: THREE.PointLight
   private finaleParticles?: THREE.Points
+  private playerVanishParticles?: THREE.Points
+  private playerVanishVelocities?: THREE.Vector3[]
   private finalePhase: FinalePhase = 'idle'
   private finaleElapsed = 0
   private finaleSpeech?: () => void
@@ -1130,10 +1132,36 @@ export class ArchiveScene {
     deity.visible = false
     const skin = new THREE.MeshStandardMaterial({ color: '#9b6848', roughness: 0.78, metalness: 0.02 })
     const dark = new THREE.MeshStandardMaterial({ color: '#15131a', roughness: 0.52, metalness: 0.18 })
+    const linen = new THREE.MeshStandardMaterial({ color: '#d6bd8b', roughness: 0.84, metalness: 0.02 })
+    const gold = new THREE.MeshStandardMaterial({ color: '#d6a84d', roughness: 0.28, metalness: 0.82, emissive: '#5c3b12', emissiveIntensity: 0.32 })
+    const lapis = new THREE.MeshStandardMaterial({ color: '#214f72', roughness: 0.38, metalness: 0.42, emissive: '#0b2130', emissiveIntensity: 0.22 })
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.5, 8, 16), skin)
     torso.position.y = 2.05
     torso.scale.set(1.0, 1.18, 0.72)
     deity.add(torso)
+    const kilt = new THREE.Mesh(new THREE.ConeGeometry(0.92, 1.1, 4), linen)
+    kilt.position.set(0, 0.78, 0)
+    kilt.scale.z = 0.68
+    kilt.rotation.y = Math.PI / 4
+    deity.add(kilt)
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.16, 0.18), gold)
+    belt.position.set(0, 1.28, -0.58)
+    deity.add(belt)
+    const collar = new THREE.Group()
+    collar.position.set(0, 3.27, -0.02)
+    for (let i = 0; i < 5; i += 1) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.52 - i * 0.045, 0.055, 8, 28), i % 2 ? lapis : gold)
+      band.rotation.x = Math.PI / 2
+      band.scale.y = 0.48
+      band.position.y = -i * 0.055
+      collar.add(band)
+    }
+    deity.add(collar)
+    const shoulderMantle = new THREE.Mesh(new THREE.ConeGeometry(1.05, 0.5, 6), linen)
+    shoulderMantle.position.set(0, 3.0, 0)
+    shoulderMantle.rotation.x = Math.PI
+    shoulderMantle.scale.z = 0.64
+    deity.add(shoulderMantle)
     for (const x of [-0.42, 0.42]) {
       const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.85, 8, 12), skin)
       limb.position.set(x, 1.15, 0)
@@ -1151,6 +1179,15 @@ export class ArchiveScene {
     }
     const jackal = new THREE.Group()
     jackal.position.set(0, 4.25, 0)
+    const nemes = new THREE.Mesh(new THREE.ConeGeometry(0.92, 1.9, 4), linen)
+    nemes.position.set(0, 0.1, 0.18)
+    nemes.scale.z = 0.56
+    nemes.rotation.y = Math.PI / 4
+    jackal.add(nemes)
+    const crownBand = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.09, 8, 24), gold)
+    crownBand.rotation.x = Math.PI / 2
+    crownBand.position.y = 0.18
+    jackal.add(crownBand)
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.66, 18, 14), dark)
     head.scale.set(0.78, 1.2, 0.92)
     jackal.add(head)
@@ -1165,9 +1202,28 @@ export class ArchiveScene {
       jackal.add(ear)
     }
     deity.add(jackal)
-    const aura = new THREE.Mesh(new THREE.SphereGeometry(2.15, 20, 16), new THREE.MeshBasicMaterial({ color: '#c7a35b', transparent: true, opacity: 0.08, depthWrite: false }))
+    for (const x of [-0.62, 0.62]) {
+      const staff = new THREE.Group()
+      staff.position.set(x, 2.0, -0.1)
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.45, 8), gold)
+      shaft.rotation.z = x < 0 ? -0.08 : 0.08
+      staff.add(shaft)
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), lapis)
+      finial.position.y = 1.25
+      staff.add(finial)
+      deity.add(staff)
+    }
+    const auraMaterial = new THREE.MeshBasicMaterial({ color: '#c7a35b', transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending })
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(2.15, 20, 16), auraMaterial)
     aura.position.y = 2.65
     deity.add(aura)
+    for (const radius of [1.7, 2.35, 2.8]) {
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.025, 6, 48), auraMaterial.clone())
+      halo.rotation.x = Math.PI / 2
+      halo.position.y = 2.7
+      halo.userData.auraHalo = true
+      deity.add(halo)
+    }
     this.anubis = deity
     this.scene.add(deity)
     const light = new THREE.PointLight('#d6a84d', 0, 12, 2)
@@ -1186,6 +1242,25 @@ export class ArchiveScene {
     this.scene.add(this.finaleParticles)
   }
 
+  private emitPlayerVanishParticles(): void {
+    if (this.playerVanishParticles) return
+    const count = 260
+    const positions = new Float32Array(count * 3)
+    const velocities: THREE.Vector3[] = []
+    const origin = this.player.position.clone().add(new THREE.Vector3(0, 0.9, 0))
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = origin.x + (Math.random() - 0.5) * 0.45
+      positions[i * 3 + 1] = origin.y + Math.random() * 1.7
+      positions[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.35
+      velocities.push(new THREE.Vector3((Math.random() - 0.5) * 1.3, 0.45 + Math.random() * 1.8, (Math.random() - 0.5) * 1.3))
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    this.playerVanishParticles = new THREE.Points(geometry, new THREE.PointsMaterial({ color: '#f1cc72', size: 0.075, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }))
+    this.playerVanishVelocities = velocities
+    this.scene.add(this.playerVanishParticles)
+  }
+
   private updateAnubisFinale(dt: number): void {
     if (this.finalePhase === 'idle' || this.finalePhase === 'complete') return
     this.finaleElapsed += dt
@@ -1198,7 +1273,10 @@ export class ArchiveScene {
     if (this.finalePhase === 'anubis' && t >= 5.0) this.finalePhase = 'snap'
     if (this.finalePhase === 'snap') {
       this.anubisHands?.forEach((hand, index) => { hand.rotation.z = (index === 0 ? -1 : 1) * (0.28 + Math.sin(t * 30) * 0.08) })
-      if (t >= 5.35) this.finalePhase = 'vanish'
+      if (t >= 5.35) {
+        this.emitPlayerVanishParticles()
+        this.finalePhase = 'vanish'
+      }
     }
     if (this.finalePhase === 'vanish' && t >= 7.2) {
       if (this.anubis) this.anubis.visible = false
@@ -1217,7 +1295,21 @@ export class ArchiveScene {
       material.opacity = this.finalePhase === 'vanish' ? THREE.MathUtils.clamp((t - 5.35) / 1.85, 0, 1) : surge * 0.72
       this.finaleParticles.rotation.y += dt * 0.7
     }
-    if (this.finalePhase === 'vanish' && t >= 6.0) this.player.visible = false
+    if (this.playerVanishParticles && this.playerVanishVelocities) {
+      const positions = this.playerVanishParticles.geometry.getAttribute('position') as THREE.BufferAttribute
+      for (let i = 0; i < this.playerVanishVelocities.length; i += 1) {
+        positions.setXYZ(i, positions.getX(i) + this.playerVanishVelocities[i].x * dt, positions.getY(i) + this.playerVanishVelocities[i].y * dt, positions.getZ(i) + this.playerVanishVelocities[i].z * dt)
+        this.playerVanishVelocities[i].y -= dt * 0.32
+      }
+      positions.needsUpdate = true
+      ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = THREE.MathUtils.clamp(1 - (t - 5.35) / 2.8, 0, 1)
+    }
+    if (this.finalePhase === 'vanish' && t >= 5.35) {
+      const vanish = THREE.MathUtils.clamp((t - 5.35) / 1.85, 0, 1)
+      this.playerVisual.scale.setScalar(1 - vanish)
+      ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28 * (1 - vanish)
+      if (vanish >= 1) this.player.visible = false
+    }
   }
 
   private registerEvidence(): void {

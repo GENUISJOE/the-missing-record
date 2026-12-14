@@ -71,7 +71,7 @@ export const KINGDOM_PALETTE_EVIDENCE: WorldEvidenceRecord = {
   description: 'قطعة حجرية منفصلة محفوظة في صندوق الشواهد، وليست السجل الإداري الذي عُثر عليه في المكتب.',
   clue: 'الشاهد المادي المطلوب لإعادة بناء آلية الأرشيف.',
   fictionalNote: 'قطعة التحقيق جزء من سيناريو اللعبة؛ صلاية نعرمر الأثرية الحقيقية معروضة في الأرشيف.',
-  position: new THREE.Vector3(-16.4, 0.8, -11.5),
+  position: new THREE.Vector3(16.5, 0.8, -1.0),
   discovery: {
     explanation: 'هذه قطعة مادية منفصلة عن السجل الإداري. لا تثبتها خانة السجل ولا تُستبدل بها.',
     terms: [{ term: 'الشاهد المادي', definition: 'جسم أثري منفصل يمكن لمسه وحفظه وإيداعه.' }],
@@ -172,6 +172,7 @@ export class KingdomWorld implements PlayableWorld {
     worker: new THREE.Vector3(KINGDOM_NPC_COORDS.worker.x, 0, KINGDOM_NPC_COORDS.worker.z),
   }
   private readonly office = new THREE.Vector3(KINGDOM_STATION_COORDS.office.x, 0, KINGDOM_STATION_COORDS.office.z)
+  private readonly palacePalettePiece = new THREE.Vector3(16.5, 0, -1.0)
   private readonly grainStore = new THREE.Vector3(KINGDOM_STATION_COORDS.grainStore.x, 0, KINGDOM_STATION_COORDS.grainStore.z)
   private readonly brickStation = new THREE.Vector3(KINGDOM_STATION_COORDS.brickStation.x, 0, KINGDOM_STATION_COORDS.brickStation.z)
   private readonly loomStation = new THREE.Vector3(KINGDOM_STATION_COORDS.loomStation.x, 0, KINGDOM_STATION_COORDS.loomStation.z)
@@ -441,6 +442,9 @@ export class KingdomWorld implements PlayableWorld {
   consumeInteraction(): WorldInteraction | undefined {
     if (this.inputLocked || (!this.input.consume('interact') && !this.input.consume('dash'))) return undefined
     const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
+    if (this.state.officeInspected && this.state.unfinishedRecordCollected && !this.state.palettePieceCollected && this.near(this.palacePalettePiece)) {
+      return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
+    }
     if (!next) {
       if (this.nearReturn()) {
         this.returnOpen = true
@@ -490,9 +494,6 @@ export class KingdomWorld implements PlayableWorld {
     }
     if (this.state.officeInspected && this.near(this.office) && !this.state.unfinishedRecordCollected) {
       return { type: 'evidence', evidenceId: KINGDOM_EVIDENCE.id }
-    }
-    if (this.state.officeInspected && this.state.unfinishedRecordCollected && !this.state.palettePieceCollected && this.near(this.office)) {
-      return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
     }
     if (this.state.unfinishedRecordCollected && this.nearNpc('pharaoh')) {
       this.state.pharaohReported = true
@@ -639,9 +640,9 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private getNearbyEvidence(): WorldEvidenceRecord | undefined {
-    if (!this.state.officeInspected || !this.near(this.office)) return undefined
-    if (!this.collected.has(KINGDOM_EVIDENCE.id)) return KINGDOM_EVIDENCE
-    if (!this.collected.has(KINGDOM_PALETTE_EVIDENCE.id)) return KINGDOM_PALETTE_EVIDENCE
+    if (!this.state.officeInspected) return undefined
+    if (!this.collected.has(KINGDOM_EVIDENCE.id) && this.near(this.office)) return KINGDOM_EVIDENCE
+    if (this.state.unfinishedRecordCollected && !this.collected.has(KINGDOM_PALETTE_EVIDENCE.id) && this.near(this.palacePalettePiece)) return KINGDOM_PALETTE_EVIDENCE
     return undefined
   }
 
@@ -761,7 +762,7 @@ export class KingdomWorld implements PlayableWorld {
     this.addShadowed(officeBuild.group)
     this.palettePieceProp = new THREE.Group()
     this.palettePieceProp.name = 'Physical Narmer Palette piece in evidence chest'
-    this.palettePieceProp.position.set(-16.4, 0.82, -11.5)
+    this.palettePieceProp.position.set(16.5, 0.82, -1.0)
     const palettePiece = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.52), this.visualRes.mats.mudbrickRaw)
     palettePiece.rotation.y = -0.18
     palettePiece.castShadow = true
