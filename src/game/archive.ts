@@ -7,6 +7,7 @@ import type { Renderer } from '../engine/renderer'
 import type { ArchiveMaterials } from './archive/materials'
 import { ExplorerController } from './worlds/explorer-controller'
 import type { WorldCollisionContext, WorldHudState, WorldInteraction } from './worlds/types'
+import { FINAL_OBJECTS, type ArchiveSequenceState, type FinalObjectId } from './worlds/archive-sequence'
 import {
   buildNarmerPalettePlinth,
   buildStatueDisplayPlinth,
@@ -84,6 +85,7 @@ type ArchiveOptions = {
   initialLandUnlocked?: boolean
   initialEconomyUnlocked?: boolean
   initialKingdomUnlocked?: boolean
+  initialSequenceState?: ArchiveSequenceState
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
 }
@@ -185,6 +187,9 @@ export class ArchiveScene {
   private explorerElapsed = 0
   private shadowRefreshTimer = 0
   private wasExplorerActive = false
+  private sequenceState: ArchiveSequenceState
+  private availableDeposit?: FinalObjectId
+  private readonly depositPositions = FINAL_OBJECTS.map((object, index) => ({ id: object.id, x: [-15.3, 0, 15.3][index], z: -10.9 }))
 
   constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
     this.controller = controller ?? new ExplorerController(renderer, input)
@@ -193,6 +198,7 @@ export class ArchiveScene {
     this.playerShadow = this.controller.playerShadow
     this.camera = this.controller.camera
     this.options = options
+    this.sequenceState = options.initialSequenceState ?? { deposited: [], finaleStarted: false, finaleCompleted: false }
     for (const id of options.initialCollected) this.collected.add(id)
 
     const bump = makeNoiseTexture(128, 0.52)
@@ -374,6 +380,23 @@ export class ArchiveScene {
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
   get kingdomGatewayIsOpen(): boolean { return this.kingdomGatewayUnlocked }
+  get archiveSequenceState(): ArchiveSequenceState { return { ...this.sequenceState, deposited: [...this.sequenceState.deposited] } }
+
+  setArchiveSequenceState(state: ArchiveSequenceState): void {
+    this.sequenceState = { ...state, deposited: [...state.deposited] }
+  }
+
+  setAvailableDeposit(id: FinalObjectId | undefined): void { this.availableDeposit = id }
+
+  getNearbyDeposit(): { id: FinalObjectId; label: string } | undefined {
+    if (!this.availableDeposit) return undefined
+    const slot = this.depositPositions.find(item => item.id === this.availableDeposit)
+    const object = FINAL_OBJECTS.find(item => item.id === this.availableDeposit)
+    if (!slot || !object) return undefined
+    return Math.hypot(this.player.position.x - slot.x, this.player.position.z - slot.z) < 4.4
+      ? { id: object.id, label: object.label }
+      : undefined
+  }
   isKingdomPortalTraversable(): boolean { return this.kingdomGatewayUnlocked && this.kingdomGatewayCollider?.active === false && this.kingdomGatewayProgress >= 1 }
 
   setEconomyGatewayUnlocked(unlocked: boolean): void {
@@ -607,6 +630,7 @@ export class ArchiveScene {
       identity: 'قاعة الأرشيف / ARCHIVE HALL',
       objective: this.getObjective(),
       nearbyEvidence: this.getNearbyEvidence(),
+      nearbyDeposit: this.getNearbyDeposit(),
       nearbyGateway: this.getNearbyGateway(),
       landPortalOpen: this.isLandPortalTraversable(),
       economyPortalOpen: this.isEconomyPortalTraversable(),
@@ -621,6 +645,7 @@ export class ArchiveScene {
 
   consumeWorldInteraction(): WorldInteraction | undefined {
     const nearby = this.getNearbyInteractable()
+    const nearbyDeposit = this.getNearbyDeposit()
     // Leave the key available to the established Archive statue-inspection handler.
     if (nearby?.kind === 'statue') return undefined
 
@@ -639,6 +664,7 @@ export class ArchiveScene {
     }
 
     if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
+    if (nearbyDeposit) return { type: 'deposit-final-object', objectId: nearbyDeposit.id }
     if (nearby?.kind === 'evidence') return { type: 'evidence', evidenceId: nearby.record.id }
 
     const gateway = this.getNearbyGateway()
@@ -2103,6 +2129,13 @@ export class ArchiveScene {
         this.kingdomGatewayLeftDoor = leftDoor
         this.kingdomGatewayRightDoor = rightDoor
       }
+      const depositIndex = i
+      const deposit = new THREE.Group()
+      deposit.name = `Archive final-object deposit slot: ${FINAL_OBJECTS[depositIndex].id}`
+      deposit.position.set(0, 0, 2.05)
+      deposit.add(this.box(2.2, 0.18, 1.35, 0, 0.09, 0, this.basalt, false, true))
+      deposit.add(this.box(1.65, 0.04, 0.86, 0, 0.21, 0, this.gold, false, false))
+      gate.add(deposit)
       this.scene.add(gate)
       if (label === 'الأرض') {
         this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
