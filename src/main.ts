@@ -372,8 +372,6 @@ async function boot(): Promise<void> {
     onEconomyProgress: snapshot => {
       economyProgress = snapshot
       try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
-      const complete = snapshot.activities.length >= 12 && snapshot.collected.length >= 5
-      scene?.setKingdomGatewayUnlocked(complete)
       syncArchiveSequence()
     },
     initialKingdomMissions: kingdomProgress.missions,
