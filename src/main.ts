@@ -17,6 +17,8 @@ import { appendFinalObjectDeposit, getArchiveGates, getEligibleFinalObject, load
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
+const ANUBIS_AUDIO_URL = '/audio/anubis-final-line.wav'
+const ANUBIS_LINE = '«ما كان ينبغي لك أن تكون هنا.»'
 
 type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
 
@@ -28,7 +30,7 @@ function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
     if (!Array.isArray(parsed.collected)) return { collected: [], landUnlocked: Boolean(parsed.landUnlocked) }
     const valid = new Set<EvidenceId>(['record-fragment', 'stone-palette-fragment', 'missing-cartouche'])
     const collected = Array.from(new Set(parsed.collected.filter((id): id is EvidenceId => valid.has(id))))
-    return { collected, landUnlocked: Boolean(parsed.landUnlocked || collected.length === 3) }
+    return { collected, landUnlocked: Boolean(parsed.landUnlocked) }
   } catch {
     return { collected: [], landUnlocked: false }
   }
@@ -39,7 +41,7 @@ function saveArchiveData(collected: EvidenceId[], landUnlocked = false): void {
     const uniqueCollected = Array.from(new Set(collected))
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       collected: uniqueCollected,
-      landUnlocked: Boolean(landUnlocked || uniqueCollected.length === 3),
+      landUnlocked: Boolean(landUnlocked),
       savedAt: new Date().toISOString(),
     }))
   } catch {
@@ -130,14 +132,13 @@ async function boot(): Promise<void> {
   }
 
   let archiveSave = loadArchiveData()
-  let archiveLandUnlocked = archiveSave.landUnlocked
 
   const sequenceReadiness = () => ({
     archiveEvidenceComplete: Boolean(scene?.progressComplete),
     economyActivities: economyProgress.activities,
     economyEvidence: economyProgress.collected,
     kingdomMissions: kingdomProgress.missions ?? [],
-    kingdomPalettePieceCollected: Boolean(kingdomProgress.state?.unfinishedRecordCollected),
+    kingdomPalettePieceCollected: Boolean(kingdomProgress.state?.palettePieceCollected),
     landMissionComplete: landState.missionComplete,
     landPapyrusCollected: landState.collected.includes(LAND_EVIDENCE_ID),
   })
@@ -161,8 +162,7 @@ async function boot(): Promise<void> {
     const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
       if (activeWorld === 'archive') {
-        if (scene.progressComplete) archiveLandUnlocked = true
-        saveArchiveData(scene.collectedIds, archiveLandUnlocked)
+        saveArchiveData(scene.collectedIds, false)
         syncArchiveSequence()
       }
       const state = worlds.getHudState()
@@ -270,7 +270,6 @@ async function boot(): Promise<void> {
 
   const resetProgress = () => {
     if (!scene || !ui || !worlds || !worlds.resetProgress()) return
-    archiveLandUnlocked = false
     archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false }
     saveSequence()
     saveArchiveData([], false)
@@ -397,7 +396,7 @@ async function boot(): Promise<void> {
     },
     onCategoryDiscoveriesCleared: category => {
       if (category === 'archive') {
-        saveArchiveData([], Boolean(scene?.landGatewayIsOpen || archiveLandUnlocked))
+        saveArchiveData([], false)
       } else if (category === 'land') {
         landState = { ...landState, collected: [], clues: [] }
         persistLandState()
@@ -423,25 +422,33 @@ async function boot(): Promise<void> {
   const routeWorldInteraction = (interaction: WorldInteraction) => {
     if (interaction.type === 'deposit-final-object') {
       const eligible = getEligibleFinalObject(archiveSequence, sequenceReadiness())
-      if (eligible !== interaction.objectId) return
+      if (eligible !== interaction.objectId || !scene || !worlds) return
+      worlds.setInputLocked(true)
       const next = appendFinalObjectDeposit(archiveSequence, interaction.objectId)
-      if (!next) return
-      archiveSequence = next
-      saveSequence()
-      syncArchiveSequence()
-      audio?.play('win')
-      if (archiveSequence.deposited.length === 3) {
-        const started = markFinaleStarted(archiveSequence)
-        if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
-        worlds?.setInputLocked(true)
-        ui?.showAnubisFinale(() => {
-          const completed = markFinaleCompleted(archiveSequence)
-          if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
+      if (!next || !scene.startFinalObjectDeposit(interaction.objectId, () => {
+        archiveSequence = next
+        saveSequence()
+        syncArchiveSequence()
+        audio?.play('win')
+        if (archiveSequence.deposited.length === 3) {
+          const started = markFinaleStarted(archiveSequence)
+          if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
+          scene?.startAnubisFinale(() => {
+            // The recovered production WAV is the only speech source; never substitute English.
+            void audio?.load(ANUBIS_AUDIO_URL).then(buffer => audio?.playBuffer(buffer, 'sfx')).catch(() => {
+              console.warn(`Missing Arabic Anubis recording for line ${ANUBIS_LINE}: ${ANUBIS_AUDIO_URL}`)
+            })
+          }, () => {
+            const completed = markFinaleCompleted(archiveSequence)
+            if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
+            ui?.showGameOver()
+          })
+        } else {
           worlds?.setInputLocked(false)
-          syncWorldHud()
-        })
-      } else {
-        ui?.showRestorationBanner('أُودعت القرينة في موضعها. عُيّن الفصل التالي في سجل الأرشيف.')
+          ui?.showRestorationBanner('أُودعت القرينة في الآلية المركزية. استعاد جزء جديد من الذاكرة المصرية.')
+        }
+      })) {
+        worlds.setInputLocked(false)
       }
     } else if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)

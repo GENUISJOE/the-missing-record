@@ -119,7 +119,6 @@ export class ArchiveUi {
   private readonly mapExpandButton: HTMLButtonElement
   private inspectionOpen = false
   private notebookOpen = false
-  private anubisFinaleComplete?: () => void
   private settingsOpen = false
   private confirmOpen = false
   private mapExpanded = false
@@ -748,22 +747,16 @@ export class ArchiveUi {
     this.setInert(this.confirmModal, true)
   }
 
-  showAnubisFinale(onComplete: () => void): void {
-    if (this.settingsOpen) this.closeSettings()
-    this.inspectionOpen = true
-    this.setInert(this.inspection, false)
-    this.inspection.classList.remove('is-judgment')
-    this.inspection.classList.add('is-open')
-    this.inspection.setAttribute('aria-hidden', 'false')
-    this.inspectionPanel.dataset.mode = 'finale'
-    this.inspectionModeBadge.textContent = 'الخاتمة العربية · حارس السجل'
-    this.inspectionSavedPill.textContent = 'اكتمل تسلسل الإيداع وحُفظ التقدم'
-    this.inspection.querySelector('.inspection-kicker')!.textContent = 'قاعة الأرشيف · المشهد الختامي'
-    this.inspection.querySelector('.inspection-title')!.textContent = 'أنوبيس يحرس السجل المكتمل'
-    this.inspectionBody.innerHTML = `<p class="inspection-description">نهض أنوبيس من ظلال القاعة، ووضع القرائن الثلاث على ميزان الحقيقة. استعاد السجل صوته، ولم تعد الفصول المنفصلة شظايا؛ صارت رواية واحدة.</p><section class="edu-section edu-significance"><h3>رسالة أنوبيس</h3><p dir="rtl">«لقد أعدتم ما تفرّق من الذاكرة. احفظوا الشاهد، وميّزوا بين ما قاله الكتاب وما نسجته اللعبة، فالتاريخ أمانة لا يكتمل إلا بالنظر والتثبت.»</p></section><button type="button" class="collect-button" data-action="complete-anubis-finale">أكمل الخاتمة وارجع إلى القاعة</button>`
-    this.backToNotebookBtn.hidden = true
-    this.inspectionPanel.scrollTop = 0
-    this.anubisFinaleComplete = onComplete
+  showGameOver(): void {
+    this.closeInspection()
+    this.closeNotebook()
+    this.inspectionOpen = false
+    this.root.querySelector('.game-over-screen')?.remove()
+    const screen = document.createElement('section')
+    screen.className = 'game-over-screen'
+    screen.setAttribute('role', 'status')
+    screen.innerHTML = '<div class="game-over-card"><div class="game-over-kicker">THE MISSING RECORD</div><h1>GAME OVER</h1><p dir="rtl">تهانينا أيها المستكشف. لقد أكملت THE MISSING RECORD.</p></div>'
+    this.root.append(screen)
   }
 
   showRestorationBanner(message: string): void {
@@ -868,13 +861,6 @@ export class ArchiveUi {
     const target = rawTarget.closest<HTMLElement>('[data-action]')
     if (!target) return
     const action = target.dataset.action
-    if (action === 'complete-anubis-finale') {
-      const complete = this.anubisFinaleComplete
-      this.anubisFinaleComplete = undefined
-      this.actions.closeInspection()
-      complete?.()
-      return
-    }
     if (action === 'accept-economy-briefing') { this.economyBriefingAccept?.(); this.economyBriefingAccept = undefined; return }
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()

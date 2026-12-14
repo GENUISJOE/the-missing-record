@@ -5,6 +5,7 @@ export type KingdomProgressState = {
   pharaohBriefed: boolean
   officeInspected: boolean
   unfinishedRecordCollected: boolean
+  palettePieceCollected: boolean
   pharaohReported: boolean
   grainStoreVisited: boolean
   grainRecordInspected: boolean

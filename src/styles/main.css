@@ -2231,3 +2231,47 @@ button {
   transform: translate(-50%, 0);
 }
 
+
+
+.game-over-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: #000;
+  color: #f0d6a5;
+  opacity: 0;
+  animation: game-over-fade 2.4s ease forwards;
+  pointer-events: auto;
+}
+
+.game-over-card {
+  max-width: min(720px, 88vw);
+  text-align: center;
+  opacity: 0;
+  animation: game-over-copy 1s ease 2s forwards;
+}
+
+.game-over-kicker {
+  color: #b18a54;
+  font-size: 12px;
+  letter-spacing: .28em;
+}
+
+.game-over-card h1 {
+  margin: 20px 0 18px;
+  color: #f6e5c2;
+  font-size: clamp(44px, 9vw, 92px);
+  letter-spacing: .18em;
+}
+
+.game-over-card p {
+  margin: 0;
+  color: #e7c992;
+  font-size: clamp(18px, 3vw, 28px);
+  line-height: 1.7;
+}
+
+@keyframes game-over-fade { to { opacity: 1; } }
+@keyframes game-over-copy { to { opacity: 1; } }

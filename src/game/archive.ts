@@ -91,6 +91,8 @@ type ArchiveOptions = {
 }
 
 type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
+type DepositFlight = { objectId: FinalObjectId; mesh: THREE.Group; elapsed: number; duration: number; start: THREE.Vector3; target: THREE.Vector3 }
+type FinalePhase = 'idle' | 'surge' | 'anubis' | 'snap' | 'vanish' | 'fade' | 'complete'
 
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
@@ -189,7 +191,21 @@ export class ArchiveScene {
   private wasExplorerActive = false
   private sequenceState: ArchiveSequenceState
   private availableDeposit?: FinalObjectId
-  private readonly depositPositions = FINAL_OBJECTS.map((object, index) => ({ id: object.id, x: [-15.3, 0, 15.3][index], z: -10.9 }))
+  private readonly depositPositions = FINAL_OBJECTS.map((object, index) => ({ id: object.id, x: [-2.8, 0, 2.8][index], z: 3.35 }))
+  private centralMechanism?: THREE.Group
+  private mechanismCore?: THREE.Mesh
+  private mechanismLight?: THREE.PointLight
+  private readonly mechanismSlots = new Map<FinalObjectId, THREE.Group>()
+  private readonly mechanismObjects = new Map<FinalObjectId, THREE.Group>()
+  private readonly depositFlights: DepositFlight[] = []
+  private anubis?: THREE.Group
+  private anubisLight?: THREE.PointLight
+  private finaleParticles?: THREE.Points
+  private finalePhase: FinalePhase = 'idle'
+  private finaleElapsed = 0
+  private finaleSpeech?: () => void
+  private finaleComplete?: () => void
+  private anubisHands?: THREE.Group[]
 
   constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
     this.controller = controller ?? new ExplorerController(renderer, input)
@@ -347,6 +363,7 @@ export class ArchiveScene {
     this.buildEntrance()
     this.buildColumns()
     this.buildPedestal()
+    this.buildCentralMechanism()
     if (options.initialRecordRestored) this.restoreMissingRecord(false)
     const statueReady = this.buildStatueCourt()
     this.buildReliefGallery()
@@ -384,9 +401,40 @@ export class ArchiveScene {
 
   setArchiveSequenceState(state: ArchiveSequenceState): void {
     this.sequenceState = { ...state, deposited: [...state.deposited] }
+    this.applyMechanismState()
   }
 
   setAvailableDeposit(id: FinalObjectId | undefined): void { this.availableDeposit = id }
+
+  startFinalObjectDeposit(objectId: FinalObjectId, onComplete: () => void): boolean {
+    if (this.depositFlights.length > 0 || this.mechanismObjects.has(objectId)) return false
+    const slot = this.mechanismSlots.get(objectId)
+    if (!slot) return false
+    const mesh = this.buildFinalObjectVisual(objectId)
+    const start = this.player.position.clone().add(new THREE.Vector3(0, 1.35, -0.45))
+    const target = slot.position.clone()
+    this.centralMechanism?.localToWorld(target)
+    mesh.position.copy(start)
+    this.scene.add(mesh)
+    this.depositFlights.push({ objectId, mesh, elapsed: 0, duration: 1.65, start, target })
+    mesh.userData.onComplete = onComplete
+    return true
+  }
+
+  startAnubisFinale(onSpeech: () => void, onComplete: () => void): void {
+    if (this.finalePhase !== 'idle') return
+    this.finalePhase = 'surge'
+    this.finaleElapsed = 0
+    this.finaleSpeech = onSpeech
+    this.finaleComplete = onComplete
+    this.setInputLocked(true)
+    this.player.visible = true
+    this.playerVisual.visible = true
+    this.controller.setScriptedCamera(new THREE.Vector3(0, 4.3, 12.6), new THREE.Vector3(0, 3.4, -1.8))
+    this.buildAnubisFinaleActors()
+  }
+
+  get isFinaleActive(): boolean { return this.finalePhase !== 'idle' && this.finalePhase !== 'complete' }
 
   getNearbyDeposit(): { id: FinalObjectId; label: string } | undefined {
     if (!this.availableDeposit) return undefined
@@ -476,6 +524,7 @@ export class ArchiveScene {
   }
 
   getObjective(): string {
+    if (this.availableDeposit) return 'اقترب من الآلية المصرية العائمة وأودع القرينة التالية.'
     if (this.progressComplete) return 'اتجه إلى البوابة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
     if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي وافحص صلاية نعرمر غير المكتملة لتكتشف دليلها.'
@@ -872,6 +921,8 @@ export class ArchiveScene {
   }
 
   private updateWorld(dt: number): void {
+    this.updateDepositFlights(dt)
+    this.updateAnubisFinale(dt)
     if (this.landGatewayOpening && this.landGatewayCollider?.active !== false) {
       this.landGatewayProgress = Math.min(1, this.landGatewayProgress + dt / 1.35)
       const p = this.landGatewayProgress
@@ -967,6 +1018,206 @@ export class ArchiveScene {
       const pulse = 1 + Math.sin(this.elapsed * 3.2 + marker.position.x) * 0.08
       marker.scale.setScalar(pulse)
     }
+  }
+
+  private buildCentralMechanism(): void {
+    const mechanism = new THREE.Group()
+    mechanism.name = 'Central floating three-position Egyptian mechanism'
+    mechanism.position.set(0, 0, 3.35)
+    const base = this.rounded(4.9, 0.26, 1.45, 0.08, this.basalt).translateY(0.26)
+    mechanism.add(base)
+    for (const x of [-2.15, 0, 2.15]) {
+      const column = this.rounded(0.26, 3.4, 0.26, 0.06, this.gold)
+      column.position.set(x, 2.0, 0)
+      mechanism.add(column)
+    }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.11, 12, 64), this.gold)
+    ring.position.set(0, 4.45, 0)
+    ring.rotation.x = Math.PI / 2
+    ring.castShadow = true
+    mechanism.add(ring)
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.52, 2), this.vesselGold)
+    core.position.set(0, 4.45, 0)
+    core.name = 'Mechanism activation core'
+    mechanism.add(core)
+    this.mechanismCore = core
+    for (let i = 0; i < FINAL_OBJECTS.length; i += 1) {
+      const object = FINAL_OBJECTS[i]
+      const slot = new THREE.Group()
+      slot.name = `Central mechanism designated position: ${object.id}`
+      slot.position.set([-2.15, 0, 2.15][i], 3.25, 0.02)
+      const cradle = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.08, 8, 24), this.gold)
+      cradle.rotation.x = Math.PI / 2
+      slot.add(cradle)
+      const glyph = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), this.lapis)
+      glyph.position.y = 0.05
+      slot.add(glyph)
+      mechanism.add(slot)
+      this.mechanismSlots.set(object.id, slot)
+    }
+    const light = new THREE.PointLight('#eac76b', 0.3, 8, 2)
+    light.position.set(0, 4.45, 0)
+    mechanism.add(light)
+    this.mechanismLight = light
+    this.centralMechanism = mechanism
+    this.scene.add(mechanism)
+    this.applyMechanismState()
+  }
+
+  private buildFinalObjectVisual(objectId: FinalObjectId): THREE.Group {
+    const group = new THREE.Group()
+    group.name = `Flying final object: ${objectId}`
+    const material = objectId === 'economy-missing-register' ? this.vesselGold : objectId === 'stone-palette-fragment' ? this.lapis : this.sandstoneLight
+    const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.54), material)
+    tablet.castShadow = true
+    group.add(tablet)
+    if (objectId === 'stone-palette-fragment') {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.14, 12), this.cartoucheCavity)
+      hole.rotation.x = Math.PI / 2
+      hole.position.z = -0.01
+      group.add(hole)
+    } else {
+      for (const z of [-0.16, 0, 0.16]) group.add(this.box(0.48, 0.025, 0.025, 0, 0.08, z, this.gold, false, false))
+    }
+    return group
+  }
+
+  private applyMechanismState(): void {
+    for (const object of FINAL_OBJECTS) {
+      const shouldShow = this.sequenceState.deposited.includes(object.id)
+      const slot = this.mechanismSlots.get(object.id)
+      if (slot) slot.visible = true
+      let placed = this.mechanismObjects.get(object.id)
+      if (shouldShow && !placed && slot) {
+        placed = this.buildFinalObjectVisual(object.id)
+        placed.position.copy(slot.position)
+        this.centralMechanism?.add(placed)
+        this.mechanismObjects.set(object.id, placed)
+      }
+      if (placed) placed.visible = shouldShow
+    }
+    const count = this.sequenceState.deposited.length
+    if (this.mechanismCore) {
+      this.mechanismCore.material = count === 3 ? this.vesselGold : this.lapis
+      this.mechanismCore.scale.setScalar(1 + count * 0.08)
+    }
+    if (this.mechanismLight) this.mechanismLight.intensity = 0.3 + count * 0.45
+  }
+
+  private updateDepositFlights(dt: number): void {
+    for (let i = this.depositFlights.length - 1; i >= 0; i -= 1) {
+      const flight = this.depositFlights[i]
+      flight.elapsed += dt
+      const p = THREE.MathUtils.clamp(flight.elapsed / flight.duration, 0, 1)
+      const eased = p * p * (3 - 2 * p)
+      flight.mesh.position.lerpVectors(flight.start, flight.target, eased)
+      flight.mesh.position.y += Math.sin(p * Math.PI) * 1.7
+      flight.mesh.rotation.x += dt * 5.2
+      flight.mesh.rotation.y += dt * 7.1
+      if (p >= 1) {
+        flight.mesh.removeFromParent()
+        this.depositFlights.splice(i, 1)
+        ;(flight.mesh.userData.onComplete as (() => void) | undefined)?.()
+      }
+    }
+  }
+
+  private buildAnubisFinaleActors(): void {
+    if (this.anubis) return
+    const deity = new THREE.Group()
+    deity.name = 'Anubis supernatural jackal-headed deity'
+    deity.position.set(0, 0, -2.6)
+    deity.visible = false
+    const skin = new THREE.MeshStandardMaterial({ color: '#9b6848', roughness: 0.78, metalness: 0.02 })
+    const dark = new THREE.MeshStandardMaterial({ color: '#15131a', roughness: 0.52, metalness: 0.18 })
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.5, 8, 16), skin)
+    torso.position.y = 2.05
+    torso.scale.set(1.0, 1.18, 0.72)
+    deity.add(torso)
+    for (const x of [-0.42, 0.42]) {
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.85, 8, 12), skin)
+      limb.position.set(x, 1.15, 0)
+      deity.add(limb)
+    }
+    this.anubisHands = []
+    for (const x of [-0.92, 0.92]) {
+      const arm = new THREE.Group()
+      arm.position.set(x, 2.75, 0)
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 1.35, 8, 10), skin)
+      upper.rotation.z = x < 0 ? -0.28 : 0.28
+      arm.add(upper)
+      deity.add(arm)
+      this.anubisHands.push(arm)
+    }
+    const jackal = new THREE.Group()
+    jackal.position.set(0, 4.25, 0)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.66, 18, 14), dark)
+    head.scale.set(0.78, 1.2, 0.92)
+    jackal.add(head)
+    const muzzle = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 0.72, 8, 12), dark)
+    muzzle.rotation.x = Math.PI / 2
+    muzzle.position.set(0, -0.15, -0.58)
+    jackal.add(muzzle)
+    for (const x of [-0.38, 0.38]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.23, 1.05, 4), dark)
+      ear.position.set(x, 0.84, 0)
+      ear.rotation.z = x > 0 ? -0.16 : 0.16
+      jackal.add(ear)
+    }
+    deity.add(jackal)
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(2.15, 20, 16), new THREE.MeshBasicMaterial({ color: '#c7a35b', transparent: true, opacity: 0.08, depthWrite: false }))
+    aura.position.y = 2.65
+    deity.add(aura)
+    this.anubis = deity
+    this.scene.add(deity)
+    const light = new THREE.PointLight('#d6a84d', 0, 12, 2)
+    light.position.set(0, 4.2, -1.5)
+    this.anubisLight = light
+    this.scene.add(light)
+    const positions = new Float32Array(360 * 3)
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] = (Math.random() - 0.5) * 5.0
+      positions[i + 1] = Math.random() * 5.2
+      positions[i + 2] = -2.6 + (Math.random() - 0.5) * 2.5
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    this.finaleParticles = new THREE.Points(geometry, new THREE.PointsMaterial({ color: '#e6c06b', size: 0.055, transparent: true, opacity: 0, depthWrite: false }))
+    this.scene.add(this.finaleParticles)
+  }
+
+  private updateAnubisFinale(dt: number): void {
+    if (this.finalePhase === 'idle' || this.finalePhase === 'complete') return
+    this.finaleElapsed += dt
+    const t = this.finaleElapsed
+    if (this.finalePhase === 'surge' && t >= 1.2) {
+      this.finalePhase = 'anubis'
+      if (this.anubis) this.anubis.visible = true
+      this.finaleSpeech?.()
+    }
+    if (this.finalePhase === 'anubis' && t >= 5.0) this.finalePhase = 'snap'
+    if (this.finalePhase === 'snap') {
+      this.anubisHands?.forEach((hand, index) => { hand.rotation.z = (index === 0 ? -1 : 1) * (0.28 + Math.sin(t * 30) * 0.08) })
+      if (t >= 5.35) this.finalePhase = 'vanish'
+    }
+    if (this.finalePhase === 'vanish' && t >= 7.2) {
+      if (this.anubis) this.anubis.visible = false
+      this.finalePhase = 'fade'
+    }
+    if (this.finalePhase === 'fade' && t >= 8.2) {
+      this.finalePhase = 'complete'
+      this.finaleComplete?.()
+    }
+    const surge = THREE.MathUtils.clamp(t / 1.2, 0, 1)
+    if (this.mechanismCore) this.mechanismCore.rotation.y += dt * (2 + surge * 8)
+    if (this.mechanismLight) this.mechanismLight.intensity = 1 + Math.sin(t * 8) * 0.5 + surge * 2.5
+    if (this.anubisLight) this.anubisLight.intensity = this.anubis?.visible ? 2.5 + Math.sin(t * 5) * 0.5 : 0
+    if (this.finaleParticles) {
+      const material = this.finaleParticles.material as THREE.PointsMaterial
+      material.opacity = this.finalePhase === 'vanish' ? THREE.MathUtils.clamp((t - 5.35) / 1.85, 0, 1) : surge * 0.72
+      this.finaleParticles.rotation.y += dt * 0.7
+    }
+    if (this.finalePhase === 'vanish' && t >= 6.0) this.player.visible = false
   }
 
   private registerEvidence(): void {
@@ -2125,13 +2376,6 @@ export class ArchiveScene {
         this.kingdomGatewayLeftDoor = leftDoor
         this.kingdomGatewayRightDoor = rightDoor
       }
-      const depositIndex = i
-      const deposit = new THREE.Group()
-      deposit.name = `Archive final-object deposit slot: ${FINAL_OBJECTS[depositIndex].id}`
-      deposit.position.set(0, 0, 2.05)
-      deposit.add(this.box(2.2, 0.18, 1.35, 0, 0.09, 0, this.basalt, false, true))
-      deposit.add(this.box(1.65, 0.04, 0.86, 0, 0.21, 0, this.gold, false, false))
-      gate.add(deposit)
       this.scene.add(gate)
       if (label === 'الأرض') {
         this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)

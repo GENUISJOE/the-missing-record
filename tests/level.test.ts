@@ -134,7 +134,7 @@ describe('ArchiveScene solid environment collisions', () => {
     ;(globalThis as unknown as { document: unknown }).document = prevDocument
   })
 
-  function createTestScene(initialCollected: typeof EVIDENCE[number]['id'][] = []) {
+  function createTestScene(initialCollected: typeof EVIDENCE[number]['id'][] = [], options: { initialLandUnlocked?: boolean } = {}) {
     const held = new Set<string>()
     const pressed = new Set<string>()
     const input = {
@@ -146,7 +146,7 @@ describe('ArchiveScene solid environment collisions', () => {
     } as unknown as Input
     const renderer = { shadowMapSize: 512, render: () => {} } as unknown as Renderer
     const controller = new ExplorerController(renderer, input)
-    const scene = new ArchiveScene(renderer, input, { initialCollected }, controller)
+    const scene = new ArchiveScene(renderer, input, { initialCollected, ...options }, controller)
     const player = scene.player
     const walkSteps = (mx: number, my: number, steps: number, opts: { sprint?: boolean; jump?: boolean } = {}) => {
       input.move.x = mx
@@ -189,7 +189,11 @@ describe('ArchiveScene solid environment collisions', () => {
   })
 
   it('opens only the LAND double doors after all clues and keeps the collider until fully open, then resets it', () => {
-    const { scene } = createTestScene()
+    const locked = createTestScene()
+    for (const record of EVIDENCE) locked.scene.collectEvidence(record.id)
+    expect(locked.scene.landGatewayIsOpen).toBe(false)
+
+    const { scene } = createTestScene([], { initialLandUnlocked: true })
     const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
     const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
     const rightDoor = scene.scene.getObjectByName('LAND gateway right door hinge') as THREE.Group
@@ -200,7 +204,7 @@ describe('ArchiveScene solid environment collisions', () => {
     scene.openLandGateway()
     scene.step(0.05)
     expect(collider.active).not.toBe(false)
-    expect(leftDoor.rotation.y).toBe(0)
+    expect(Math.abs(leftDoor.rotation.y)).toBeGreaterThan(0)
 
     for (const record of EVIDENCE.slice(0, 2)) scene.collectEvidence(record.id)
     expect(scene.getObjective()).not.toBe('اتجه إلى البوابة.')
@@ -230,7 +234,7 @@ describe('ArchiveScene solid environment collisions', () => {
   })
 
   it('opens the LAND gate and exposes the gate objective when a completed save is loaded', () => {
-    const { scene, player } = createTestScene(EVIDENCE.map(record => record.id))
+    const { scene, player } = createTestScene(EVIDENCE.map(record => record.id), { initialLandUnlocked: true })
     const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
     const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
 
@@ -244,7 +248,7 @@ describe('ArchiveScene solid environment collisions', () => {
   })
 
   it('carves a genuine opening behind the LAND gate, activates the portal, and transitions only when walking through the open doorway', () => {
-    const { scene, player, walkSteps, press } = createTestScene()
+    const { scene, player, walkSteps, press } = createTestScene([], { initialLandUnlocked: true })
     scene.scene.updateMatrixWorld(true)
 
     // Portal starts hidden while sealed (< 3/3); north wall is open ONLY inside LAND doorway [13.6, 17.0]
