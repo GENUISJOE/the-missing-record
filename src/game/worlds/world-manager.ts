@@ -452,9 +452,9 @@ export class WorldManager {
       this.emitTransition('fade-out', 'archive')
       sourceWorld?.detachPlayer()
       this.archive.attachPlayer()
-      const position = source === 'land'
+      const position = source === 'economy'
         ? this.archive.getSpawn().position.clone().set(-15.3, 0, -10.9)
-        : source === 'economy' ? this.archive.getSpawn().position.clone().set(0, 0, -10.9) : this.archive.getSpawn().position.clone().set(15.3, 0, -10.9)
+        : source === 'kingdom' ? this.archive.getSpawn().position.clone().set(0, 0, -10.9) : this.archive.getSpawn().position.clone().set(15.3, 0, -10.9)
       this.controller.setPose(position, Math.PI)
       this.activeWorld = 'archive'
       this.renderer.invalidateShadows?.()

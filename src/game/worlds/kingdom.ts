@@ -1,30 +1,93 @@
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import type { BoxCollider } from '../archive/types'
 import { ExplorerController } from './explorer-controller'
+import {
+  KINGDOM_BOUNDS,
+  KINGDOM_CAMERA_BOUNDS,
+  KINGDOM_NPC_COORDS,
+  KINGDOM_SPAWN,
+  KINGDOM_STATION_COORDS,
+  KINGDOM_STREETS,
+  KINGDOM_STRUCTURES,
+  projectKingdomPoint,
+  resolveKingdomZone,
+} from './kingdom-layout'
+import {
+  buildAmphora,
+  buildBrickWorkshop,
+  buildDatePalm,
+  buildDesertHorizon,
+  buildGovernorOffice,
+  buildGrainSack,
+  buildKingdomNpc,
+  buildMiddleHome,
+  buildOrdinaryHome,
+  buildRoyalPalace,
+  buildStateGranary,
+  buildWealthyEstate,
+  buildWeavingHall,
+  buildWickerBasket,
+  createKingdomSkyDome,
+  createKingdomVisualResources,
+  stepKingdomNpcRig,
+  type KingdomNpcRig,
+  type KingdomVisualResources,
+} from './kingdom-visuals'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressSnapshot, type KingdomProgressState } from './kingdom-types'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
 
-export const KINGDOM_BOUNDS = { minX: -38, maxX: 38, minZ: -34, maxZ: 32 } as const
-export const KINGDOM_CAMERA_BOUNDS = { minX: -41, maxX: 41, minZ: -37, maxZ: 35, minY: 0.65, maxY: 20 } as const
-export const KINGDOM_SPAWN = { x: 0, y: 0, z: 26, yaw: Math.PI } as const
+export { KINGDOM_BOUNDS, KINGDOM_CAMERA_BOUNDS, KINGDOM_SPAWN, projectKingdomPoint } from './kingdom-layout'
 
 const DEFAULT_STATE: KingdomProgressState = {
-  pharaohBriefed: false, officeInspected: false, unfinishedRecordCollected: false, pharaohReported: false,
-  grainStoreVisited: false, grainRecordInspected: false, grainBinsChecked: 0, grainRecordsCorrected: false, vizierReported: false,
-  craftsmanBriefed: false, brickMixPrepared: false, bricksPressed: 0, buildingRepaired: false, craftsmanReported: false,
-  workerBriefed: false, loomPrepared: false, textilePasses: 0, clothCompleted: false, workerReported: false,
+  pharaohBriefed: false,
+  officeInspected: false,
+  unfinishedRecordCollected: false,
+  pharaohReported: false,
+  grainStoreVisited: false,
+  grainRecordInspected: false,
+  grainBinsChecked: 0,
+  grainRecordsCorrected: false,
+  vizierReported: false,
+  craftsmanBriefed: false,
+  brickMixPrepared: false,
+  bricksPressed: 0,
+  buildingRepaired: false,
+  craftsmanReported: false,
+  workerBriefed: false,
+  loomPrepared: false,
+  textilePasses: 0,
+  clothCompleted: false,
+  workerReported: false,
 }
 
 export const KINGDOM_EVIDENCE: WorldEvidenceRecord = {
-  id: 'kingdom-unfinished-record', title: 'السجل الإداري غير المكتمل', location: 'مكتب الحاكم الإقليمي',
+  id: 'kingdom-unfinished-record',
+  title: 'السجل الإداري غير المكتمل',
+  location: 'مكتب الحاكم الإقليمي',
   description: 'وجدت شكوى محلية وسجلًا إداريًا لم يُستكمل في مكتب الحاكم.',
   clue: 'قرينة قصصية على أهمية الإدارة المركزية في سيناريو اللعبة.',
   fictionalNote: 'قرينة تحقيق متخيّلة — ليست وثيقة أثرية حقيقية.',
   position: new THREE.Vector3(-18, 0.8, -12),
-  discovery: { explanation: 'يوضح السجل كيف صيغت الشكاوى وسجلت الأعمال غير المكتملة. هذه قرينة قصصية داخل اللعبة.', terms: [{ term: 'الإدارة المركزية', definition: 'تنظيم شؤون الدولة ومتابعة أعمال الأقاليم.' }], significance: 'تربط القرينة بين الدرس ومهمة خيالية عن متابعة الحاكم.', reference: 'مادة اللعبة مستوحاة من درس الحياة الاجتماعية، وليست مصدرًا تاريخيًا.', fictionalNote: 'قرينة تحقيق متخيّلة.' },
-  archive: { intro: 'بطاقة تعليمية عن مهمة الحاكم المهملة.', sections: [{ heading: 'ما وجده اللاعب', body: 'شكوى محلية وسجل إداري غير مكتمل.' }], terms: [{ term: 'الحاكم الإقليمي', definition: 'ممثل إداري في الإقليم ضمن سيناريو اللعبة.' }], significance: 'توضح القرينة قيمة التنظيم والمتابعة.', reference: 'مادة اللعبة مستوحاة من الكتاب المدرسي.', textbookFacts: 'يعرض الكتاب طبقات المجتمع وأدوار الإدارة.', textbookLimitation: 'هذا السجل نفسه خيالي.', fictionalElements: 'مكتب الحاكم ومهمته جزء من السيناريو.' },
+  discovery: {
+    explanation: 'يوضح السجل كيف صيغت الشكاوى وسجلت الأعمال غير المكتملة. هذه قرينة قصصية داخل اللعبة.',
+    terms: [{ term: 'الإدارة المركزية', definition: 'تنظيم شؤون الدولة ومتابعة أعمال الأقاليم.' }],
+    significance: 'تربط القرينة بين الدرس ومهمة خيالية عن متابعة الحاكم.',
+    reference: 'مادة اللعبة مستوحاة من درس الحياة الاجتماعية، وليست مصدرًا تاريخيًا.',
+    fictionalNote: 'قرينة تحقيق متخيّلة.',
+  },
+  archive: {
+    intro: 'بطاقة تعليمية عن مهمة الحاكم المهملة.',
+    sections: [{ heading: 'ما وجده اللاعب', body: 'شكوى محلية وسجل إداري غير مكتمل.' }],
+    terms: [{ term: 'الحاكم الإقليمي', definition: 'ممثل إداري في الإقليم ضمن سيناريو اللعبة.' }],
+    significance: 'توضح القرينة قيمة التنظيم والمتابعة.',
+    reference: 'مادة اللعبة مستوحاة من الكتاب المدرسي.',
+    textbookFacts: 'يعرض الكتاب طبقات المجتمع وأدوار الإدارة.',
+    textbookLimitation: 'هذا السجل نفسه خيالي.',
+    fictionalElements: 'مكتب الحاكم ومهمته جزء من السيناريو.',
+  },
 }
 
 const MISSION_LABELS: Record<KingdomMissionId, string> = {
@@ -34,7 +97,12 @@ const MISSION_LABELS: Record<KingdomMissionId, string> = {
   'worker-textiles': 'شارك العامل الصناعي في نسج قطعة من الكتان',
 }
 
-type KingdomOptions = { initialMissions?: KingdomMissionId[]; initialState?: Partial<KingdomProgressState>; initialPlayerPose?: { x: number; y: number; z: number; yaw: number }; onProgress?: (snapshot: KingdomProgressSnapshot) => void }
+type KingdomOptions = {
+  initialMissions?: KingdomMissionId[]
+  initialState?: Partial<KingdomProgressState>
+  initialPlayerPose?: { x: number; y: number; z: number; yaw: number }
+  onProgress?: (snapshot: KingdomProgressSnapshot) => void
+}
 
 export class KingdomWorld implements PlayableWorld {
   readonly id = 'kingdom' as const
@@ -45,8 +113,13 @@ export class KingdomWorld implements PlayableWorld {
   private readonly input: Input
   private readonly renderer: Renderer
   private readonly onProgress?: (snapshot: KingdomProgressSnapshot) => void
+  private readonly visualRes: KingdomVisualResources
+  private readonly skyDome: THREE.Mesh
+  private readonly sunLight: THREE.DirectionalLight
   private readonly colliders: BoxCollider[] = []
-  private readonly roots: THREE.Object3D[] = []
+  private readonly disposables: Array<{ dispose: () => void }> = []
+  private readonly npcRigs: KingdomNpcRig[] = []
+  private readonly stationRings = new Map<string, THREE.Mesh>()
   private readonly missions = new Set<KingdomMissionId>()
   private readonly collected = new Set<string>()
   private state: KingdomProgressState
@@ -56,116 +129,822 @@ export class KingdomWorld implements PlayableWorld {
   private returnOpen = false
   private returnCollider!: BoxCollider
   private returnGlow!: THREE.MeshStandardMaterial
-  private readonly npcPositions = { pharaoh: new THREE.Vector3(18, 0, 13), vizier: new THREE.Vector3(5, 0, -3), craftsman: new THREE.Vector3(-13, 0, 8), worker: new THREE.Vector3(-22, 0, -5) }
-  private readonly office = new THREE.Vector3(-18, 0, -12)
-  private readonly grainStore = new THREE.Vector3(5, 0, -13)
-  private readonly brickStation = new THREE.Vector3(-13, 0, 2)
-  private readonly loomStation = new THREE.Vector3(-22, 0, -13)
+  private returnBarrier!: THREE.Mesh
+  private officeScrollProp!: THREE.Object3D
+  private granaryBins: THREE.Mesh[] = []
+  private granaryLedger!: THREE.Mesh
+  private brickWorkshopVisuals!: ReturnType<typeof buildBrickWorkshop>
+  private weavingVisuals!: ReturnType<typeof buildWeavingHall>
+
+  private readonly npcPositions = {
+    pharaoh: new THREE.Vector3(KINGDOM_NPC_COORDS.pharaoh.x, 0, KINGDOM_NPC_COORDS.pharaoh.z),
+    vizier: new THREE.Vector3(KINGDOM_NPC_COORDS.vizier.x, 0, KINGDOM_NPC_COORDS.vizier.z),
+    craftsman: new THREE.Vector3(KINGDOM_NPC_COORDS.craftsman.x, 0, KINGDOM_NPC_COORDS.craftsman.z),
+    worker: new THREE.Vector3(KINGDOM_NPC_COORDS.worker.x, 0, KINGDOM_NPC_COORDS.worker.z),
+  }
+  private readonly office = new THREE.Vector3(KINGDOM_STATION_COORDS.office.x, 0, KINGDOM_STATION_COORDS.office.z)
+  private readonly grainStore = new THREE.Vector3(KINGDOM_STATION_COORDS.grainStore.x, 0, KINGDOM_STATION_COORDS.grainStore.z)
+  private readonly brickStation = new THREE.Vector3(KINGDOM_STATION_COORDS.brickStation.x, 0, KINGDOM_STATION_COORDS.brickStation.z)
+  private readonly loomStation = new THREE.Vector3(KINGDOM_STATION_COORDS.loomStation.x, 0, KINGDOM_STATION_COORDS.loomStation.z)
 
   constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: KingdomOptions = {}) {
-    this.renderer = renderer; this.controller = controller; this.input = input; this.camera = controller.camera; this.onProgress = options.onProgress
-    for (const id of options.initialMissions ?? []) if (KINGDOM_MISSION_IDS.includes(id)) this.missions.add(id)
+    this.renderer = renderer
+    this.controller = controller
+    this.input = input
+    this.camera = controller.camera
+    this.onProgress = options.onProgress
+    for (const id of options.initialMissions ?? []) {
+      if (KINGDOM_MISSION_IDS.includes(id)) this.missions.add(id)
+    }
     this.returnOpen = this.missions.size === KINGDOM_MISSION_IDS.length
-    this.state = { ...DEFAULT_STATE, ...options.initialState, grainBinsChecked: Math.max(0, Math.min(3, Math.floor(options.initialState?.grainBinsChecked ?? 0))), bricksPressed: Math.max(0, Math.min(3, Math.floor(options.initialState?.bricksPressed ?? 0))), textilePasses: Math.max(0, Math.min(3, Math.floor(options.initialState?.textilePasses ?? 0))) }
+    this.state = {
+      ...DEFAULT_STATE,
+      ...options.initialState,
+      grainBinsChecked: Math.max(0, Math.min(3, Math.floor(options.initialState?.grainBinsChecked ?? 0))),
+      bricksPressed: Math.max(0, Math.min(3, Math.floor(options.initialState?.bricksPressed ?? 0))),
+      textilePasses: Math.max(0, Math.min(3, Math.floor(options.initialState?.textilePasses ?? 0))),
+    }
     if (this.state.unfinishedRecordCollected) this.collected.add(KINGDOM_EVIDENCE.id)
-    this.scene.background = new THREE.Color('#d9a66b'); this.scene.fog = new THREE.Fog('#d9a66b', 42, 145)
-    this.scene.add(new THREE.HemisphereLight('#fff1c9', '#5c3d29', 1.9))
-    const sun = new THREE.DirectionalLight('#fff2c7', 3.2); sun.position.set(-25, 45, 20); sun.castShadow = true; sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize); this.scene.add(sun, sun.target)
-    this.buildSettlement(); this.buildCharacters(); this.buildReturnGateway(); this.applyVisualState()
-    this.ready = Promise.resolve().then(() => { const pose = options.initialPlayerPose; this.controller.setPose(pose ? new THREE.Vector3(pose.x, pose.y, pose.z) : new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z), pose?.yaw ?? KINGDOM_SPAWN.yaw); this.renderer.invalidateShadows?.() })
+
+    this.visualRes = createKingdomVisualResources(renderer.shadowMapSize >= 1024 ? 4 : 2)
+    this.scene.background = new THREE.Color('#e2c391')
+    this.scene.fog = new THREE.FogExp2('#e2c391', 0.0072)
+
+    if (renderer.gl && typeof window !== 'undefined') {
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer.gl)
+        const roomEnv = new RoomEnvironment()
+        const envRT = pmrem.fromScene(roomEnv, 0.04)
+        this.scene.environment = envRT.texture
+        this.scene.environmentIntensity = 0.46
+        this.disposables.push(envRT)
+        roomEnv.dispose()
+        pmrem.dispose()
+      } catch {
+        // Fallback smoothly when WebGL PMREM is unavailable
+      }
+    }
+
+    this.skyDome = createKingdomSkyDome(this.visualRes)
+    this.scene.add(this.skyDome)
+
+    this.scene.add(new THREE.HemisphereLight('#fff2d6', '#9a6e44', 0.92))
+    this.sunLight = new THREE.DirectionalLight('#ffdfb0', 2.05)
+    this.sunLight.position.set(-26, 46, 22)
+    this.sunLight.castShadow = true
+    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, renderer.shadowMapSize))
+    this.sunLight.shadow.camera.near = 4
+    this.sunLight.shadow.camera.far = 140
+    const sBounds = 44
+    this.sunLight.shadow.camera.left = -sBounds
+    this.sunLight.shadow.camera.right = sBounds
+    this.sunLight.shadow.camera.top = sBounds
+    this.sunLight.shadow.camera.bottom = -sBounds
+    this.sunLight.shadow.bias = -0.0005
+    this.scene.add(this.sunLight, this.sunLight.target)
+
+    this.buildSettlement()
+    this.buildCharacters()
+    this.buildReturnGateway()
+    this.applyVisualState()
+
+    this.ready = Promise.resolve().then(() => {
+      const pose = options.initialPlayerPose
+      this.controller.setPose(
+        pose ? new THREE.Vector3(pose.x, pose.y, pose.z) : new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z),
+        pose?.yaw ?? KINGDOM_SPAWN.yaw,
+      )
+      this.renderer.invalidateShadows?.()
+    })
   }
 
-  setInputLocked(locked: boolean): void { this.inputLocked = locked; this.controller.setInputLocked(locked) }
-  getSpawn(): { position: THREE.Vector3; yaw: number } { return { position: new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z), yaw: KINGDOM_SPAWN.yaw } }
-  attachPlayer(): void { this.controller.attachTo(this.scene) }
-  detachPlayer(): void { this.controller.detach() }
-  refreshQualitySettings(): void { this.renderer.invalidateShadows?.() }
-  waitForReturnGatewayOpen(): Promise<void> { return this.returnCollider.active === false ? Promise.resolve() : Promise.resolve() }
-  saveProgress(): void { this.emitProgress() }
-  getCollisionContext(): WorldCollisionContext { return { colliders: this.colliders, bounds: KINGDOM_BOUNDS, cameraBounds: KINGDOM_CAMERA_BOUNDS } }
-  getEvidence(id: string): WorldEvidenceRecord | undefined { return id === KINGDOM_EVIDENCE.id ? KINGDOM_EVIDENCE : undefined }
-  isEvidenceCollected(id: string): boolean { return this.collected.has(id) }
-  collectEvidence(id: string): boolean { if (id !== KINGDOM_EVIDENCE.id || this.collected.has(id) || !this.state.officeInspected) return false; this.collected.add(id); this.state.unfinishedRecordCollected = true; this.applyVisualState(); this.emitProgress(); return true }
-  clearDiscoveries(): void { this.collected.clear(); this.state.unfinishedRecordCollected = false; this.applyVisualState(); this.emitProgress() }
-  getActivityState(): KingdomProgressState { return { ...this.state } }
+  setInputLocked(locked: boolean): void {
+    this.inputLocked = locked
+    this.controller.setInputLocked(locked)
+  }
+
+  getSpawn(): { position: THREE.Vector3; yaw: number } {
+    return { position: new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z), yaw: KINGDOM_SPAWN.yaw }
+  }
+
+  attachPlayer(): void {
+    this.controller.attachTo(this.scene)
+  }
+
+  detachPlayer(): void {
+    this.controller.detach()
+  }
+
+  refreshQualitySettings(): void {
+    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
+    this.renderer.invalidateShadows?.()
+  }
+
+  waitForReturnGatewayOpen(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  saveProgress(): void {
+    this.emitProgress()
+  }
+
+  getCollisionContext(): WorldCollisionContext {
+    return { colliders: this.colliders, bounds: KINGDOM_BOUNDS, cameraBounds: KINGDOM_CAMERA_BOUNDS }
+  }
+
+  getEvidence(id: string): WorldEvidenceRecord | undefined {
+    return id === KINGDOM_EVIDENCE.id ? KINGDOM_EVIDENCE : undefined
+  }
+
+  isEvidenceCollected(id: string): boolean {
+    return this.collected.has(id)
+  }
+
+  collectEvidence(id: string): boolean {
+    if (id !== KINGDOM_EVIDENCE.id || this.collected.has(id) || !this.state.officeInspected) return false
+    this.collected.add(id)
+    this.state.unfinishedRecordCollected = true
+    this.applyVisualState()
+    this.emitProgress()
+    return true
+  }
+
+  clearDiscoveries(): void {
+    this.collected.clear()
+    this.state.unfinishedRecordCollected = false
+    this.applyVisualState()
+    this.emitProgress()
+  }
+
+  getActivityState(): KingdomProgressState {
+    return { ...this.state }
+  }
 
   step(dt: number): void {
     if (this.disposed) return
-    this.elapsed += dt; this.controller.step(dt, this.getCollisionContext())
-    if (this.returnOpen && this.returnCollider.active !== false) { this.returnCollider.active = false; this.returnGlow.emissiveIntensity = 2.4 }
-    else this.returnGlow.emissiveIntensity = 1.35 + Math.sin(this.elapsed * 3) * 0.2
+    const safeDt = Math.min(dt, 0.05)
+    this.elapsed += safeDt
+    this.controller.step(safeDt, this.getCollisionContext())
+
+    const playerPos = this.controller.player.position
+    this.skyDome.position.set(playerPos.x, 0, playerPos.z)
+    for (const rig of this.npcRigs) {
+      stepKingdomNpcRig(rig, this.elapsed, safeDt, playerPos)
+    }
+
+    if (this.officeScrollProp && !this.collected.has(KINGDOM_EVIDENCE.id)) {
+      this.officeScrollProp.position.y = 1.04 + Math.sin(this.elapsed * 2.3) * 0.025
+    }
+
+    const pulse = 0.72 + Math.sin(this.elapsed * 3.2) * 0.28
+    for (const ring of this.stationRings.values()) {
+      if (ring.visible) {
+        const mat = ring.material as THREE.MeshStandardMaterial
+        mat.emissiveIntensity = pulse
+      }
+    }
+
+    if (this.returnOpen && this.returnCollider.active !== false) {
+      this.returnCollider.active = false
+      this.returnBarrier.visible = false
+      this.returnGlow.emissiveIntensity = 2.4
+    } else if (this.returnOpen) {
+      this.returnGlow.emissiveIntensity = 1.9 + Math.sin(this.elapsed * 3.4) * 0.35
+    } else {
+      this.returnGlow.emissiveIntensity = 0.55 + Math.sin(this.elapsed * 2.0) * 0.15
+    }
   }
-  render(): void { this.renderer.render(this.scene, this.camera) }
+
+  render(): void {
+    this.skyDome.position.copy(this.camera.position)
+    this.renderer.render(this.scene, this.camera)
+  }
 
   getHudState(): WorldHudState {
     const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
-    const nearbyActivity = this.nearNpc('pharaoh') && next === 'pharaoh-governor' ? { id: 'pharaoh-governor', label: this.pharaohLabel(), completed: false as const } : this.nearNpc('vizier') && next === 'vizier-grain' ? { id: 'vizier-grain', label: this.vizierLabel(), completed: false as const } : this.nearNpc('craftsman') && next === 'craftsman-bricks' ? { id: 'craftsman-bricks', label: this.craftsmanLabel(), completed: false as const } : this.nearNpc('worker') && next === 'worker-textiles' ? { id: 'worker-textiles', label: this.workerLabel(), completed: false as const } : undefined
+    const nearbyNpc = this.getNearbyNpcPrompt(next)
+    const nearbyStation = nearbyNpc ? undefined : this.getNearbyStationPrompt(next)
+    const nearbyActivity = nearbyNpc ?? nearbyStation
     const finished = this.missions.size === KINGDOM_MISSION_IDS.length
-    return { world: 'kingdom', identity: 'المملكة / KINGDOM', objective: finished ? 'اكتملت مهام الطبقات الاجتماعية. عد إلى الأرشيف.' : MISSION_LABELS[next ?? 'worker-textiles'], zone: this.zone(), nearbyEvidence: this.getNearbyEvidence(), nearbyActivity: nearbyActivity as WorldHudState['nearbyActivity'], nearbyGateway: this.nearReturn() ? 'العودة إلى الأرشيف' : undefined, progress: this.missions.size, total: KINGDOM_MISSION_IDS.length, collected: [...this.collected], kingdomMissions: [...this.missions], missionActive: Boolean(next), missionComplete: finished, archiveControls: false }
+    const p = this.controller.player.position
+    const projectedPlayer = projectKingdomPoint(p.x, p.z)
+    const evidenceCoord = projectKingdomPoint(this.office.x, this.office.z)
+
+    return {
+      world: 'kingdom',
+      identity: 'المملكة / KINGDOM',
+      objective: finished ? 'اكتملت مهام الطبقات الاجتماعية. عد إلى الأرشيف.' : MISSION_LABELS[next ?? 'worker-textiles'],
+      zone: this.zone(),
+      nearbyEvidence: this.getNearbyEvidence(),
+      nearbyActivity: nearbyActivity as WorldHudState['nearbyActivity'],
+      nearbyGateway: this.nearReturn() ? 'العودة إلى الأرشيف' : undefined,
+      progress: this.missions.size,
+      total: KINGDOM_MISSION_IDS.length,
+      collected: [...this.collected],
+      kingdomMissions: [...this.missions],
+      missionActive: Boolean(next),
+      missionComplete: finished,
+      map: {
+        x: projectedPlayer.x,
+        z: projectedPlayer.z,
+        yaw: this.controller.playerYaw,
+        cameraMode: this.controller.cameraMode,
+        progress: this.missions.size,
+        total: KINGDOM_MISSION_IDS.length,
+        evidencePins: [
+          {
+            id: KINGDOM_EVIDENCE.id,
+            x: evidenceCoord.x,
+            z: evidenceCoord.z,
+            collected: this.collected.has(KINGDOM_EVIDENCE.id),
+          },
+        ],
+        dynamicMarkers: [
+          {
+            id: 'kingdom-pharaoh',
+            ...projectKingdomPoint(this.npcPositions.pharaoh.x, this.npcPositions.pharaoh.z),
+            active: next === 'pharaoh-governor',
+          },
+          {
+            id: 'kingdom-vizier',
+            ...projectKingdomPoint(this.npcPositions.vizier.x, this.npcPositions.vizier.z),
+            active: next === 'vizier-grain',
+          },
+          {
+            id: 'kingdom-craftsman',
+            ...projectKingdomPoint(this.npcPositions.craftsman.x, this.npcPositions.craftsman.z),
+            active: next === 'craftsman-bricks',
+          },
+          {
+            id: 'kingdom-worker',
+            ...projectKingdomPoint(this.npcPositions.worker.x, this.npcPositions.worker.z),
+            active: next === 'worker-textiles',
+          },
+          {
+            id: 'kingdom-station-grain',
+            ...projectKingdomPoint(this.grainStore.x, this.grainStore.z),
+            active: next === 'vizier-grain' && this.state.grainStoreVisited && !this.state.grainRecordsCorrected,
+          },
+          {
+            id: 'kingdom-station-brick',
+            ...projectKingdomPoint(this.brickStation.x, this.brickStation.z),
+            active: next === 'craftsman-bricks' && this.state.craftsmanBriefed && !this.state.buildingRepaired,
+          },
+          {
+            id: 'kingdom-station-loom',
+            ...projectKingdomPoint(this.loomStation.x, this.loomStation.z),
+            active: next === 'worker-textiles' && this.state.workerBriefed && !this.state.clothCompleted,
+          },
+          {
+            id: 'kingdom-return-gate',
+            ...projectKingdomPoint(KINGDOM_STATION_COORDS.returnGate.x, KINGDOM_STATION_COORDS.returnGate.z),
+            active: finished,
+          },
+        ],
+      },
+      archiveControls: false,
+    }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
     if (this.inputLocked || (!this.input.consume('interact') && !this.input.consume('dash'))) return undefined
     const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
-    if (!next) { if (this.nearReturn()) { this.returnOpen = true; return { type: 'return-to-archive' } } return undefined }
+    if (!next) {
+      if (this.nearReturn()) {
+        this.returnOpen = true
+        return { type: 'return-to-archive' }
+      }
+      return undefined
+    }
     if (next === 'pharaoh-governor') return this.handlePharaoh()
     if (next === 'vizier-grain') return this.handleVizier()
     if (next === 'craftsman-bricks') return this.handleCraftsman()
     return this.handleWorker()
   }
 
-  dispose(): void { if (this.disposed) return; this.disposed = true; this.controller.detach(); this.scene.clear(); this.colliders.length = 0; this.roots.length = 0 }
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.controller.detach()
+    const disposedGeos = new Set<THREE.BufferGeometry>()
+    this.scene.traverse(obj => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh && mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry)
+        mesh.geometry.dispose()
+      }
+    })
+    this.visualRes.dispose()
+    for (const d of this.disposables) d.dispose()
+    this.disposables.length = 0
+    this.scene.clear()
+    this.colliders.length = 0
+    this.npcRigs.length = 0
+    this.stationRings.clear()
+  }
 
   private handlePharaoh(): WorldInteraction | undefined {
-    if (this.nearNpc('pharaoh') && !this.state.pharaohBriefed) { this.state.pharaohBriefed = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'briefing' } }
-    if (this.state.pharaohBriefed && this.near(this.office) && !this.state.officeInspected) { this.state.officeInspected = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'progress' } }
-    if (this.state.officeInspected && this.near(this.office) && !this.state.unfinishedRecordCollected) return { type: 'evidence', evidenceId: KINGDOM_EVIDENCE.id }
-    if (this.state.unfinishedRecordCollected && this.nearNpc('pharaoh')) { this.state.pharaohReported = true; this.complete('pharaoh-governor'); return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'complete' } }
+    if (this.nearNpc('pharaoh') && !this.state.pharaohBriefed) {
+      this.state.pharaohBriefed = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'briefing' }
+    }
+    if (this.state.pharaohBriefed && this.near(this.office) && !this.state.officeInspected) {
+      this.state.officeInspected = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'progress' }
+    }
+    if (this.state.officeInspected && this.near(this.office) && !this.state.unfinishedRecordCollected) {
+      return { type: 'evidence', evidenceId: KINGDOM_EVIDENCE.id }
+    }
+    if (this.state.unfinishedRecordCollected && this.nearNpc('pharaoh')) {
+      this.state.pharaohReported = true
+      this.complete('pharaoh-governor')
+      return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'complete' }
+    }
     return undefined
   }
+
   private handleVizier(): WorldInteraction | undefined {
-    if (this.nearNpc('vizier') && !this.state.grainStoreVisited) { this.state.grainStoreVisited = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'briefing' } }
-    if (this.state.grainStoreVisited && this.near(this.grainStore) && !this.state.grainRecordInspected) { this.state.grainRecordInspected = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' } }
-    if (this.state.grainRecordInspected && this.near(this.grainStore) && this.state.grainBinsChecked < 3) { this.state.grainBinsChecked += 1; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' } }
-    if (this.state.grainBinsChecked >= 3 && this.near(this.grainStore) && !this.state.grainRecordsCorrected) { this.state.grainRecordsCorrected = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' } }
-    if (this.state.grainRecordsCorrected && this.nearNpc('vizier')) { this.state.vizierReported = true; this.complete('vizier-grain'); return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'complete' } }
+    if (this.nearNpc('vizier') && !this.state.grainStoreVisited) {
+      this.state.grainStoreVisited = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'briefing' }
+    }
+    if (this.state.grainStoreVisited && this.near(this.grainStore) && !this.state.grainRecordInspected) {
+      this.state.grainRecordInspected = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+    }
+    if (this.state.grainRecordInspected && this.near(this.grainStore) && this.state.grainBinsChecked < 3) {
+      this.state.grainBinsChecked += 1
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+    }
+    if (this.state.grainBinsChecked >= 3 && this.near(this.grainStore) && !this.state.grainRecordsCorrected) {
+      this.state.grainRecordsCorrected = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+    }
+    if (this.state.grainRecordsCorrected && this.nearNpc('vizier')) {
+      this.state.vizierReported = true
+      this.complete('vizier-grain')
+      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'complete' }
+    }
     return undefined
   }
+
   private handleCraftsman(): WorldInteraction | undefined {
-    if (this.nearNpc('craftsman') && !this.state.craftsmanBriefed) { this.state.craftsmanBriefed = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'briefing' } }
-    if (this.state.craftsmanBriefed && this.near(this.brickStation) && !this.state.brickMixPrepared) { this.state.brickMixPrepared = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' } }
-    if (this.state.brickMixPrepared && this.near(this.brickStation) && this.state.bricksPressed < 3) { this.state.bricksPressed += 1; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' } }
-    if (this.state.bricksPressed >= 3 && this.near(this.brickStation) && !this.state.buildingRepaired) { this.state.buildingRepaired = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' } }
-    if (this.state.buildingRepaired && this.nearNpc('craftsman')) { this.state.craftsmanReported = true; this.complete('craftsman-bricks'); return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'complete' } }
+    if (this.nearNpc('craftsman') && !this.state.craftsmanBriefed) {
+      this.state.craftsmanBriefed = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'briefing' }
+    }
+    if (this.state.craftsmanBriefed && this.near(this.brickStation) && !this.state.brickMixPrepared) {
+      this.state.brickMixPrepared = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+    }
+    if (this.state.brickMixPrepared && this.near(this.brickStation) && this.state.bricksPressed < 3) {
+      this.state.bricksPressed += 1
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+    }
+    if (this.state.bricksPressed >= 3 && this.near(this.brickStation) && !this.state.buildingRepaired) {
+      this.state.buildingRepaired = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+    }
+    if (this.state.buildingRepaired && this.nearNpc('craftsman')) {
+      this.state.craftsmanReported = true
+      this.complete('craftsman-bricks')
+      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'complete' }
+    }
     return undefined
   }
+
   private handleWorker(): WorldInteraction | undefined {
-    if (this.nearNpc('worker') && !this.state.workerBriefed) { this.state.workerBriefed = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'briefing' } }
-    if (this.state.workerBriefed && this.near(this.loomStation) && !this.state.loomPrepared) { this.state.loomPrepared = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' } }
-    if (this.state.loomPrepared && this.near(this.loomStation) && this.state.textilePasses < 3) { this.state.textilePasses += 1; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' } }
-    if (this.state.textilePasses >= 3 && this.near(this.loomStation) && !this.state.clothCompleted) { this.state.clothCompleted = true; this.emitProgress(); return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' } }
-    if (this.state.clothCompleted && this.nearNpc('worker')) { this.state.workerReported = true; this.complete('worker-textiles'); return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'complete' } }
+    if (this.nearNpc('worker') && !this.state.workerBriefed) {
+      this.state.workerBriefed = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'briefing' }
+    }
+    if (this.state.workerBriefed && this.near(this.loomStation) && !this.state.loomPrepared) {
+      this.state.loomPrepared = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+    }
+    if (this.state.loomPrepared && this.near(this.loomStation) && this.state.textilePasses < 3) {
+      this.state.textilePasses += 1
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+    }
+    if (this.state.textilePasses >= 3 && this.near(this.loomStation) && !this.state.clothCompleted) {
+      this.state.clothCompleted = true
+      this.applyVisualState()
+      this.emitProgress()
+      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+    }
+    if (this.state.clothCompleted && this.nearNpc('worker')) {
+      this.state.workerReported = true
+      this.complete('worker-textiles')
+      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'complete' }
+    }
     return undefined
   }
 
-  private complete(id: KingdomMissionId): void { if (!this.missions.has(id)) { this.missions.add(id); if (this.missions.size === KINGDOM_MISSION_IDS.length) this.returnOpen = true; this.applyVisualState(); this.emitProgress() } }
-  private emitProgress(): void { const p = this.controller.player.position; this.onProgress?.({ missions: [...this.missions], state: { ...this.state }, playerPose: { x: p.x, y: p.y, z: p.z, yaw: this.controller.playerYaw } }) }
-  private near(point: THREE.Vector3): boolean { const p = this.controller.player.position; return Math.hypot(p.x - point.x, p.z - point.z) < 4.8 }
-  private nearNpc(id: keyof typeof this.npcPositions): boolean { return this.near(this.npcPositions[id]) }
-  private nearReturn(): boolean { const p = this.controller.player.position; return Math.hypot(p.x, p.z + 27) < 4.4 }
-  private zone(): string { const p = this.controller.player.position; return p.z > 18 ? 'الطريق والبيوت العادية' : p.x > 10 ? 'القصر الملكي' : p.x > -6 ? 'مخازن الدولة' : p.z < -8 ? 'ورش الحرف والصناعة' : 'مساكن القرية والحدائق' }
-  private getNearbyEvidence(): WorldEvidenceRecord | undefined { return this.state.officeInspected && !this.collected.has(KINGDOM_EVIDENCE.id) && this.near(this.office) ? KINGDOM_EVIDENCE : undefined }
-  private pharaohLabel(): string { return this.state.unfinishedRecordCollected ? 'قدّم السجل للفرعون' : 'استمع إلى شرح الفرعون عن الطبقة الأولى' }
-  private vizierLabel(): string { return this.state.grainRecordsCorrected ? 'أبلغ الوزير بتصحيح السجلات' : 'افحص مخازن الغلال وسجلاتها' }
-  private craftsmanLabel(): string { return this.state.buildingRepaired ? 'أبلغ الحرفي بإتمام الإصلاح' : 'اخلط الطين واضغط الطوب وأصلح الجدار' }
-  private workerLabel(): string { return this.state.clothCompleted ? 'أبلغ العامل بإتمام النسيج' : 'جهّز النول ومرّر خيط الكتان' }
+  private complete(id: KingdomMissionId): void {
+    if (!this.missions.has(id)) {
+      this.missions.add(id)
+      if (this.missions.size === KINGDOM_MISSION_IDS.length) this.returnOpen = true
+      this.applyVisualState()
+      this.emitProgress()
+    }
+  }
 
-  private mat(color: string, roughness = 0.9): THREE.MeshStandardMaterial { return new THREE.MeshStandardMaterial({ color, roughness }) }
-  private box(w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material, solid = false): THREE.Mesh { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; if (solid) this.colliders.push({ x, z, hx: w / 2, hz: d / 2, cos: 1, sin: 0 }); return mesh }
-  private addBuilding(x: number, z: number, w: number, d: number, h: number, color: string, floors = 1, garden = false): void { const root = new THREE.Group(); const wall = this.mat(color); root.add(this.box(w, h, d, x, h / 2, z, wall, true)); root.add(this.box(w + 0.35, 0.22, d + 0.35, x, h + 0.11, z, this.mat('#b8783e'))); const door = this.box(Math.min(1.4, w * 0.22), 2.2, 0.15, x, 1.1, z - d / 2 - 0.08, this.mat('#5a3825')); root.add(door); if (floors > 1) { root.add(this.box(w - 0.5, 0.18, d - 0.5, x, h * 0.52, z, this.mat('#855533'))); root.add(this.box(w + 0.3, 0.2, d + 0.3, x, h + 0.18, z, this.mat('#d2a06a'))); } if (garden) { for (const dx of [-w * 0.35, w * 0.35]) { const trunk = this.box(0.18, 1.7, 0.18, x + dx, 0.85, z - d / 2 - 1.1, this.mat('#684228')); root.add(trunk); const crown = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 6), this.mat('#55753e')); crown.position.set(x + dx, 2.0, z - d / 2 - 1.1); root.add(crown) } } this.scene.add(root); this.roots.push(root) }
-  private addNpc(position: THREE.Vector3, color: string, label: string): void { const root = new THREE.Group(); root.name = `Kingdom NPC — ${label}`; root.position.copy(position); root.add(this.box(0.65, 1.25, 0.45, 0, 0.75, 0, this.mat(color))); const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), this.mat('#8e5c3b')); head.position.y = 1.58; root.add(head); root.add(this.box(0.9, 0.08, 0.08, 0, 2.0, 0, this.mat('#d1a437'))); this.scene.add(root); this.roots.push(root) }
-  private buildSettlement(): void { const sand = this.mat('#c88a4d'); this.scene.add(this.box(78, 0.3, 68, 0, -0.15, -1, sand)); this.addBuilding(-29, 20, 7, 6, 2.8, '#b67642'); this.addBuilding(-18, 21, 8, 7, 3.0, '#c28a50'); this.addBuilding(-6, 20, 10, 8, 3.2, '#d0a06b', 2); this.addBuilding(7, 19, 12, 9, 3.5, '#c79459', 2, true); this.addBuilding(23, 18, 18, 13, 5.4, '#d3ad70', 2, true); this.addBuilding(22, 0, 17, 13, 7.5, '#e1bf82', 2, true); this.addBuilding(-17, -12, 10, 8, 3.4, '#a96c3d'); this.addBuilding(-27, -13, 11, 8, 3.2, '#b87b46'); this.addBuilding(5, -13, 12, 9, 4.2, '#c89a5e'); for (const x of [-34, 34]) this.colliders.push({ x, z: -1, hx: 1, hz: 34, cos: 1, sin: 0 }); for (const z of [-34, 32]) this.colliders.push({ x: 0, z, hx: 38, hz: 1, cos: 1, sin: 0 }); this.colliders.push({ x: -18, z: -12, hx: 5, hz: 4, cos: 1, sin: 0 }, { x: 5, z: -13, hx: 6, hz: 4.5, cos: 1, sin: 0 }, { x: 22, z: 0, hx: 8.5, hz: 6.5, cos: 1, sin: 0 }) }
-  private buildCharacters(): void { this.addNpc(this.npcPositions.pharaoh, '#8b3d32', 'Pharaoh'); this.addNpc(this.npcPositions.vizier, '#315d76', 'Vizier'); this.addNpc(this.npcPositions.craftsman, '#9a6a32', 'Skilled craftsman'); this.addNpc(this.npcPositions.worker, '#527244', 'Industrial worker'); const stations = [this.office, this.grainStore, this.brickStation, this.loomStation]; for (const p of stations) { const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12), this.mat('#d8b54c')); marker.position.set(p.x, 0.04, p.z); marker.name = p === this.office ? 'kingdom-evidence-marker' : 'kingdom-activity-marker'; this.scene.add(marker); this.roots.push(marker) } }
-  private buildReturnGateway(): void { const root = new THREE.Group(); root.position.set(0, 0, -30); root.add(this.box(9, 6, 0.5, 0, 3, 0, this.mat('#513628'))); root.add(this.box(3, 4.8, 0.65, 0, 2.4, -0.4, this.mat('#132c2d'))); this.returnGlow = this.mat('#28c8bc', 0.3); const glow = this.box(2.5, 4.0, 0.05, 0, 2.3, -0.75, this.returnGlow); root.add(glow); this.scene.add(root); this.roots.push(root); this.returnCollider = { x: 0, z: -30, hx: 4, hz: 0.55, cos: 1, sin: 0 }; this.colliders.push(this.returnCollider) }
-  private applyVisualState(): void { const marker = this.scene.getObjectByName('kingdom-evidence-marker'); if (marker) marker.visible = !this.collected.has(KINGDOM_EVIDENCE.id); }
+  private emitProgress(): void {
+    const p = this.controller.player.position
+    this.onProgress?.({
+      missions: [...this.missions],
+      state: { ...this.state },
+      playerPose: { x: p.x, y: p.y, z: p.z, yaw: this.controller.playerYaw },
+    })
+  }
+
+  private near(point: THREE.Vector3): boolean {
+    const p = this.controller.player.position
+    return Math.hypot(p.x - point.x, p.z - point.z) < 4.8
+  }
+
+  private nearNpc(id: keyof typeof this.npcPositions): boolean {
+    return this.near(this.npcPositions[id])
+  }
+
+  private nearReturn(): boolean {
+    const p = this.controller.player.position
+    return Math.hypot(p.x, p.z + 27) < 4.4
+  }
+
+  private zone(): string {
+    const p = this.controller.player.position
+    return resolveKingdomZone(p.x, p.z)
+  }
+
+  private getNearbyEvidence(): WorldEvidenceRecord | undefined {
+    return this.state.officeInspected && !this.collected.has(KINGDOM_EVIDENCE.id) && this.near(this.office)
+      ? KINGDOM_EVIDENCE
+      : undefined
+  }
+
+  private getNearbyNpcPrompt(next: KingdomMissionId | undefined) {
+    if (this.nearNpc('pharaoh') && next === 'pharaoh-governor') return { id: 'pharaoh-governor', label: this.pharaohLabel(), completed: false as const }
+    if (this.nearNpc('vizier') && next === 'vizier-grain') return { id: 'vizier-grain', label: this.vizierLabel(), completed: false as const }
+    if (this.nearNpc('craftsman') && next === 'craftsman-bricks') return { id: 'craftsman-bricks', label: this.craftsmanLabel(), completed: false as const }
+    if (this.nearNpc('worker') && next === 'worker-textiles') return { id: 'worker-textiles', label: this.workerLabel(), completed: false as const }
+    return undefined
+  }
+
+  private getNearbyStationPrompt(next: KingdomMissionId | undefined) {
+    if (next === 'pharaoh-governor' && this.state.pharaohBriefed && !this.state.officeInspected && this.near(this.office)) {
+      return { id: 'pharaoh-governor', label: 'فحص مكتب الحاكم وسجلاته', completed: false as const }
+    }
+    if (next === 'vizier-grain' && this.state.grainStoreVisited && !this.state.grainRecordsCorrected && this.near(this.grainStore)) {
+      const label = !this.state.grainRecordInspected
+        ? 'معاينة سجل مخزن الغلال'
+        : this.state.grainBinsChecked < 3
+          ? `فحص صوامع الغلال (${this.state.grainBinsChecked} / 3)`
+          : 'تصحيح سجلات مخازن الغلال'
+      return { id: 'vizier-grain', label, completed: false as const }
+    }
+    if (next === 'craftsman-bricks' && this.state.craftsmanBriefed && !this.state.buildingRepaired && this.near(this.brickStation)) {
+      const label = !this.state.brickMixPrepared
+        ? 'خلط طين النيل بالقش'
+        : this.state.bricksPressed < 3
+          ? `كبس الطوب اللبن (${this.state.bricksPressed} / 3)`
+          : 'إصلاح الجدار بالطوب الجديد'
+      return { id: 'craftsman-bricks', label, completed: false as const }
+    }
+    if (next === 'worker-textiles' && this.state.workerBriefed && !this.state.clothCompleted && this.near(this.loomStation)) {
+      const label = !this.state.loomPrepared
+        ? 'تجهيز خيوط السدى على النول'
+        : this.state.textilePasses < 3
+          ? `تمرير خيط الكتان (${this.state.textilePasses} / 3)`
+          : 'إنهاء نسج قطعة القماش'
+      return { id: 'worker-textiles', label, completed: false as const }
+    }
+    return undefined
+  }
+
+  private pharaohLabel(): string {
+    return this.state.unfinishedRecordCollected ? 'قدّم السجل للفرعون' : 'استمع إلى شرح الفرعون عن الطبقة الأولى'
+  }
+
+  private vizierLabel(): string {
+    return this.state.grainRecordsCorrected ? 'أبلغ الوزير بتصحيح السجلات' : 'افحص مخازن الغلال وسجلاتها'
+  }
+
+  private craftsmanLabel(): string {
+    return this.state.buildingRepaired ? 'أبلغ الحرفي بإتمام الإصلاح' : 'اخلط الطين واضغط الطوب وأصلح الجدار'
+  }
+
+  private workerLabel(): string {
+    return this.state.clothCompleted ? 'أبلغ العامل بإتمام النسيج' : 'جهّز النول ومرّر خيط الكتان'
+  }
+
+  private addShadowed(obj: THREE.Object3D, castShadow = true, receiveShadow = true): void {
+    obj.traverse(child => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.castShadow = castShadow
+        child.receiveShadow = receiveShadow
+      }
+    })
+    this.scene.add(obj)
+  }
+
+  private buildSettlement(): void {
+    const { mats } = this.visualRes
+    buildDesertHorizon(this.visualRes, this.scene)
+
+    // Flagstone streets & central plazas rendered seamlessly from shared layout metadata
+    for (const seg of KINGDOM_STREETS) {
+      for (let i = 0; i < seg.points.length - 1; i += 1) {
+        const [x1, z1] = seg.points[i]
+        const [x2, z2] = seg.points[i + 1]
+        const len = Math.hypot(x2 - x1, z2 - z1)
+        const road = new THREE.Mesh(new THREE.BoxGeometry(seg.width, 0.06, len + seg.width * 0.45), mats.streetStone)
+        road.position.set((x1 + x2) * 0.5, 0.02, (z1 + z2) * 0.5)
+        road.rotation.y = Math.atan2(x2 - x1, z2 - z1)
+        road.receiveShadow = true
+        this.scene.add(road)
+      }
+    }
+
+    // Ceremonial plazas under Pharaoh (18, 13) & Vizier (5, -3)
+    for (const [px, pz, w, d] of [
+      [18, 11.5, 9.2, 8.2],
+      [5, -3.5, 8.6, 7.6],
+      [-13, 8.5, 6.2, 5.2],
+    ] as const) {
+      const plaza = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), mats.courtyardPaving)
+      plaza.position.set(px, 0.025, pz)
+      plaza.receiveShadow = true
+      this.scene.add(plaza)
+    }
+
+    // Build all social-class-differentiated residences, workshops, administrative halls & palace
+    for (const st of KINGDOM_STRUCTURES) {
+      if (st.kind === 'ordinary-home') {
+        const doorSide = st.id === 'hut-w-worker' ? 'e' : 'n'
+        this.addShadowed(buildOrdinaryHome(this.visualRes, this.colliders, st.x, st.z, st.w, st.d, doorSide))
+      } else if (st.kind === 'middle-home') {
+        const doorSide = st.id === 'middle-home-w' ? 'e' : 'n'
+        this.addShadowed(buildMiddleHome(this.visualRes, this.colliders, st.x, st.z, st.w, st.d, doorSide))
+      } else if (st.kind === 'wealthy-estate') {
+        this.addShadowed(buildWealthyEstate(this.visualRes, this.colliders, st.x, st.z, st.w, st.d, 'n'))
+      } else if (st.kind === 'palace') {
+        this.addShadowed(buildRoyalPalace(this.visualRes, this.colliders, st.x, st.z))
+      }
+    }
+
+    // Governor Office (open portico centered at (-18, -12))
+    const officeBuild = buildGovernorOffice(this.visualRes, this.colliders, this.office.x, this.office.z)
+    this.officeScrollProp = officeBuild.scrollProp
+    this.addShadowed(officeBuild.group)
+
+    // State Granary (3 domed silos around (5, -13))
+    const granaryBuild = buildStateGranary(this.visualRes, this.colliders, this.grainStore.x, this.grainStore.z)
+    this.granaryBins = granaryBuild.binIndicators
+    this.granaryLedger = granaryBuild.ledgerScroll
+    this.addShadowed(granaryBuild.group)
+
+    // Brickmaker Courtyard at (-13, 2)
+    this.brickWorkshopVisuals = buildBrickWorkshop(this.visualRes, this.colliders, this.brickStation.x, this.brickStation.z)
+    this.addShadowed(this.brickWorkshopVisuals.group)
+
+    // Weaving Hall at (-22, -13)
+    this.weavingVisuals = buildWeavingHall(this.visualRes, this.colliders, this.loomStation.x, this.loomStation.z)
+    this.addShadowed(this.weavingVisuals.group)
+
+    // Settlement date palms & inhabited street amphorae/baskets/carts
+    const palmSpots: ReadonlyArray<readonly [number, number, number]> = [
+      [-24, 15.5, 5.6],
+      [-9, 15.5, 6.2],
+      [2.5, 16, 6.5],
+      [14.0, 17.5, 6.8],
+      [14, -7.5, 7.1],
+      [-10.5, -14.5, 6.0],
+      [-28, -2, 5.9],
+      [-3.5, -24, 6.4],
+      [3.5, -24, 6.4],
+    ]
+    palmSpots.forEach(([px, pz, h], idx) => {
+      const palm = buildDatePalm(this.visualRes, h, idx)
+      palm.position.set(px, 0, pz)
+      this.addShadowed(palm)
+      this.colliders.push({ x: px, z: pz, hx: 0.35, hz: 0.35, cos: 1, sin: 0 })
+    })
+
+    // Inhabited village street props (amphorae, baskets, sacks, lamp braziers along avenues)
+    const propClusters: ReadonlyArray<readonly [number, number]> = [
+      [-2.8, 16],
+      [2.8, 16],
+      [-2.8, 2],
+      [2.8, 2],
+      [-2.8, -11],
+      [2.8, -11],
+      [13, 9],
+      [-16, 12],
+    ]
+    for (const [cx, cz] of propClusters) {
+      const cluster = new THREE.Group()
+      cluster.position.set(cx, 0, cz)
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.9, 8), mats.limestone)
+      pedestal.position.y = 0.45
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.18, 0.22, 10), mats.bronze)
+      bowl.position.y = 0.96
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), mats.ember)
+      glow.position.y = 1.08
+      const jar = buildAmphora(mats.terracotta, 0.85)
+      jar.position.set(cx < 0 ? -0.55 : 0.55, 0, 0.35)
+      const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.28, 0.26)
+      basket.position.set(cx < 0 ? -0.45 : 0.45, 0, -0.4)
+      cluster.add(pedestal, bowl, glow, jar, basket)
+      this.addShadowed(cluster)
+      this.colliders.push({ x: cx, z: cz, hx: 0.42, hz: 0.42, cos: 1, sin: 0 })
+    }
+
+    // Extra market crates near Vizier plaza
+    const sackCluster = new THREE.Group()
+    sackCluster.position.set(8.2, 0, -4.5)
+    for (let i = 0; i < 3; i += 1) {
+      const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.4, 0.54, 0.34)
+      sack.position.set((i - 1) * 0.48, 0, (i % 2) * 0.28)
+      sackCluster.add(sack)
+    }
+    this.addShadowed(sackCluster)
+    this.colliders.push({ x: 8.2, z: -4.5, hx: 0.9, hz: 0.55, cos: 1, sin: 0 })
+
+    // Outer perimeter stone boundary bollards
+    for (const x of [-35.5, 35.5]) this.colliders.push({ x, z: -1, hx: 1, hz: 34, cos: 1, sin: 0 })
+    for (const z of [-34, 32]) this.colliders.push({ x: 0, z, hx: 38, hz: 1, cos: 1, sin: 0 })
+  }
+
+  private buildCharacters(): void {
+    const npcDefs: ReadonlyArray<{
+      role: 'pharaoh' | 'vizier' | 'craftsman' | 'worker'
+      pos: THREE.Vector3
+      yaw: number
+    }> = [
+      { role: 'pharaoh', pos: this.npcPositions.pharaoh, yaw: -Math.PI * 0.65 },
+      { role: 'vizier', pos: this.npcPositions.vizier, yaw: -Math.PI * 0.15 },
+      { role: 'craftsman', pos: this.npcPositions.craftsman, yaw: Math.PI * 0.18 },
+      { role: 'worker', pos: this.npcPositions.worker, yaw: Math.PI * 0.35 },
+    ]
+    for (const def of npcDefs) {
+      const rig = buildKingdomNpc(this.visualRes, def.role)
+      rig.root.position.copy(def.pos)
+      rig.root.rotation.y = def.yaw
+      rig.baseYaw = def.yaw
+      this.addShadowed(rig.root)
+      this.npcRigs.push(rig)
+      this.colliders.push({ x: def.pos.x, z: def.pos.z, hx: 0.42, hz: 0.42, cos: 1, sin: 0 })
+    }
+
+    const stationEntries: ReadonlyArray<[string, THREE.Vector3]> = [
+      ['kingdom-evidence-marker', this.office],
+      ['grain-station-marker', this.grainStore],
+      ['brick-station-marker', this.brickStation],
+      ['loom-station-marker', this.loomStation],
+    ]
+    for (const [name, p] of stationEntries) {
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: '#e5b84b',
+        emissive: '#a6741e',
+        emissiveIntensity: 0.75,
+        roughness: 0.38,
+        metalness: 0.55,
+      })
+      this.visualRes.materials.push(ringMat)
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 20), ringMat)
+      ring.rotation.x = -Math.PI / 2
+      ring.position.set(p.x, 0.065, p.z)
+      ring.name = name
+      this.scene.add(ring)
+      this.stationRings.set(name, ring)
+    }
+  }
+
+  private buildReturnGateway(): void {
+    const { mats } = this.visualRes
+    const root = new THREE.Group()
+    root.name = 'Kingdom Return Pylon Gateway'
+    root.position.set(0, 0, -30)
+
+    // Monumental Egyptian sandstone/limestone pylons flanking the return portal
+    for (const sx of [-3.2, 3.2]) {
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.5, 5.6, 4), mats.limestone)
+      pylon.rotation.y = Math.PI / 4
+      pylon.scale.set(1.05, 1, 0.75)
+      pylon.position.set(sx, 2.8, 0)
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.42, 1.65), mats.palaceFrieze)
+      cornice.position.set(sx, 5.75, 0)
+      const brazier = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.85, 8), mats.bronze)
+      brazier.position.set(sx * 0.85, 0.425, 1.35)
+      const ember = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), mats.ember)
+      ember.position.set(sx * 0.85, 0.92, 1.35)
+      root.add(pylon, cornice, brazier, ember)
+    }
+
+    // Architrave lintel & winged solar disc emblem
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.95, 1.55), mats.limestoneTrim)
+    lintel.position.set(0, 5.3, 0)
+    const frieze = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.44, 1.65), mats.palaceFrieze)
+    frieze.position.set(0, 5.95, 0)
+    const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.2, 16), mats.gold)
+    sunDisc.rotation.x = Math.PI / 2
+    sunDisc.position.set(0, 5.32, 0.8)
+    root.add(lintel, frieze, sunDisc)
+
+    this.returnGlow = new THREE.MeshStandardMaterial({
+      color: '#2ad6c8',
+      emissive: '#1ca99d',
+      emissiveIntensity: 0.7,
+      roughness: 0.22,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.85,
+    })
+    this.visualRes.materials.push(this.returnGlow)
+    const veil = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.5, 0.14), this.returnGlow)
+    veil.position.set(0, 2.25, -0.1)
+
+    this.returnBarrier = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.4, 0.22), mats.bronze)
+    this.returnBarrier.position.set(0, 2.2, 0.12)
+    root.add(veil, this.returnBarrier)
+
+    this.addShadowed(root)
+    this.colliders.push({ x: -3.2, z: -30, hx: 1.25, hz: 0.95, cos: 1, sin: 0 })
+    this.colliders.push({ x: 3.2, z: -30, hx: 1.25, hz: 0.95, cos: 1, sin: 0 })
+    this.returnCollider = { x: 0, z: -30, hx: 4, hz: 0.55, cos: 1, sin: 0 }
+    this.colliders.push(this.returnCollider)
+  }
+
+  private applyVisualState(): void {
+    const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
+    const evidenceMarker = this.stationRings.get('kingdom-evidence-marker')
+    if (evidenceMarker) evidenceMarker.visible = !this.collected.has(KINGDOM_EVIDENCE.id)
+
+    if (this.officeScrollProp) {
+      this.officeScrollProp.visible = !this.collected.has(KINGDOM_EVIDENCE.id)
+    }
+
+    const grainRing = this.stationRings.get('grain-station-marker')
+    if (grainRing) grainRing.visible = next === 'vizier-grain' && this.state.grainStoreVisited && !this.state.grainRecordsCorrected
+
+    const brickRing = this.stationRings.get('brick-station-marker')
+    if (brickRing) brickRing.visible = next === 'craftsman-bricks' && this.state.craftsmanBriefed && !this.state.buildingRepaired
+
+    const loomRing = this.stationRings.get('loom-station-marker')
+    if (loomRing) loomRing.visible = next === 'worker-textiles' && this.state.workerBriefed && !this.state.clothCompleted
+
+    this.granaryBins.forEach((seal, idx) => {
+      seal.material = idx < this.state.grainBinsChecked ? this.visualRes.mats.turquoise : this.visualRes.mats.crimsonBanner
+    })
+    if (this.granaryLedger) {
+      this.granaryLedger.material = this.state.grainRecordsCorrected ? this.visualRes.mats.turquoise : this.visualRes.mats.scroll
+    }
+
+    if (this.brickWorkshopVisuals) {
+      this.brickWorkshopVisuals.clayMix.material = this.state.brickMixPrepared ? this.visualRes.mats.clayWet : this.visualRes.mats.mudbrickRaw
+      this.brickWorkshopVisuals.bricks.forEach((brick, idx) => {
+        brick.visible = idx < this.state.bricksPressed
+      })
+      this.brickWorkshopVisuals.wallDamaged.visible = !this.state.buildingRepaired
+      this.brickWorkshopVisuals.wallRepaired.visible = this.state.buildingRepaired
+    }
+
+    if (this.weavingVisuals) {
+      this.weavingVisuals.warpThreads.visible = this.state.loomPrepared || this.state.textilePasses > 0 || this.state.clothCompleted
+      this.weavingVisuals.clothStrips.forEach((strip, idx) => {
+        strip.visible = this.state.clothCompleted || idx < this.state.textilePasses
+      })
+    }
+
+    if (this.returnBarrier) {
+      this.returnBarrier.visible = !this.returnOpen
+    }
+  }
 }

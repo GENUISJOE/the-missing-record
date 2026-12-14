@@ -188,6 +188,7 @@ async function boot(): Promise<void> {
   const closeOverlay = () => {
     ui?.closeInspection()
     ui?.closeNotebook()
+    ui?.closeExpandedMap()
     worlds?.setJudgmentFocus(null)
     worlds?.setJudgmentScaleMood('idle')
     if (worlds) worlds.setInputLocked(false)
@@ -289,6 +290,12 @@ async function boot(): Promise<void> {
     returnToArchive,
     clearCategoryDiscoveries,
     resetProgress,
+    onToggleMap: expanded => {
+      if (expanded) input.unlockPointer()
+      if (worlds) worlds.setInputLocked(expanded)
+      else scene?.setInputLocked(expanded)
+      audio?.play('ui')
+    },
   })
   ui.setMuted(muted)
   ui.setBootProgress(0.12)
@@ -477,6 +484,9 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', event => {
     if (event.code === 'KeyC') toggleCamera()
     if (event.code === 'KeyN') toggleNotebook()
+    if (event.code === 'KeyM' && live && ui) {
+      ui.toggleExpandedMap()
+    }
     if (event.code === 'Escape') {
       if (ui?.isConfirmOpen) ui.closeConfirmModal()
       else if (ui?.isBlockingInput) closeOverlay()

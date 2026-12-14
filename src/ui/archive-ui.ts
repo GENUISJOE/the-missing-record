@@ -4,7 +4,15 @@ import { JUDGMENT_CHALLENGE, type JudgmentFocus } from '../game/worlds/land/type
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
 import { KINGDOM_EVIDENCE } from '../game/worlds/kingdom'
-import type { KingdomMissionId } from '../game/worlds/kingdom-types'
+import {
+  KINGDOM_NPC_COORDS,
+  KINGDOM_STATION_COORDS,
+  KINGDOM_STREETS,
+  KINGDOM_STRUCTURES,
+  projectKingdomPoint,
+  projectKingdomRect,
+} from '../game/worlds/kingdom-layout'
+import { KINGDOM_MISSION_IDS, type KingdomMissionId } from '../game/worlds/kingdom-types'
 import { LAND_EVIDENCE, LAND_CLUES } from '../game/worlds/land'
 import type { DiscoveryCategory } from '../game/worlds/world-manager'
 
@@ -46,6 +54,7 @@ export type ArchiveUiActions = {
   returnToArchive?(): void
   clearCategoryDiscoveries?(category: DiscoveryCategory): void
   resetProgress?(): void
+  onToggleMap?(expanded: boolean): void
 }
 
 export type ArchiveUiState = {
@@ -63,6 +72,7 @@ export type ArchiveUiState = {
   total: number
   map?: ArchiveMapState
   collected?: string[]
+  kingdomMissions?: KingdomMissionId[]
   notebookEntries?: WorldEvidenceRecord[]
 }
 
@@ -104,10 +114,13 @@ export class ArchiveUi {
   private readonly mapFootEl: HTMLElement
   private readonly mapPlayer: HTMLElement
   private readonly characterStatusEl: HTMLElement
+  private readonly mapContainer: HTMLElement
+  private readonly mapExpandButton: HTMLButtonElement
   private inspectionOpen = false
   private notebookOpen = false
   private settingsOpen = false
   private confirmOpen = false
+  private mapExpanded = false
   private pendingClearCategory: DiscoveryCategory | null = null
 
   private lastObjective = ''
@@ -117,6 +130,7 @@ export class ArchiveUi {
   private lastMapPinsKey = ''
   private lastMapDynamicKey = ''
   private lastMapWorld = ''
+  private lastKingdomMissionsKey = ''
   private lastMode?: CameraMode
   private lastPromptKey = ''
   private lastZone = ''
@@ -156,6 +170,8 @@ export class ArchiveUi {
     this.mapLabelEl = this.root.querySelector('.map-label')!
     this.mapFootEl = this.root.querySelector('.map-foot')!
     this.mapPlayer = this.root.querySelector('.map-player')!
+    this.mapContainer = this.root.querySelector('.archive-map')!
+    this.mapExpandButton = this.root.querySelector<HTMLButtonElement>('.map-expand-button')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
     this.setInert(this.inspection, true)
     this.setInert(this.notebook, true)
@@ -173,9 +189,10 @@ export class ArchiveUi {
     }, true)
   }
 
-  get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen || this.confirmOpen }
+  get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen || this.confirmOpen || this.mapExpanded }
   get isSettingsOpen(): boolean { return this.settingsOpen }
   get isConfirmOpen(): boolean { return this.confirmOpen }
+  get isMapExpanded(): boolean { return this.mapExpanded }
 
   private setInert(el: HTMLElement, value: boolean): void {
     if ('inert' in el) (el as HTMLElement & { inert: boolean }).inert = value
@@ -261,7 +278,7 @@ export class ArchiveUi {
       this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الحقول · السوق · النيل</span>'
     } else if (world === 'kingdom') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة المملكة'
-      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الطبقات الاجتماعية · القرية</span>'
+      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◆ شخصيات · ◇ قرينة · بوابة</span>'
     } else {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرشيف'
       this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>وجهات مختومة</span>'
@@ -269,13 +286,12 @@ export class ArchiveUi {
   }
 
   sync(state: ArchiveUiState): void {
-    if (this.isBlockingInput) return
-
-    this.setObjective(state.objective)
-
     const world = state.world ?? 'archive'
     this.syncMapMeta(world)
     this.setProgress(state.progress, state.total, world)
+    if (world === 'kingdom') {
+      this.syncKingdomMissions(state.kingdomMissions ?? [])
+    }
 
     if (state.map) {
       const mapPosKey = `${state.map.x.toFixed(3)},${state.map.z.toFixed(3)}`
@@ -325,6 +341,10 @@ export class ArchiveUi {
       this.setCameraMode(state.map.cameraMode)
     }
 
+    if (this.isBlockingInput) return
+
+    this.setObjective(state.objective)
+
     if (state.zone && this.lastZone !== state.zone) {
       this.lastZone = state.zone
       this.characterStatusEl.textContent = state.zone
@@ -367,7 +387,9 @@ export class ArchiveUi {
           ? '<span class="prompt-muted">استكشف الأرض · يفتح المفتاح <span dir="ltr">N</span> سجل التحقيق</span>'
           : world === 'economy'
             ? '<span class="prompt-muted">تابع سجل الزراعة بين الحقول والسوق والمخزن</span>'
-            : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+            : world === 'kingdom'
+              ? '<span class="prompt-muted">تجوّل بين أحياء المملكة · اضغط <span dir="ltr">N</span> للسجل أو <span dir="ltr">M</span> للخريطة</span>'
+              : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
       }
     }
 
@@ -762,6 +784,7 @@ export class ArchiveUi {
     if (this.inspectionOpen) this.closeInspection()
     if (this.settingsOpen) this.closeSettings()
     if (this.confirmOpen) this.closeConfirmModal()
+    if (this.mapExpanded) this.closeExpandedMap()
     this.notebookOpen = !this.notebookOpen
     this.setInert(this.notebook, !this.notebookOpen)
     this.notebook.classList.toggle('is-open', this.notebookOpen)
@@ -779,6 +802,40 @@ export class ArchiveUi {
     this.root.querySelector('[data-action="notebook"]')?.classList.remove('is-active')
   }
 
+  toggleExpandedMap(): boolean {
+    if (this.inspectionOpen) this.closeInspection()
+    if (this.notebookOpen) this.closeNotebook()
+    if (this.settingsOpen) this.closeSettings()
+    this.mapExpanded = !this.mapExpanded
+    this.mapContainer.classList.toggle('is-expanded', this.mapExpanded)
+    this.mapExpandButton.setAttribute('aria-expanded', String(this.mapExpanded))
+    this.mapExpandButton.textContent = this.mapExpanded ? 'تصغير' : 'تكبير'
+    this.actions.onToggleMap?.(this.mapExpanded)
+    return this.mapExpanded
+  }
+
+  closeExpandedMap(): void {
+    if (!this.mapExpanded) return
+    this.mapExpanded = false
+    this.mapContainer.classList.remove('is-expanded')
+    this.mapExpandButton.setAttribute('aria-expanded', 'false')
+    this.mapExpandButton.textContent = 'تكبير'
+  }
+
+  private syncKingdomMissions(completed: readonly KingdomMissionId[]): void {
+    const key = completed.join(',')
+    if (this.lastKingdomMissionsKey === key) return
+    this.lastKingdomMissionsKey = key
+    const doneSet = new Set(completed)
+    const activeId = KINGDOM_MISSION_IDS.find(id => !doneSet.has(id))
+    for (const id of KINGDOM_MISSION_IDS) {
+      const el = this.root.querySelector<HTMLElement>(`[data-kingdom-mission="${id}"]`)
+      if (!el) continue
+      el.classList.toggle('is-done', doneSet.has(id))
+      el.classList.toggle('is-active', id === activeId)
+    }
+  }
+
   private onClick(event: MouseEvent): void {
     const rawTarget = event.target as HTMLElement
     if (this.settingsOpen && !this.settingsControl.contains(rawTarget)) {
@@ -794,6 +851,7 @@ export class ArchiveUi {
     if (action === 'settings') this.toggleSettings()
     if (action === 'quality') this.actions.toggleQuality?.()
     if (action === 'mute') this.actions.toggleMute?.()
+    if (action === 'toggle-map') this.toggleExpandedMap()
     if (action === 'return-archive') this.actions.returnToArchive?.()
     if (action === 'close-notebook') {
       if (this.actions.closeNotebook) this.actions.closeNotebook()
@@ -835,6 +893,7 @@ export class ArchiveUi {
       this.root.dataset.world = world
       this.closeInspection()
       this.closeNotebook()
+      this.closeExpandedMap()
       this.lastObjective = ''
       this.lastProgressKey = ''
       this.lastPromptKey = ''
@@ -843,6 +902,7 @@ export class ArchiveUi {
       this.lastMapYawDeg = Number.NaN
       this.lastMapPinsKey = ''
       this.lastMapDynamicKey = ''
+      this.lastKingdomMissionsKey = ''
     }
     const identity = state.identity.split('/')[0].trim()
     this.identityEl.textContent = identity
@@ -864,6 +924,7 @@ export class ArchiveUi {
       total: state.total,
       map: state.map,
       collected,
+      kingdomMissions: state.kingdomMissions,
       notebookEntries: state.notebookEntries,
     })
   }
@@ -877,6 +938,95 @@ export class ArchiveUi {
       </button>`).join('')
   }
 
+  private renderKingdomMapLayer(): string {
+    const streetPaths = KINGDOM_STREETS.map(seg => {
+      const d = seg.points
+        .map(([wx, wz], idx) => {
+          const p = projectKingdomPoint(wx, wz)
+          return `${idx === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(1)} ${(p.z * 100).toFixed(1)}`
+        })
+        .join(' ')
+      return `<path d="${d}" class="map-road" />`
+    }).join('')
+
+    const rectClassMap: Record<string, string> = {
+      'ordinary-home': 'map-house-ordinary',
+      'middle-home': 'map-house-middle',
+      'wealthy-estate': 'map-estate',
+      palace: 'map-palace',
+      office: 'map-structure',
+      granary: 'map-structure',
+      workshop: 'map-workshop',
+      gate: 'map-gate',
+    }
+    const structureRects = KINGDOM_STRUCTURES.map(st => {
+      const r = projectKingdomRect(st.x, st.z, st.w, st.d)
+      return `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" class="${rectClassMap[st.kind] ?? 'map-structure'}" />`
+    }).join('')
+
+    // Three grain silo circles inside State Granary at (5, -16.7)
+    const siloDots = [-3.45, 0, 3.45].map(dx => {
+      const p = projectKingdomPoint(5 + dx, -16.7)
+      return `<circle cx="${(p.x * 100).toFixed(1)}" cy="${(p.z * 100).toFixed(1)}" r="1.4" class="map-silo" />`
+    }).join('')
+
+    const structureTags = KINGDOM_STRUCTURES.filter(st => st.label).map(st => {
+      const p = projectKingdomPoint(st.labelX ?? st.x, st.labelZ ?? st.z)
+      const isExpandedOnly = st.kind === 'ordinary-home' || st.kind === 'middle-home' || st.id === 'official-villa'
+      return `<span class="map-tag${isExpandedOnly ? ' map-tag-detail' : ''}" dir="rtl" style="left:${(p.x * 100).toFixed(1)}%;top:${(p.z * 100).toFixed(1)}%">${st.label}</span>`
+    }).join('')
+
+    const npcLabelOffsetZ: Record<keyof typeof KINGDOM_NPC_COORDS, number> = {
+      pharaoh: -3.2,
+      vizier: -2.8,
+      craftsman: 3.2,
+      worker: 3.0,
+    }
+    const npcEntries = Object.entries(KINGDOM_NPC_COORDS) as Array<
+      [keyof typeof KINGDOM_NPC_COORDS, (typeof KINGDOM_NPC_COORDS)[keyof typeof KINGDOM_NPC_COORDS]]
+    >
+    const npcMarkers = npcEntries
+      .map(([id, info]) => {
+        const p = projectKingdomPoint(info.x, info.z)
+        return `<i class="map-dynamic map-npc" data-map-dynamic="kingdom-${id}" title="${info.label}" style="left:${(p.x * 100).toFixed(1)}%;top:${(p.z * 100).toFixed(1)}%"></i>`
+      })
+      .join('')
+    const npcLabels = npcEntries
+      .map(([id, info]) => {
+        const p = projectKingdomPoint(info.x, info.z + npcLabelOffsetZ[id])
+        return `<span class="map-tag map-tag-detail map-npc-label" dir="rtl" style="left:${(p.x * 100).toFixed(1)}%;top:${(p.z * 100).toFixed(1)}%">${info.label}</span>`
+      })
+      .join('')
+
+    const stationMarkers = [
+      { dyn: 'kingdom-station-grain', pos: KINGDOM_STATION_COORDS.grainStore },
+      { dyn: 'kingdom-station-brick', pos: KINGDOM_STATION_COORDS.brickStation },
+      { dyn: 'kingdom-station-loom', pos: KINGDOM_STATION_COORDS.loomStation },
+      { dyn: 'kingdom-return-gate', pos: KINGDOM_STATION_COORDS.returnGate },
+    ].map(({ dyn, pos }) => {
+      const p = projectKingdomPoint(pos.x, pos.z)
+      return `<i class="map-dynamic map-station${dyn === 'kingdom-return-gate' ? ' map-station-gate' : ''}" data-map-dynamic="${dyn}" title="${pos.label}" style="left:${(p.x * 100).toFixed(1)}%;top:${(p.z * 100).toFixed(1)}%"></i>`
+    }).join('')
+
+    const evidencePt = projectKingdomPoint(KINGDOM_STATION_COORDS.office.x, KINGDOM_STATION_COORDS.office.z)
+    const kingdomPin = `<i class="map-pin" data-map-pin="${KINGDOM_EVIDENCE.id}" title="${KINGDOM_EVIDENCE.title}" style="left:${(evidencePt.x * 100).toFixed(1)}%;top:${(evidencePt.z * 100).toFixed(1)}%"></i>`
+
+    return `
+      <div class="map-layer map-layer-kingdom">
+        <svg class="map-svg map-svg-kingdom" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          ${streetPaths}
+          ${structureRects}
+          ${siloDots}
+        </svg>
+        <span class="map-compass" aria-hidden="true">ش ▲</span>
+        ${structureTags}
+        ${kingdomPin}
+        ${stationMarkers}
+        ${npcMarkers}
+        ${npcLabels}
+      </div>`
+  }
+
   private template(): string {
     const evidenceRows = this.renderRows(EVIDENCE as unknown as WorldEvidenceRecord[])
     const landRows = this.renderRows([LAND_EVIDENCE, ...LAND_CLUES])
@@ -885,6 +1035,7 @@ export class ArchiveUi {
     const archiveMapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     const landMapPins = [LAND_EVIDENCE, ...LAND_CLUES].map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     const economyMapPins = ECONOMY_EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const kingdomMapLayer = this.renderKingdomMapLayer()
     return `
       <section class="archive-boot">
         <div class="boot-seal"><span>𓂀</span></div>
@@ -923,10 +1074,19 @@ export class ArchiveUi {
           <div class="world-identity">قاعة الأرشيف</div>
           <div class="eyebrow">الهدف الحالي</div>
           <p class="objective-copy">ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.</p>
+          <div class="kingdom-missions-bar" aria-label="تقدم مهام الطبقات الاجتماعية">
+            <span class="km-step" data-kingdom-mission="pharaoh-governor"><b>١</b> الفرعون</span>
+            <span class="km-step" data-kingdom-mission="vizier-grain"><b>٢</b> الوزير</span>
+            <span class="km-step" data-kingdom-mission="craftsman-bricks"><b>٣</b> الحرفي</span>
+            <span class="km-step" data-kingdom-mission="worker-textiles"><b>٤</b> العامل</span>
+          </div>
           <div class="evidence-progress"><span class="evidence-progress-copy">تم استرجاع <span dir="ltr">0 / 3</span> من الأدلة</span><i></i></div>
         </section>
         <section class="archive-map" aria-label="خريطة العالم المصغرة">
-          <div class="map-label"><span class="status-dot"></span> خريطة الأرشيف</div>
+          <div class="map-header">
+            <div class="map-label"><span class="status-dot"></span> خريطة الأرشيف</div>
+            <button type="button" class="map-expand-button" data-action="toggle-map" aria-expanded="false" title="تبديل حجم الخريطة (M)">تكبير</button>
+          </div>
           <div class="map-viewport" dir="ltr">
             <div class="map-layer map-layer-archive">
               <span class="map-grid map-grid-a"></span><span class="map-grid map-grid-b"></span>
@@ -934,7 +1094,7 @@ export class ArchiveUi {
               <span class="map-section map-hall" dir="rtl">القاعة المركزية</span>
               <span class="map-section map-statue" dir="rtl">ساحة التماثيل</span>
               <span class="map-section map-relief" dir="rtl">قاعة النقوش</span>
-              <span class="map-gateway map-gateway-land" dir="rtl">الأرض</span><span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span>
+              <span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span><span class="map-gateway map-gateway-land" dir="rtl">الأرض</span>
               ${archiveMapPins}
             </div>
             <div class="map-layer map-layer-land">
@@ -1002,6 +1162,7 @@ export class ArchiveUi {
               <i class="map-dynamic map-boat" data-map-dynamic="economy-boat" title="القارب"></i>
               <i class="map-dynamic map-donkeys" data-map-dynamic="economy-donkeys" title="قافلة الحمير"></i>
             </div>
+            ${kingdomMapLayer}
             <i class="map-player" aria-label="موقع اللاعب"></i>
           </div>
           <div class="map-foot"><span>● موقعك الحالي</span><span>وجهات مختومة</span></div>
@@ -1059,7 +1220,7 @@ export class ArchiveUi {
           </div>
           <div class="notebook-kingdom-list">${kingdomRows}</div>
         </section>
-        <div class="notebook-footer"><b>الفصل التالي</b><span>المملكة</span><small>تظل بوابة المملكة مختومة حتى الفصول القادمة.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة تعيين اللعبة بالكامل</button></div>
+        <div class="notebook-footer"><b>حفظ التقدّم</b><span>أربعة فصول متصلة</span><small>تُحفظ الأدلة والمهام لكل عالم تلقائيًا في متصفحك.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة تعيين اللعبة بالكامل</button></div>
       </aside>
       <section class="confirm-modal" aria-hidden="true" role="dialog" aria-modal="true">
         <div class="confirm-panel">

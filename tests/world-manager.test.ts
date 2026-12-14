@@ -172,6 +172,8 @@ describe('WorldManager transition lifecycle', () => {
     await returnRequest
     expect(fixture.manager.activeWorldId).toBe('archive')
     expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+    expect(fixture.controller.player.position.x).toBe(0)
+    expect(fixture.controller.player.position.z).toBe(-10.9)
   })
 
   it('provides the LAND evidence fields required by discovery and archive views without changing its identity', () => {
@@ -416,6 +418,8 @@ describe('WorldManager transition lifecycle', () => {
     await vi.advanceTimersByTimeAsync(100)
     await landReturn
     expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.position.x).toBe(15.3)
+    expect(fixture.controller.player.position.z).toBe(-10.9)
 
     await enterLand(fixture)
     expect(fixture.controller.player.position.x).toBeCloseTo(12, 2)
@@ -433,6 +437,8 @@ describe('WorldManager transition lifecycle', () => {
     await vi.advanceTimersByTimeAsync(100)
     await ecoReturn
     expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.position.x).toBe(-15.3)
+    expect(fixture.controller.player.position.z).toBe(-10.9)
 
     await enterEconomy(fixture)
     expect(fixture.controller.player.position.x).toBeCloseTo(-14, 2)

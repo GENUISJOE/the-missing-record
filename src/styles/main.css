@@ -462,8 +462,93 @@ button {
 }
 
 #ui[data-world='land'] .archive-controls,
-#ui[data-world='economy'] .archive-controls {
+#ui[data-world='economy'] .archive-controls,
+#ui[data-world='kingdom'] .archive-controls {
   display: none !important;
+}
+
+.kingdom-missions-bar {
+  display: none;
+}
+
+#ui[data-world='kingdom'] .kingdom-missions-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0 11px;
+}
+
+.km-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid rgba(231, 201, 157, 0.2);
+  background: rgba(255, 240, 210, 0.05);
+  color: var(--sand-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.km-step b {
+  color: var(--ochre);
+  font-weight: 700;
+}
+
+.km-step.is-active {
+  border-color: var(--ochre-bright);
+  background: rgba(200, 153, 87, 0.24);
+  color: #fff2d4;
+}
+
+.km-step.is-active b {
+  color: #fff2d4;
+}
+
+.km-step.is-done {
+  border-color: rgba(121, 184, 114, 0.68);
+  background: rgba(45, 84, 48, 0.45);
+  color: #d9f3d2;
+}
+
+.km-step.is-done b {
+  color: #a8e39e;
+}
+
+#ui[data-world='kingdom'] .hud-button {
+  background: rgba(18, 13, 10, 0.88);
+  border-color: rgba(231, 201, 157, 0.34);
+  box-shadow: 0 6px 18px rgba(10, 7, 5, 0.26);
+}
+
+#ui[data-world='kingdom'] .brand-lockup {
+  padding: 5px 10px 5px 12px;
+  background: rgba(18, 13, 10, 0.78);
+  border: 1px solid rgba(231, 201, 157, 0.22);
+}
+
+#ui[data-world='kingdom'] .objective-card {
+  background: linear-gradient(225deg, rgba(20, 14, 10, 0.93), rgba(20, 14, 10, 0.82));
+  border-inline-start-color: var(--ochre-bright);
+  box-shadow: 0 12px 30px rgba(10, 7, 5, 0.36);
+}
+
+#ui[data-world='kingdom'] .archive-map {
+  background: rgba(18, 13, 10, 0.9);
+  box-shadow: 0 12px 30px rgba(10, 7, 5, 0.38);
+}
+
+#ui[data-world='kingdom'] .archive-status {
+  padding: 8px 13px;
+  background: rgba(18, 13, 10, 0.88);
+  border: 1px solid var(--line);
+}
+
+#ui[data-world='kingdom'] .interaction-prompt {
+  background: rgba(18, 13, 10, 0.91);
+  border-color: rgba(241, 202, 122, 0.4);
 }
 
 .objective-card p {
@@ -504,14 +589,42 @@ button {
   pointer-events: none;
 }
 
+.map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
 .map-label {
   font-size: 11px;
   letter-spacing: 0;
   color: var(--sand-dim);
-  margin-bottom: 9px;
+  margin-bottom: 0;
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.map-expand-button {
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  background: rgba(34, 25, 18, 0.85);
+  color: var(--ochre-bright);
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 2px 7px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.map-expand-button:hover,
+.map-expand-button:focus-visible {
+  background: var(--ochre);
+  border-color: var(--ochre-bright);
+  color: var(--ink);
+  outline: none;
 }
 
 .status-dot {
@@ -537,7 +650,8 @@ button {
   direction: ltr;
 }
 
-#ui[data-world='land'] .map-viewport {
+#ui[data-world='land'] .map-viewport,
+#ui[data-world='kingdom'] .map-viewport {
   height: 186px;
 }
 
@@ -549,8 +663,39 @@ button {
 
 #ui[data-world='archive'] .map-layer-archive,
 #ui[data-world='land'] .map-layer-land,
-#ui[data-world='economy'] .map-layer-economy {
+#ui[data-world='economy'] .map-layer-economy,
+#ui[data-world='kingdom'] .map-layer-kingdom {
   display: block;
+}
+
+.archive-map.is-expanded {
+  left: 50%;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 32px));
+  padding: 16px;
+  background: rgba(18, 13, 10, 0.96);
+  border-color: var(--ochre);
+  box-shadow: 0 26px 84px rgba(0, 0, 0, 0.74);
+  z-index: 11;
+  pointer-events: auto;
+}
+
+.archive-map.is-expanded .map-viewport,
+#ui[data-world='land'] .archive-map.is-expanded .map-viewport,
+#ui[data-world='kingdom'] .archive-map.is-expanded .map-viewport {
+  height: min(460px, 62vh);
+}
+
+.archive-map.is-expanded .map-tag {
+  font-size: 10.5px;
+}
+
+.archive-map.is-expanded .map-foot {
+  font-size: 11px;
+  margin-top: 10px;
 }
 
 .map-svg {
@@ -632,15 +777,71 @@ button {
   stroke-width: 0.65;
 }
 
+.map-svg .map-house-ordinary {
+  fill: rgba(176, 130, 88, 0.48);
+  stroke: rgba(231, 201, 157, 0.42);
+  stroke-width: 0.45;
+}
+
+.map-svg .map-house-middle {
+  fill: rgba(205, 162, 112, 0.52);
+  stroke: rgba(240, 210, 160, 0.58);
+  stroke-width: 0.55;
+}
+
+.map-svg .map-estate {
+  fill: rgba(224, 185, 126, 0.48);
+  stroke: #e9c47f;
+  stroke-width: 0.65;
+}
+
+.map-svg .map-palace {
+  fill: rgba(238, 195, 110, 0.46);
+  stroke: #f7d688;
+  stroke-width: 0.8;
+}
+
+.map-svg .map-workshop {
+  fill: rgba(188, 138, 76, 0.46);
+  stroke: rgba(241, 202, 122, 0.6);
+  stroke-width: 0.55;
+}
+
+.map-svg .map-silo {
+  fill: rgba(241, 202, 122, 0.56);
+  stroke: #fff0cd;
+  stroke-width: 0.45;
+}
+
+.map-compass {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  z-index: 2;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--ochre-bright);
+  text-shadow: 0 1px 2px rgba(10, 7, 5, 0.95);
+  pointer-events: none;
+}
+
 .map-tag {
   position: absolute;
   transform: translate(-50%, -50%);
   font-size: 7.5px;
   line-height: 1;
-  color: rgba(245, 225, 190, 0.85);
+  color: rgba(245, 225, 190, 0.88);
   text-shadow: 0 1px 2px rgba(10, 7, 5, 0.95);
   white-space: nowrap;
   pointer-events: none;
+}
+
+.map-tag-detail {
+  display: none;
+}
+
+.archive-map.is-expanded .map-tag-detail {
+  display: block;
 }
 
 .map-grid {
@@ -703,16 +904,16 @@ button {
   white-space: nowrap;
 }
 
-.map-gateway-land {
+.map-gateway-economy {
   left: 10px;
 }
 
-.map-gateway-economy {
+.map-gateway-kingdom {
   left: 50%;
   transform: translateX(-50%);
 }
 
-.map-gateway-kingdom {
+.map-gateway-land {
   right: 10px;
 }
 
@@ -756,9 +957,62 @@ button {
   background: rgba(196, 130, 56, 0.9);
 }
 
+.map-npc {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #ffe4a8;
+  background: rgba(196, 122, 44, 0.92);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.map-npc.is-active {
+  border-color: #fff6da;
+  background: #f1b64c;
+  box-shadow: 0 0 10px rgba(247, 208, 112, 0.98);
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.28);
+}
+
+.map-npc-label {
+  z-index: 4;
+  font-weight: 700;
+  color: #fff3d1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98);
+}
+
+.map-station {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  border: 1px solid #88d8d0;
+  background: rgba(46, 132, 128, 0.88);
+}
+
+.map-station.is-active {
+  border-color: #aefaf2;
+  background: #4cd4c6;
+  box-shadow: 0 0 9px rgba(118, 239, 232, 0.95);
+}
+
+.map-station-gate {
+  width: 9px;
+  height: 7px;
+  border-radius: 1px;
+  border: 1px solid #76efe8;
+  background: rgba(54, 165, 160, 0.55);
+}
+
+.map-station-gate.is-active {
+  background: rgba(94, 233, 226, 0.95);
+  box-shadow: 0 0 10px rgba(94, 233, 226, 0.98);
+}
+
 .map-dynamic.is-active {
   box-shadow: 0 0 8px rgba(246, 212, 132, 0.95);
   transform: translate(-50%, -50%) scale(1.2);
+}
+
+.map-npc.is-active {
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.28);
 }
 
 .map-player {
@@ -1511,8 +1765,17 @@ button {
     padding: 11px 13px;
   }
   #ui[data-world='land'] .objective-card,
-  #ui[data-world='economy'] .objective-card {
+  #ui[data-world='economy'] .objective-card,
+  #ui[data-world='kingdom'] .objective-card {
     top: calc(106px + var(--safe-t));
+  }
+  #ui[data-world='kingdom'] .kingdom-missions-bar {
+    gap: 4px;
+    margin: 7px 0 8px;
+  }
+  #ui[data-world='kingdom'] .km-step {
+    font-size: 10px;
+    padding: 4px 3px;
   }
   .objective-card p {
     font-size: 13px;
@@ -1526,10 +1789,18 @@ button {
     width: 176px;
     padding: 9px;
   }
+  .archive-map.is-expanded {
+    left: 50%;
+    top: 50%;
+    bottom: auto;
+    width: min(560px, calc(100vw - 24px));
+    padding: 14px;
+  }
   .map-viewport {
     height: 112px;
   }
-  #ui[data-world='land'] .map-viewport {
+  #ui[data-world='land'] .map-viewport,
+  #ui[data-world='kingdom'] .map-viewport {
     height: 144px;
   }
   .archive-status {
@@ -1593,7 +1864,8 @@ button {
   bottom: calc(226px + var(--safe-b));
 }
 
-.has-touch[data-world='land'] .map-viewport {
+.has-touch[data-world='land'] .map-viewport,
+.has-touch[data-world='kingdom'] .map-viewport {
   height: 136px;
 }
 

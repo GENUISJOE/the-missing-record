@@ -396,12 +396,12 @@ export class ArchiveScene {
     const kingdomOpen = this.isKingdomPortalTraversable()
     const passages = [
       ...(landOpen ? [LAND_PORTAL_PASSAGE] : []),
-      ...(economyOpen ? [{ minX: -1.45, maxX: 1.45, minZ: -14.55, maxZ: -12.0 }] : []),
-      ...(kingdomOpen ? [{ minX: 13.85, maxX: 16.75, minZ: -14.55, maxZ: -12.0 }] : []),
+      ...(economyOpen ? [{ minX: -16.75, maxX: -13.85, minZ: -14.55, maxZ: -12.0 }] : []),
+      ...(kingdomOpen ? [{ minX: -1.45, maxX: 1.45, minZ: -14.55, maxZ: -12.0 }] : []),
     ]
     const inLandDoorwayX = landOpen && this.player.position.x >= LAND_PORTAL_PASSAGE.minX && this.player.position.x <= LAND_PORTAL_PASSAGE.maxX
-    const inEconomyDoorwayX = economyOpen && Math.abs(this.player.position.x) <= 1.45
-    const inKingdomDoorwayX = kingdomOpen && this.player.position.x >= 13.85 && this.player.position.x <= 16.75
+    const inEconomyDoorwayX = economyOpen && this.player.position.x >= -16.75 && this.player.position.x <= -13.85
+    const inKingdomDoorwayX = kingdomOpen && Math.abs(this.player.position.x) <= 1.45
     return {
       colliders: this.colliders,
       bounds: passages.length ? { ...ARCHIVE_ROOM_BOUNDS, passages } : ARCHIVE_ROOM_BOUNDS,
@@ -566,11 +566,11 @@ export class ArchiveScene {
   }
 
   private isInsideEconomyPortalThreshold(): boolean {
-    return this.isEconomyPortalTraversable() && Math.abs(this.player.position.x) <= 1.45 && this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
+    return this.isEconomyPortalTraversable() && this.player.position.x >= -16.75 && this.player.position.x <= -13.85 && this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
   }
 
   private isInsideKingdomPortalThreshold(): boolean {
-    return this.isKingdomPortalTraversable() && this.player.position.x >= 13.85 && this.player.position.x <= 16.75 && this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
+    return this.isKingdomPortalTraversable() && Math.abs(this.player.position.x) <= 1.45 && this.player.position.z <= LAND_PORTAL_THRESHOLD_Z
   }
 
   getZoneLabel(): string {
@@ -585,9 +585,9 @@ export class ArchiveScene {
 
   getNearbyGateway(): string | undefined {
     const gateways: Array<{ label: string; x: number; z: number }> = [
-      { label: 'الأرض', x: -15.3, z: -13.65 },
-      { label: 'الاقتصاد', x: 0, z: -13.65 },
-      { label: 'المملكة', x: 15.3, z: -13.65 },
+      { label: 'الاقتصاد', x: -15.3, z: -13.65 },
+      { label: 'المملكة', x: 0, z: -13.65 },
+      { label: 'الأرض', x: 15.3, z: -13.65 },
     ]
     let nearest: string | undefined
     let best = 4.2
@@ -1120,14 +1120,14 @@ export class ArchiveScene {
     const room = new THREE.Group()
     room.name = 'Monumental sandstone archive chamber'
     room.add(this.box(48, 0.6, 30, 0, -0.35, 0, this.sandstoneDark, true, true))
-    // North perimeter wall carved cleanly around the LAND doorway opening (x in [-17.0, -13.6], y < 6.35).
-    room.add(this.box(7.0, 13, 0.9, -20.5, 6, -14.7, this.sandstone, true, true))
-    room.add(this.box(37.6, 13, 0.9, 5.2, 6, -14.7, this.sandstone, true, true))
+    // North perimeter wall carved cleanly around the LAND doorway opening (x in [13.6, 17.0], y < 6.35).
+    room.add(this.box(37.6, 13, 0.9, -5.2, 6, -14.7, this.sandstone, true, true))
+    room.add(this.box(7.0, 13, 0.9, 20.5, 6, -14.7, this.sandstone, true, true))
     room.add(this.box(3.4, 6.15, 0.9, LAND_GATEWAY_CENTER_X, 9.425, -14.7, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
-    room.add(this.box(7.0, 0.55, 1.2, -20.5, 0.5, -14.15, this.sandstoneLight, true, true))
-    room.add(this.box(37.6, 0.55, 1.2, 5.2, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(37.6, 0.55, 1.2, -5.2, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(7.0, 0.55, 1.2, 20.5, 0.5, -14.15, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, -23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, 23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(48, 0.7, 1.35, 0, 11.6, -14.05, this.sandstoneLight, true, true))
@@ -1951,17 +1951,18 @@ export class ArchiveScene {
   }
 
   private buildFutureGateways(): void {
-    const labels: Array<'الأرض' | 'الاقتصاد' | 'المملكة'> = ['الأرض', 'الاقتصاد', 'المملكة']
+    const labels: Array<'الاقتصاد' | 'المملكة' | 'الأرض'> = ['الاقتصاد', 'المملكة', 'الأرض']
     const xs = [-15.3, 0, 15.3]
     for (let i = 0; i < labels.length; i += 1) {
+      const label = labels[i]
       const gate = new THREE.Group()
-      gate.name = `بوابة مستقبلية مختومة: ${labels[i]}`
+      gate.name = `بوابة مستقبلية مختومة: ${label}`
       gate.position.set(xs[i], 0, -13.65)
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(-2.8).translateY(3.25))
       gate.add(this.rounded(2.2, 7.2, 1.1, 0.1, this.sandstoneLight).translateX(2.8).translateY(3.25))
       gate.add(this.box(7.8, 1.35, 1.15, 0, 7.0, 0, this.sandstone, true, true))
       gate.add(this.box(5.7, 0.16, 0.24, 0, 6.24, 0.56, this.gold, false, false))
-      if (i === 0) {
+      if (label === 'الأرض') {
         const goldAccent = new THREE.MeshStandardMaterial({
           color: '#d9a44c',
           roughness: 0.36,
@@ -2062,11 +2063,11 @@ export class ArchiveScene {
         rightDoor.add(rightLeaf)
         this.landGatewayRightDoor = rightDoor
 
-        const emblem = this.makeGatewayEmblem(labels[i], goldAccent, turqAccent)
+        const emblem = this.makeGatewayEmblem(label, goldAccent, turqAccent)
         emblem.position.set(halfWidth, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
-      } else if (i === 1) {
+      } else if (label === 'الاقتصاد') {
         const halfWidth = 3.125
         const leftDoor = new THREE.Group()
         leftDoor.name = 'ECONOMY gateway grain door left hinge'
@@ -2079,7 +2080,7 @@ export class ArchiveScene {
         for (const door of [leftDoor, rightDoor]) {
           for (const y of [1.7, 2.7, 3.7, 4.7]) door.add(this.box(2.1, 0.08, 0.08, 0, y, 0.16, this.gold, false, false))
         }
-        const emblem = this.makeGatewayEmblem(labels[i])
+        const emblem = this.makeGatewayEmblem(label)
         emblem.position.set(0, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
@@ -2095,19 +2096,19 @@ export class ArchiveScene {
         rightDoor.name = 'KINGDOM gateway right door hinge'
         rightDoor.position.set(halfWidth, 0, -0.58)
         rightDoor.add(this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, false, true))
-        const emblem = this.makeGatewayEmblem(labels[i])
+        const emblem = this.makeGatewayEmblem(label)
         emblem.position.set(0, 3.4, 0.15)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
         this.kingdomGatewayLeftDoor = leftDoor
         this.kingdomGatewayRightDoor = rightDoor
       }
-      this.scene.add(i === 0 || i === 1 ? gate : mergeStaticGroup(gate))
-      if (i === 0) {
+      this.scene.add(gate)
+      if (label === 'الأرض') {
         this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
         this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
         this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
-      } else if (i === 1) {
+      } else if (label === 'الاقتصاد') {
         this.economyGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
       } else {
         this.kingdomGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)

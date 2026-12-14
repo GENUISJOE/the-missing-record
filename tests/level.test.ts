@@ -190,7 +190,7 @@ describe('ArchiveScene solid environment collisions', () => {
 
   it('opens only the LAND double doors after all clues and keeps the collider until fully open, then resets it', () => {
     const { scene } = createTestScene()
-    const collider = scene.getCollisionContext().colliders.find(box => box.x === -15.3 && box.z === -13.65)!
+    const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
     const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
     const rightDoor = scene.scene.getObjectByName('LAND gateway right door hinge') as THREE.Group
     expect(collider).toBeDefined()
@@ -231,7 +231,7 @@ describe('ArchiveScene solid environment collisions', () => {
 
   it('opens the LAND gate and exposes the gate objective when a completed save is loaded', () => {
     const { scene, player } = createTestScene(EVIDENCE.map(record => record.id))
-    const collider = scene.getCollisionContext().colliders.find(box => box.x === -15.3 && box.z === -13.65)!
+    const collider = scene.getCollisionContext().colliders.find(box => box.x === 15.3 && box.z === -13.65)!
     const leftDoor = scene.scene.getObjectByName('LAND gateway left door hinge') as THREE.Group
 
     expect(scene.getObjective()).toBe('اتجه إلى البوابة.')
@@ -239,7 +239,7 @@ describe('ArchiveScene solid environment collisions', () => {
     scene.step(0.05)
     expect(leftDoor.rotation.y).toBeLessThan(0)
 
-    player.position.set(-15.3, 0, -13.65)
+    player.position.set(15.3, 0, -13.65)
     expect(scene.getHudState().objective).toBe('اتجه إلى البوابة.')
   })
 
@@ -247,7 +247,7 @@ describe('ArchiveScene solid environment collisions', () => {
     const { scene, player, walkSteps, press } = createTestScene()
     scene.scene.updateMatrixWorld(true)
 
-    // Portal starts hidden while sealed (< 3/3); north wall is open ONLY inside LAND doorway [-17.0, -13.6]
+    // Portal starts hidden while sealed (< 3/3); north wall is open ONLY inside LAND doorway [13.6, 17.0]
     const portal = scene.scene.getObjectByName('LAND gateway portal') as THREE.Group
     const portalSurface = scene.scene.getObjectByName('LAND gateway portal surface') as THREE.Mesh
     const portalMat = portalSurface.material as THREE.ShaderMaterial
@@ -256,16 +256,16 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(portalMat.uniforms.uActivation.value).toBe(0)
 
     const room = scene.scene.getObjectByName('Monumental sandstone archive chamber')!
-    const doorwayRay = new THREE.Raycaster(new THREE.Vector3(-15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
-    const economyRay = new THREE.Raycaster(new THREE.Vector3(0, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
-    const kingdomRay = new THREE.Raycaster(new THREE.Vector3(15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
+    const economyRay = new THREE.Raycaster(new THREE.Vector3(-15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
+    const kingdomRay = new THREE.Raycaster(new THREE.Vector3(0, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
+    const doorwayRay = new THREE.Raycaster(new THREE.Vector3(15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     expect(doorwayRay.intersectObject(room, true)).toHaveLength(0)
     expect(economyRay.intersectObject(room, true).length).toBeGreaterThan(0)
     expect(kingdomRay.intersectObject(room, true).length).toBeGreaterThan(0)
 
     // At 2/3, gate remains sealed and pressing E near LAND does not enter LAND or allow passing -12.6
     for (const record of EVIDENCE.slice(0, 2)) scene.collectEvidence(record.id)
-    player.position.set(-15.3, 0, -11.5)
+    player.position.set(15.3, 0, -11.5)
     walkSteps(0, 1, 60)
     expect(player.position.z).toBe(-12.6)
     press('interact')
@@ -280,10 +280,10 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.getHudState().landPortalOpen).toBe(true)
 
     // Standing near the gate (z = -12.6 .. -13.5) or pressing E must NOT trigger entry
-    player.position.set(-15.3, 0, -12.6)
+    player.position.set(15.3, 0, -12.6)
     press('interact')
     expect(scene.consumeWorldInteraction()).toBeUndefined()
-    player.position.set(-15.3, 0, -13.5)
+    player.position.set(15.3, 0, -13.5)
     expect(scene.consumeWorldInteraction()).toBeUndefined()
 
     // Walking physically forward across the doorway threshold triggers LAND automatically without E, once only
@@ -294,21 +294,54 @@ describe('ArchiveScene solid environment collisions', () => {
 
     // Returning from LAND (attachPlayer) resets portal trigger so player can re-enter on a future walk-through
     scene.attachPlayer()
-    player.position.set(-15.3, 0, -10.9)
+    player.position.set(15.3, 0, -10.9)
     expect(scene.consumeWorldInteraction()).toBeUndefined()
 
     // Economy & Kingdom gates and the rest of the north wall remain impassable even while LAND is open
-    for (const testX of [0, 15.3, -19.5]) {
+    for (const testX of [-15.3, 0, -19.5]) {
       player.position.set(testX, 0, -11.5)
       walkSteps(0, 1, 60)
       expect(player.position.z).toBe(-12.6)
     }
-    player.position.set(0, 0, -12.5)
+    player.position.set(-15.3, 0, -12.5)
     press('interact')
     expect(scene.consumeWorldInteraction()).toEqual({ type: 'sealed-gateway', worldId: 'economy' })
-    player.position.set(15.3, 0, -12.5)
+    player.position.set(0, 0, -12.5)
     press('interact')
     expect(scene.consumeWorldInteraction()).toEqual({ type: 'sealed-gateway', worldId: 'kingdom' })
+  })
+
+  it('orders the Archive Hub gates left-to-right as ECONOMY -> KINGDOM -> LAND and routes each unlocked portal to its destination', () => {
+    const { scene, player, walkSteps } = createTestScene()
+
+    const economyGate = scene.scene.getObjectByName('بوابة مستقبلية مختومة: الاقتصاد')!
+    const kingdomGate = scene.scene.getObjectByName('بوابة مستقبلية مختومة: المملكة')!
+    const landGate = scene.scene.getObjectByName('بوابة مستقبلية مختومة: الأرض')!
+    expect(economyGate.position.x).toBe(-15.3)
+    expect(kingdomGate.position.x).toBe(0)
+    expect(landGate.position.x).toBe(15.3)
+
+    player.position.set(-15.3, 0, -12.5)
+    expect(scene.getNearbyGateway()).toBe('الاقتصاد')
+    player.position.set(0, 0, -12.5)
+    expect(scene.getNearbyGateway()).toBe('المملكة')
+    player.position.set(15.3, 0, -12.5)
+    expect(scene.getNearbyGateway()).toBe('الأرض')
+
+    scene.setEconomyGatewayUnlocked(true)
+    scene.setKingdomGatewayUnlocked(true)
+    for (let i = 0; i < 30; i += 1) scene.step(0.05)
+
+    const kingdomLeftDoor = scene.scene.getObjectByName('KINGDOM gateway left door hinge') as THREE.Group
+    expect(kingdomLeftDoor.rotation.y).toBeCloseTo(-1.35)
+
+    player.position.set(-15.3, 0, -12.5)
+    walkSteps(0, 1, 35)
+    expect(scene.consumeWorldInteraction()).toEqual({ type: 'enter-world', worldId: 'economy' })
+
+    player.position.set(0, 0, -12.5)
+    walkSteps(0, 1, 35)
+    expect(scene.consumeWorldInteraction()).toEqual({ type: 'enter-world', worldId: 'kingdom' })
   })
 
   it('leaves interaction available to the existing statue-inspection path', () => {

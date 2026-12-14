@@ -3,6 +3,15 @@ import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { KINGDOM_EVIDENCE, KingdomWorld } from '../src/game/worlds/kingdom'
+import {
+  KINGDOM_BOUNDS,
+  KINGDOM_NPC_COORDS,
+  KINGDOM_SPAWN,
+  KINGDOM_STATION_COORDS,
+  projectKingdomPoint,
+  projectKingdomRect,
+  resolveKingdomZone,
+} from '../src/game/worlds/kingdom-layout'
 import { loadKingdomProgress, saveKingdomProgress } from '../src/game/worlds/kingdom-progress'
 import { KINGDOM_MISSION_IDS } from '../src/game/worlds/kingdom-types'
 
@@ -31,7 +40,7 @@ function action(world: KingdomWorld, controller: ExplorerController, pressed: Se
   return world.consumeInteraction()
 }
 
-describe('KINGDOM missions and persistence', () => {
+describe('KINGDOM missions, map projection, and persistence', () => {
   it('enforces Pharaoh evidence order, collects one record, and prevents duplicates', () => {
     const { world, controller, pressed } = createWorld()
     expect(action(world, controller, pressed, -18, -12)).toBeUndefined()
@@ -48,6 +57,7 @@ describe('KINGDOM missions and persistence', () => {
     const { world, controller, pressed } = createWorld({ initialMissions: ['pharaoh-governor'] })
     expect(action(world, controller, pressed, 5, -3)).toMatchObject({ missionId: 'vizier-grain', stage: 'briefing' })
     expect(action(world, controller, pressed, 5, -13)).toMatchObject({ stage: 'progress' })
+    expect(world.getHudState().nearbyActivity?.label).toContain('0 / 3')
     for (let i = 0; i < 2; i += 1) expect(action(world, controller, pressed, 5, -13)).toMatchObject({ stage: 'progress' })
     expect(world.getActivityState().grainBinsChecked).toBe(2)
     expect(action(world, controller, pressed, 5, -3)).toBeUndefined()
@@ -73,6 +83,69 @@ describe('KINGDOM missions and persistence', () => {
     expect(action(worker.world, worker.controller, worker.pressed, -22, -5)).toMatchObject({ missionId: 'worker-textiles', stage: 'complete' })
   })
 
+  it('projects KINGDOM coordinates accurately, resolves zones, and publishes live HUD map state', () => {
+    expect(projectKingdomPoint(KINGDOM_BOUNDS.minX, KINGDOM_BOUNDS.minZ)).toEqual({ x: 0, z: 0 })
+    expect(projectKingdomPoint(KINGDOM_BOUNDS.maxX, KINGDOM_BOUNDS.maxZ)).toEqual({ x: 1, z: 1 })
+    expect(projectKingdomPoint(-100, 100)).toEqual({ x: 0, z: 1 })
+
+    const spawnProjected = projectKingdomPoint(KINGDOM_SPAWN.x, KINGDOM_SPAWN.z)
+    expect(spawnProjected.x).toBeCloseTo(0.5, 4)
+    expect(spawnProjected.z).toBeCloseTo((26 - KINGDOM_BOUNDS.minZ) / (KINGDOM_BOUNDS.maxZ - KINGDOM_BOUNDS.minZ), 4)
+
+    const palaceRect = projectKingdomRect(24.5, -1, 14.8, 14.2)
+    expect(palaceRect.width).toBeGreaterThan(15)
+    expect(palaceRect.height).toBeGreaterThan(15)
+
+    expect(resolveKingdomZone(18, 13)).toContain('الفرعون')
+    expect(resolveKingdomZone(-29, 21)).toContain('البيوت البسيطة')
+    expect(resolveKingdomZone(0, -27)).toContain('بوابة العودة')
+
+    const { world, controller } = createWorld()
+    controller.player.position.set(KINGDOM_NPC_COORDS.pharaoh.x, 0, KINGDOM_NPC_COORDS.pharaoh.z)
+    controller.setYaw(Math.PI * 0.5)
+    const hud = world.getHudState()
+    expect(hud.map).toBeDefined()
+    expect(hud.map?.x).toBeCloseTo(projectKingdomPoint(18, 13).x, 4)
+    expect(hud.map?.z).toBeCloseTo(projectKingdomPoint(18, 13).z, 4)
+    expect(hud.map?.yaw).toBeCloseTo(Math.PI * 0.5, 4)
+    expect(hud.map?.evidencePins?.[0]).toMatchObject({ id: KINGDOM_EVIDENCE.id, collected: false })
+    expect(hud.map?.dynamicMarkers?.find(m => m.id === 'kingdom-pharaoh')?.active).toBe(true)
+    expect(hud.map?.dynamicMarkers?.find(m => m.id === 'kingdom-vizier')?.active).toBe(false)
+
+    const nextMission = createWorld({ initialMissions: ['pharaoh-governor'], initialState: { grainStoreVisited: true } })
+    const nextHud = nextMission.world.getHudState()
+    expect(nextHud.map?.dynamicMarkers?.find(m => m.id === 'kingdom-vizier')?.active).toBe(true)
+    expect(nextHud.map?.dynamicMarkers?.find(m => m.id === 'kingdom-station-grain')?.active).toBe(true)
+  })
+
+  it('keeps spawn, NPC approach plazas, and interactive stations unobstructed by solid colliders', () => {
+    const { world } = createWorld()
+    const { colliders } = world.getCollisionContext()
+    const walkableSpots = [
+      { x: KINGDOM_SPAWN.x, z: KINGDOM_SPAWN.z },
+      { x: KINGDOM_NPC_COORDS.pharaoh.x - 1.5, z: KINGDOM_NPC_COORDS.pharaoh.z },
+      { x: KINGDOM_NPC_COORDS.vizier.x, z: KINGDOM_NPC_COORDS.vizier.z + 1.5 },
+      { x: KINGDOM_NPC_COORDS.craftsman.x, z: KINGDOM_NPC_COORDS.craftsman.z - 1.5 },
+      { x: KINGDOM_NPC_COORDS.worker.x + 1.5, z: KINGDOM_NPC_COORDS.worker.z },
+      KINGDOM_STATION_COORDS.office,
+      KINGDOM_STATION_COORDS.grainStore,
+      KINGDOM_STATION_COORDS.brickStation,
+      KINGDOM_STATION_COORDS.loomStation,
+      { x: 0, z: -27 },
+    ]
+    for (const spot of walkableSpots) {
+      const blocking = colliders.some(c => {
+        if (c.active === false) return false
+        const dx = spot.x - c.x
+        const dz = spot.z - c.z
+        const localX = dx * c.cos - dz * c.sin
+        const localZ = dx * c.sin + dz * c.cos
+        return Math.abs(localX) < c.hx && Math.abs(localZ) < c.hz
+      })
+      expect(blocking).toBe(false)
+    }
+  })
+
   it('round-trips sanitized missions, counters, state, and player pose', () => {
     const store = storage()
     saveKingdomProgress(store, { missions: ['vizier-grain', 'vizier-grain', 'invalid'] as never[], state: { grainBinsChecked: 4.8, bricksPressed: -2, textilePasses: 2.9, grainStoreVisited: true }, playerPose: { x: 2, y: 0, z: -4, yaw: 1.2 } })
@@ -84,6 +157,7 @@ describe('KINGDOM missions and persistence', () => {
   it('reports completed HUD progress, opens return gateway, and emits the return request', () => {
     const { world, controller, pressed } = createWorld({ initialMissions: [...KINGDOM_MISSION_IDS] })
     expect(world.getHudState()).toMatchObject({ progress: 4, total: 4, missionComplete: true, missionActive: false })
+    expect(world.getHudState().map?.dynamicMarkers?.find(m => m.id === 'kingdom-return-gate')?.active).toBe(true)
     expect(world.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -30)?.active).not.toBe(false)
     world.step(0.016)
     expect(world.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -30)?.active).toBe(false)
@@ -91,3 +165,4 @@ describe('KINGDOM missions and persistence', () => {
     expect(action(world, controller, pressed, 0, -27)).toEqual({ type: 'return-to-archive' })
   })
 })
+

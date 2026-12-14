@@ -240,6 +240,13 @@ describe('ArchiveUi multi-world presentation', () => {
 
     ui.syncWorld({ ...archiveState, progress: 3, nearbyGateway: 'المملكة' })
     expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة <b>المملكة</b> المختومة')
+
+    const economyIdx = root.innerHTML.indexOf('map-gateway-economy')
+    const kingdomIdx = root.innerHTML.indexOf('map-gateway-kingdom')
+    const landIdx = root.innerHTML.indexOf('map-gateway-land')
+    expect(economyIdx).toBeGreaterThan(-1)
+    expect(economyIdx).toBeLessThan(kingdomIdx)
+    expect(kingdomIdx).toBeLessThan(landIdx)
   })
 
   it('closes a blocking notebook on return, restores Archive evidence state and keeps statue prompt priority', () => {
@@ -308,4 +315,60 @@ describe('ArchiveUi multi-world presentation', () => {
     }
     expect(root.innerHTML.match(/data-notebook-evidence="economy-broken-seal"/g)).toHaveLength(1)
   })
+
+  it('renders KINGDOM map layer, updates player pose & mission bar, and supports expandable map toggle', () => {
+    const root = new ElementStub()
+    const onToggleMap = vi.fn()
+    const ui = makeUi(root, { onToggleMap })
+
+    expect(root.innerHTML).toContain('map-layer-kingdom')
+    expect(root.innerHTML).toContain('data-action="toggle-map"')
+    expect(root.innerHTML).toContain('kingdom-missions-bar')
+
+    ui.syncWorld({
+      world: 'kingdom',
+      identity: 'المملكة / KINGDOM',
+      objective: 'تحدّث إلى الوزير',
+      zone: 'ساحة الوزير والإدارة',
+      progress: 1,
+      total: 4,
+      collected: ['kingdom-unfinished-record'],
+      kingdomMissions: ['pharaoh-governor'],
+      map: {
+        x: 0.566,
+        z: 0.47,
+        yaw: Math.PI * 0.5,
+        cameraMode: 'third',
+        progress: 1,
+        total: 4,
+        evidencePins: [{ id: 'kingdom-unfinished-record', x: 0.263, z: 0.333, collected: true }],
+        dynamicMarkers: [
+          { id: 'kingdom-pharaoh', x: 0.737, z: 0.712, active: false },
+          { id: 'kingdom-vizier', x: 0.566, z: 0.47, active: true },
+        ],
+      },
+      archiveControls: false,
+    })
+
+    expect(root.dataset.world).toBe('kingdom')
+    expect(root.querySelector('.map-label').innerHTML).toContain('خريطة المملكة')
+    expect(parseFloat(root.querySelector('.map-player').style.left)).toBeCloseTo(56.6, 2)
+    expect(root.querySelector('.map-player').style.top).toBe('47%')
+    expect(root.querySelector('.map-player').style.transform).toContain('rotate(90deg)')
+    expect(root.querySelector('[data-map-pin="kingdom-unfinished-record"]').classList.contains('is-collected')).toBe(true)
+    expect(root.querySelector('[data-map-dynamic="kingdom-vizier"]').classList.contains('is-active')).toBe(true)
+    expect(root.querySelector('[data-kingdom-mission="pharaoh-governor"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-kingdom-mission="vizier-grain"]').classList.contains('is-active')).toBe(true)
+
+    root.dispatchClick('toggle-map')
+    expect(ui.isMapExpanded).toBe(true)
+    expect(ui.isBlockingInput).toBe(true)
+    expect(root.querySelector('.archive-map').classList.contains('is-expanded')).toBe(true)
+    expect(onToggleMap).toHaveBeenCalledWith(true)
+
+    ui.closeExpandedMap()
+    expect(ui.isMapExpanded).toBe(false)
+    expect(ui.isBlockingInput).toBe(false)
+  })
 })
+
