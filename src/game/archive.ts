@@ -449,6 +449,12 @@ export class ArchiveScene {
   }
   isKingdomPortalTraversable(): boolean { return this.kingdomGatewayUnlocked && this.kingdomGatewayCollider?.active === false && this.kingdomGatewayProgress >= 1 }
 
+  setLandGatewayUnlocked(unlocked: boolean): void {
+    this.landGatewayUnlocked = unlocked
+    if (unlocked) this.openLandGateway()
+    else this.resetLandGateway()
+  }
+
   setEconomyGatewayUnlocked(unlocked: boolean): void {
     this.economyGatewayUnlocked = unlocked
     if (unlocked) this.openEconomyGateway()
@@ -527,7 +533,10 @@ export class ArchiveScene {
 
   getObjective(): string {
     if (this.availableDeposit) return 'اقترب من الآلية المصرية العائمة وأودع القرينة التالية.'
-    if (this.progressComplete) return 'اتجه إلى البوابة.'
+    if (this.economyGatewayUnlocked) return 'اتجه إلى بوابة الاقتصاد.'
+    if (this.kingdomGatewayUnlocked) return 'اتجه إلى بوابة المملكة.'
+    if (this.landGatewayUnlocked) return 'اتجه إلى بوابة الأرض.'
+    if (this.progressComplete) return 'اكتملت أدلة الأرشيف. تابع استعادة السجل عبر العوالم الثلاثة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
     if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي وافحص صلاية نعرمر غير المكتملة لتكتشف دليلها.'
     return 'اقرأ جدار النقوش الهيروغليفية واستعد دليل الخرطوش المفقود.'
