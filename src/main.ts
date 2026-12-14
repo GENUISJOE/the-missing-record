@@ -13,6 +13,7 @@ import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
+import { appendFinalObjectDeposit, getArchiveGates, getEligibleFinalObject, loadArchiveSequence, markFinaleCompleted, markFinaleStarted, saveArchiveSequence, type ArchiveSequenceState } from './game/worlds/archive-sequence'
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
@@ -87,9 +88,10 @@ async function boot(): Promise<void> {
     }
   }
   let landState = readLandState()
-  const economyProgress = loadEconomyProgress(localStorage)
+  let economyProgress = loadEconomyProgress(localStorage)
   let kingdomProgress = loadKingdomProgress(localStorage)
-  const economyComplete = economyProgress.activities.length >= 12 && economyProgress.collected.length >= 5
+  let archiveSequence: ArchiveSequenceState = loadArchiveSequence(localStorage)
+  const saveSequence = () => { try { saveArchiveSequence(localStorage, archiveSequence) } catch { /* blocked storage must not interrupt gameplay */ } }
   const persistLandState = () => {
     try {
       saveLandState(localStorage, landState)
@@ -130,6 +132,27 @@ async function boot(): Promise<void> {
   let archiveSave = loadArchiveData()
   let archiveLandUnlocked = archiveSave.landUnlocked
 
+  const sequenceReadiness = () => ({
+    archiveEvidenceComplete: Boolean(scene?.progressComplete),
+    economyActivities: economyProgress.activities,
+    economyEvidence: economyProgress.collected,
+    kingdomMissions: kingdomProgress.missions ?? [],
+    kingdomPalettePieceCollected: Boolean(kingdomProgress.state?.unfinishedRecordCollected),
+    landMissionComplete: landState.missionComplete,
+    landPapyrusCollected: landState.collected.includes(LAND_EVIDENCE_ID),
+  })
+
+  const syncArchiveSequence = () => {
+    if (!scene) return
+    scene.setArchiveSequenceState(archiveSequence)
+    const gates = getArchiveGates(archiveSequence, scene.progressComplete)
+    scene.setEconomyGatewayUnlocked(gates.economy)
+    scene.setKingdomGatewayUnlocked(gates.kingdom)
+    if (gates.land) scene.openLandGateway()
+    else scene.resetLandGateway()
+    scene.setAvailableDeposit(getEligibleFinalObject(archiveSequence, sequenceReadiness()))
+  }
+
   const collectAndOpenDiscovery = (record: EvidenceRecord) => {
     if (!ui || !scene || !worlds) return
     input.unlockPointer()
@@ -140,6 +163,7 @@ async function boot(): Promise<void> {
       if (activeWorld === 'archive') {
         if (scene.progressComplete) archiveLandUnlocked = true
         saveArchiveData(scene.collectedIds, archiveLandUnlocked)
+        syncArchiveSequence()
       }
       const state = worlds.getHudState()
       ui.setCollected(worlds.getCollectedEvidenceIds())
@@ -247,6 +271,8 @@ async function boot(): Promise<void> {
   const resetProgress = () => {
     if (!scene || !ui || !worlds || !worlds.resetProgress()) return
     archiveLandUnlocked = false
+    archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false }
+    saveSequence()
     saveArchiveData([], false)
     landState = { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
@@ -309,14 +335,16 @@ async function boot(): Promise<void> {
     initialCollected: archiveSave.collected,
     initialLandUnlocked: archiveLandUnlocked,
     initialRecordRestored: landState.archiveRestored,
-    initialEconomyUnlocked: Boolean(landState.economyUnlocked || landState.collected.includes(LAND_EVIDENCE_ID)),
-    initialKingdomUnlocked: economyComplete,
+    initialKingdomUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).kingdom,
+    initialEconomyUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).economy,
+    initialSequenceState: archiveSequence,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
   })
   ui.setBootProgress(0.78)
   await scene.ready
   ui.setBootProgress(1)
+  syncArchiveSequence()
 
   syncWorldHud = () => {
     if (!scene || !ui || !worlds) return
@@ -342,9 +370,11 @@ async function boot(): Promise<void> {
     initialEconomyState: economyProgress.state,
     initialEconomyPlayerPose: economyProgress.playerPose,
     onEconomyProgress: snapshot => {
+      economyProgress = snapshot
       try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
       const complete = snapshot.activities.length >= 12 && snapshot.collected.length >= 5
       scene?.setKingdomGatewayUnlocked(complete)
+      syncArchiveSequence()
     },
     initialKingdomMissions: kingdomProgress.missions,
     initialKingdomState: kingdomProgress.state,
@@ -352,6 +382,7 @@ async function boot(): Promise<void> {
     onKingdomProgress: snapshot => {
       kingdomProgress = snapshot
       try { saveKingdomProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+      syncArchiveSequence()
     },
     onLandStateChange: next => {
       landState = {
@@ -364,6 +395,7 @@ async function boot(): Promise<void> {
         playerPose: next.playerPose,
       }
       persistLandState()
+      syncArchiveSequence()
     },
     onCategoryDiscoveriesCleared: category => {
       if (category === 'archive') {
@@ -391,7 +423,29 @@ async function boot(): Promise<void> {
     },
   })
   const routeWorldInteraction = (interaction: WorldInteraction) => {
-    if (interaction.type === 'evidence') {
+    if (interaction.type === 'deposit-final-object') {
+      const eligible = getEligibleFinalObject(archiveSequence, sequenceReadiness())
+      if (eligible !== interaction.objectId) return
+      const next = appendFinalObjectDeposit(archiveSequence, interaction.objectId)
+      if (!next) return
+      archiveSequence = next
+      saveSequence()
+      syncArchiveSequence()
+      audio?.play('win')
+      if (archiveSequence.deposited.length === 3) {
+        const started = markFinaleStarted(archiveSequence)
+        if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
+        worlds?.setInputLocked(true)
+        ui?.showAnubisFinale(() => {
+          const completed = markFinaleCompleted(archiveSequence)
+          if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
+          worlds?.setInputLocked(false)
+          syncWorldHud()
+        })
+      } else {
+        ui?.showRestorationBanner('أُودعت القرينة في موضعها. عُيّن الفصل التالي في سجل الأرشيف.')
+      }
+    } else if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)
       if (record) collectAndOpenDiscovery(record as EvidenceRecord)
     } else if (interaction.type === 'inspect') {

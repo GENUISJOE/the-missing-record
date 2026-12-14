@@ -61,6 +61,7 @@ export type ArchiveUiState = {
   world?: 'archive' | 'land' | 'economy' | 'kingdom'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
+  nearbyDeposit?: { id: string; label: string }
   nearbyStatue?: { id: string; title: string }
   nearbyGateway?: string
   nearbyActivity?: WorldHudState['nearbyActivity']
@@ -118,6 +119,7 @@ export class ArchiveUi {
   private readonly mapExpandButton: HTMLButtonElement
   private inspectionOpen = false
   private notebookOpen = false
+  private anubisFinaleComplete?: () => void
   private settingsOpen = false
   private confirmOpen = false
   private mapExpanded = false
@@ -351,7 +353,9 @@ export class ArchiveUi {
     }
 
     const archiveComplete = world === 'archive' && state.total > 0 && state.progress >= state.total
-    const promptKey = state.nearby
+    const promptKey = state.nearbyDeposit
+      ? `deposit:${state.nearbyDeposit.id}`
+      : state.nearby
       ? `ev:${state.nearby.id}`
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
@@ -362,8 +366,10 @@ export class ArchiveUi {
             : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
-      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyActivity || state.nearbyGateway))
-      if (state.nearby) {
+      this.promptEl.classList.toggle('is-visible', Boolean(state.nearbyDeposit || state.nearby || state.nearbyStatue || state.nearbyActivity || state.nearbyGateway))
+      if (state.nearbyDeposit) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>أودع <b>${this.escape(state.nearbyDeposit.label)}</b> في موضعها</span>`
+      } else if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
       } else if (state.nearbyStatue) {
         const labelPrefix = world === 'archive' ? 'تمثال ' : ''
@@ -742,6 +748,24 @@ export class ArchiveUi {
     this.setInert(this.confirmModal, true)
   }
 
+  showAnubisFinale(onComplete: () => void): void {
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'finale'
+    this.inspectionModeBadge.textContent = 'الخاتمة العربية · حارس السجل'
+    this.inspectionSavedPill.textContent = 'اكتمل تسلسل الإيداع وحُفظ التقدم'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'قاعة الأرشيف · المشهد الختامي'
+    this.inspection.querySelector('.inspection-title')!.textContent = 'أنوبيس يحرس السجل المكتمل'
+    this.inspectionBody.innerHTML = `<p class="inspection-description">نهض أنوبيس من ظلال القاعة، ووضع القرائن الثلاث على ميزان الحقيقة. استعاد السجل صوته، ولم تعد الفصول المنفصلة شظايا؛ صارت رواية واحدة.</p><section class="edu-section edu-significance"><h3>رسالة أنوبيس</h3><p dir="rtl">«لقد أعدتم ما تفرّق من الذاكرة. احفظوا الشاهد، وميّزوا بين ما قاله الكتاب وما نسجته اللعبة، فالتاريخ أمانة لا يكتمل إلا بالنظر والتثبت.»</p></section><button type="button" class="collect-button" data-action="complete-anubis-finale">أكمل الخاتمة وارجع إلى القاعة</button>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+    this.anubisFinaleComplete = onComplete
+  }
+
   showRestorationBanner(message: string): void {
     const el = this.root.querySelector<HTMLElement>('.restoration-banner')
     if (!el) return
@@ -844,6 +868,13 @@ export class ArchiveUi {
     const target = rawTarget.closest<HTMLElement>('[data-action]')
     if (!target) return
     const action = target.dataset.action
+    if (action === 'complete-anubis-finale') {
+      const complete = this.anubisFinaleComplete
+      this.anubisFinaleComplete = undefined
+      this.actions.closeInspection()
+      complete?.()
+      return
+    }
     if (action === 'accept-economy-briefing') { this.economyBriefingAccept?.(); this.economyBriefingAccept = undefined; return }
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()
@@ -913,6 +944,7 @@ export class ArchiveUi {
       world,
       objective: state.objective ?? '',
       nearby: nearbyInteractable ? undefined : state.nearbyEvidence,
+      nearbyDeposit: state.nearbyDeposit,
       nearbyStatue: nearbyInteractable,
       nearbyGateway: state.nearbyGateway,
       nearbyActivity: state.nearbyActivity,
