@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_ARCHIVE_SEQUENCE,
+  ECONOMY_FINAL_OBJECT_ID,
+  FINAL_OBJECTS,
+  KINGDOM_FINAL_OBJECT_ID,
+  LAND_FINAL_OBJECT_ID,
+  appendFinalObjectDeposit,
+  getArchiveGates,
+  getEligibleFinalObject,
+  markFinaleCompleted,
+  markFinaleStarted,
+  normalizeArchiveSequence,
+  normalizeDeposits,
+} from '../src/game/worlds/archive-sequence'
+
+const completeReadiness = {
+  archiveEvidenceComplete: true,
+  economyActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm'],
+  economyEvidence: [ECONOMY_FINAL_OBJECT_ID],
+  kingdomMissions: ['pharaoh-governor', 'vizier-grain', 'craftsman-bricks', 'worker-textiles'],
+  kingdomPalettePieceCollected: true,
+  landMissionComplete: true,
+  landPapyrusCollected: true,
+} as const
+
+describe('Archive sequence recovery and legacy migration', () => {
+  it('does not treat the legacy administrative record as the physical Palette piece', () => {
+    expect(normalizeDeposits(['economy-missing-register', 'kingdom-unfinished-record'])).toEqual([ECONOMY_FINAL_OBJECT_ID])
+    expect(normalizeArchiveSequence({ deposited: ['economy-missing-register', 'kingdom-unfinished-record'] })).toMatchObject({
+      deposited: [ECONOMY_FINAL_OBJECT_ID],
+    })
+  })
+
+  it('rejects out-of-order deposits and exposes only the next eligible object', () => {
+    expect(appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, KINGDOM_FINAL_OBJECT_ID)).toBeUndefined()
+    expect(getEligibleFinalObject(EMPTY_ARCHIVE_SEQUENCE, completeReadiness)).toBe(ECONOMY_FINAL_OBJECT_ID)
+    const first = appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!
+    expect(getEligibleFinalObject(first, completeReadiness)).toBe(KINGDOM_FINAL_OBJECT_ID)
+    const second = appendFinalObjectDeposit(first, KINGDOM_FINAL_OBJECT_ID)!
+    expect(getEligibleFinalObject(second, completeReadiness)).toBe(LAND_FINAL_OBJECT_ID)
+    const third = appendFinalObjectDeposit(second, LAND_FINAL_OBJECT_ID)!
+    expect(third.deposited).toEqual(FINAL_OBJECTS.map(object => object.id))
+  })
+
+  it('opens only the next world gate and completes the finale exactly once', () => {
+    const first = appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!
+    expect(getArchiveGates(first, true)).toEqual({ economy: false, kingdom: true, land: false })
+    const second = appendFinalObjectDeposit(first, KINGDOM_FINAL_OBJECT_ID)!
+    expect(getArchiveGates(second, true)).toEqual({ economy: false, kingdom: false, land: true })
+    const complete = appendFinalObjectDeposit(second, LAND_FINAL_OBJECT_ID)!
+    const started = markFinaleStarted(complete)!
+    expect(markFinaleStarted(started)).toBeUndefined()
+    const finished = markFinaleCompleted(started)!
+    expect(finished.finaleCompleted).toBe(true)
+    expect(markFinaleCompleted(finished)).toBeUndefined()
+  })
+
+  it('does not bypass the physical Palette-piece requirement with Kingdom administrative progress', () => {
+    const withAdministrativeRecord = { ...completeReadiness, kingdomPalettePieceCollected: false }
+    const first = appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!
+    expect(getEligibleFinalObject(first, withAdministrativeRecord)).toBeUndefined()
+    expect(getArchiveGates(first, true)).toEqual({ economy: false, kingdom: true, land: false })
+  })
+
+  it('unlocks ECONOMY after Archive evidence, but never LAND directly', () => {
+    expect(getArchiveGates(EMPTY_ARCHIVE_SEQUENCE, true)).toEqual({ economy: true, kingdom: false, land: false })
+  })
+
+})

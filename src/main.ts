@@ -13,9 +13,12 @@ import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
+import { appendFinalObjectDeposit, getArchiveGates, getEligibleFinalObject, loadArchiveSequence, markFinaleCompleted, markFinaleStarted, saveArchiveSequence, type ArchiveSequenceState } from './game/worlds/archive-sequence'
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
+const ANUBIS_AUDIO_URL = '/audio/anubis-final-line.wav'
+const ANUBIS_LINE = '«ما كان ينبغي لك أن تكون هنا.»'
 
 type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
 
@@ -27,7 +30,7 @@ function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
     if (!Array.isArray(parsed.collected)) return { collected: [], landUnlocked: Boolean(parsed.landUnlocked) }
     const valid = new Set<EvidenceId>(['record-fragment', 'stone-palette-fragment', 'missing-cartouche'])
     const collected = Array.from(new Set(parsed.collected.filter((id): id is EvidenceId => valid.has(id))))
-    return { collected, landUnlocked: Boolean(parsed.landUnlocked || collected.length === 3) }
+    return { collected, landUnlocked: Boolean(parsed.landUnlocked) }
   } catch {
     return { collected: [], landUnlocked: false }
   }
@@ -38,7 +41,7 @@ function saveArchiveData(collected: EvidenceId[], landUnlocked = false): void {
     const uniqueCollected = Array.from(new Set(collected))
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       collected: uniqueCollected,
-      landUnlocked: Boolean(landUnlocked || uniqueCollected.length === 3),
+      landUnlocked: Boolean(landUnlocked),
       savedAt: new Date().toISOString(),
     }))
   } catch {
@@ -87,9 +90,10 @@ async function boot(): Promise<void> {
     }
   }
   let landState = readLandState()
-  const economyProgress = loadEconomyProgress(localStorage)
+  let economyProgress = loadEconomyProgress(localStorage)
   let kingdomProgress = loadKingdomProgress(localStorage)
-  const economyComplete = economyProgress.activities.length >= 12 && economyProgress.collected.length >= 5
+  let archiveSequence: ArchiveSequenceState = loadArchiveSequence(localStorage)
+  const saveSequence = () => { try { saveArchiveSequence(localStorage, archiveSequence) } catch { /* blocked storage must not interrupt gameplay */ } }
   const persistLandState = () => {
     try {
       saveLandState(localStorage, landState)
@@ -128,7 +132,27 @@ async function boot(): Promise<void> {
   }
 
   let archiveSave = loadArchiveData()
-  let archiveLandUnlocked = archiveSave.landUnlocked
+
+  const sequenceReadiness = () => ({
+    archiveEvidenceComplete: Boolean(scene?.progressComplete),
+    economyActivities: economyProgress.activities,
+    economyEvidence: economyProgress.collected,
+    kingdomMissions: kingdomProgress.missions ?? [],
+    kingdomPalettePieceCollected: Boolean(kingdomProgress.state?.palettePieceCollected),
+    landMissionComplete: landState.missionComplete,
+    landPapyrusCollected: landState.collected.includes(LAND_EVIDENCE_ID),
+  })
+
+  const syncArchiveSequence = () => {
+    if (!scene) return
+    scene.setArchiveSequenceState(archiveSequence)
+    const gates = getArchiveGates(archiveSequence, scene.progressComplete)
+    scene.setEconomyGatewayUnlocked(gates.economy)
+    scene.setKingdomGatewayUnlocked(gates.kingdom)
+    if (gates.land) scene.openLandGateway()
+    else scene.resetLandGateway()
+    scene.setAvailableDeposit(getEligibleFinalObject(archiveSequence, sequenceReadiness()))
+  }
 
   const collectAndOpenDiscovery = (record: EvidenceRecord) => {
     if (!ui || !scene || !worlds) return
@@ -138,8 +162,8 @@ async function boot(): Promise<void> {
     const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
       if (activeWorld === 'archive') {
-        if (scene.progressComplete) archiveLandUnlocked = true
-        saveArchiveData(scene.collectedIds, archiveLandUnlocked)
+        saveArchiveData(scene.collectedIds, false)
+        syncArchiveSequence()
       }
       const state = worlds.getHudState()
       ui.setCollected(worlds.getCollectedEvidenceIds())
@@ -246,7 +270,8 @@ async function boot(): Promise<void> {
 
   const resetProgress = () => {
     if (!scene || !ui || !worlds || !worlds.resetProgress()) return
-    archiveLandUnlocked = false
+    archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false }
+    saveSequence()
     saveArchiveData([], false)
     landState = { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
@@ -307,16 +332,18 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.56)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: archiveSave.collected,
-    initialLandUnlocked: archiveLandUnlocked,
+    initialLandUnlocked: false,
     initialRecordRestored: landState.archiveRestored,
-    initialEconomyUnlocked: Boolean(landState.economyUnlocked || landState.collected.includes(LAND_EVIDENCE_ID)),
-    initialKingdomUnlocked: economyComplete,
+    initialKingdomUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).kingdom,
+    initialEconomyUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).economy,
+    initialSequenceState: archiveSequence,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
   })
   ui.setBootProgress(0.78)
   await scene.ready
   ui.setBootProgress(1)
+  syncArchiveSequence()
 
   syncWorldHud = () => {
     if (!scene || !ui || !worlds) return
@@ -342,9 +369,9 @@ async function boot(): Promise<void> {
     initialEconomyState: economyProgress.state,
     initialEconomyPlayerPose: economyProgress.playerPose,
     onEconomyProgress: snapshot => {
+      economyProgress = snapshot
       try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
-      const complete = snapshot.activities.length >= 12 && snapshot.collected.length >= 5
-      scene?.setKingdomGatewayUnlocked(complete)
+      syncArchiveSequence()
     },
     initialKingdomMissions: kingdomProgress.missions,
     initialKingdomState: kingdomProgress.state,
@@ -352,6 +379,7 @@ async function boot(): Promise<void> {
     onKingdomProgress: snapshot => {
       kingdomProgress = snapshot
       try { saveKingdomProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+      syncArchiveSequence()
     },
     onLandStateChange: next => {
       landState = {
@@ -364,10 +392,11 @@ async function boot(): Promise<void> {
         playerPose: next.playerPose,
       }
       persistLandState()
+      syncArchiveSequence()
     },
     onCategoryDiscoveriesCleared: category => {
       if (category === 'archive') {
-        saveArchiveData([], Boolean(scene?.landGatewayIsOpen || archiveLandUnlocked))
+        saveArchiveData([], false)
       } else if (category === 'land') {
         landState = { ...landState, collected: [], clues: [] }
         persistLandState()
@@ -391,7 +420,37 @@ async function boot(): Promise<void> {
     },
   })
   const routeWorldInteraction = (interaction: WorldInteraction) => {
-    if (interaction.type === 'evidence') {
+    if (interaction.type === 'deposit-final-object') {
+      const eligible = getEligibleFinalObject(archiveSequence, sequenceReadiness())
+      if (eligible !== interaction.objectId || !scene || !worlds) return
+      worlds.setInputLocked(true)
+      const next = appendFinalObjectDeposit(archiveSequence, interaction.objectId)
+      if (!next || !scene.startFinalObjectDeposit(interaction.objectId, () => {
+        archiveSequence = next
+        saveSequence()
+        syncArchiveSequence()
+        audio?.play('win')
+        if (archiveSequence.deposited.length === 3) {
+          const started = markFinaleStarted(archiveSequence)
+          if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
+          scene?.startAnubisFinale(() => {
+            // The recovered production WAV is the only speech source; never substitute English.
+            void audio?.load(ANUBIS_AUDIO_URL).then(buffer => audio?.playBuffer(buffer, 'sfx')).catch(() => {
+              console.warn(`Missing Arabic Anubis recording for line ${ANUBIS_LINE}: ${ANUBIS_AUDIO_URL}`)
+            })
+          }, () => {
+            const completed = markFinaleCompleted(archiveSequence)
+            if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
+            ui?.showGameOver()
+          })
+        } else {
+          worlds?.setInputLocked(false)
+          ui?.showRestorationBanner('أُودعت القرينة في الآلية المركزية. استعاد جزء جديد من الذاكرة المصرية.')
+        }
+      })) {
+        worlds.setInputLocked(false)
+      }
+    } else if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)
       if (record) collectAndOpenDiscovery(record as EvidenceRecord)
     } else if (interaction.type === 'inspect') {

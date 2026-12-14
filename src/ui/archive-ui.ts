@@ -61,6 +61,7 @@ export type ArchiveUiState = {
   world?: 'archive' | 'land' | 'economy' | 'kingdom'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
+  nearbyDeposit?: { id: string; label: string }
   nearbyStatue?: { id: string; title: string }
   nearbyGateway?: string
   nearbyActivity?: WorldHudState['nearbyActivity']
@@ -351,7 +352,9 @@ export class ArchiveUi {
     }
 
     const archiveComplete = world === 'archive' && state.total > 0 && state.progress >= state.total
-    const promptKey = state.nearby
+    const promptKey = state.nearbyDeposit
+      ? `deposit:${state.nearbyDeposit.id}`
+      : state.nearby
       ? `ev:${state.nearby.id}`
       : state.nearbyStatue
         ? `st:${state.nearbyStatue.id}`
@@ -362,8 +365,10 @@ export class ArchiveUi {
             : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
-      this.promptEl.classList.toggle('is-visible', Boolean(state.nearby || state.nearbyStatue || state.nearbyActivity || state.nearbyGateway))
-      if (state.nearby) {
+      this.promptEl.classList.toggle('is-visible', Boolean(state.nearbyDeposit || state.nearby || state.nearbyStatue || state.nearbyActivity || state.nearbyGateway))
+      if (state.nearbyDeposit) {
+        this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>أودع <b>${this.escape(state.nearbyDeposit.label)}</b> في موضعها</span>`
+      } else if (state.nearby) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>فحص <b>${this.escape(state.nearby.title)}</b></span>`
       } else if (state.nearbyStatue) {
         const labelPrefix = world === 'archive' ? 'تمثال ' : ''
@@ -742,6 +747,18 @@ export class ArchiveUi {
     this.setInert(this.confirmModal, true)
   }
 
+  showGameOver(): void {
+    this.closeInspection()
+    this.closeNotebook()
+    this.inspectionOpen = false
+    this.root.querySelector('.game-over-screen')?.remove()
+    const screen = document.createElement('section')
+    screen.className = 'game-over-screen'
+    screen.setAttribute('role', 'status')
+    screen.innerHTML = '<div class="game-over-card"><div class="game-over-kicker">THE MISSING RECORD</div><h1>GAME OVER</h1><p dir="rtl">تهانينا أيها المستكشف. لقد أكملت THE MISSING RECORD.</p></div>'
+    this.root.append(screen)
+  }
+
   showRestorationBanner(message: string): void {
     const el = this.root.querySelector<HTMLElement>('.restoration-banner')
     if (!el) return
@@ -913,6 +930,7 @@ export class ArchiveUi {
       world,
       objective: state.objective ?? '',
       nearby: nearbyInteractable ? undefined : state.nearbyEvidence,
+      nearbyDeposit: state.nearbyDeposit,
       nearbyStatue: nearbyInteractable,
       nearbyGateway: state.nearbyGateway,
       nearbyActivity: state.nearbyActivity,

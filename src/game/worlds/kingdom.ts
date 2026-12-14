@@ -45,6 +45,7 @@ const DEFAULT_STATE: KingdomProgressState = {
   pharaohBriefed: false,
   officeInspected: false,
   unfinishedRecordCollected: false,
+  palettePieceCollected: false,
   pharaohReported: false,
   grainStoreVisited: false,
   grainRecordInspected: false,
@@ -61,6 +62,33 @@ const DEFAULT_STATE: KingdomProgressState = {
   textilePasses: 0,
   clothCompleted: false,
   workerReported: false,
+}
+
+export const KINGDOM_PALETTE_EVIDENCE: WorldEvidenceRecord = {
+  id: 'kingdom-palette-piece',
+  title: 'قطعة صلاية نعرمر المادية',
+  location: 'مكتب الحاكم الإقليمي · صندوق الشواهد',
+  description: 'قطعة حجرية منفصلة محفوظة في صندوق الشواهد، وليست السجل الإداري الذي عُثر عليه في المكتب.',
+  clue: 'الشاهد المادي المطلوب لإعادة بناء آلية الأرشيف.',
+  fictionalNote: 'قطعة التحقيق جزء من سيناريو اللعبة؛ صلاية نعرمر الأثرية الحقيقية معروضة في الأرشيف.',
+  position: new THREE.Vector3(16.5, 0.8, -1.0),
+  discovery: {
+    explanation: 'هذه قطعة مادية منفصلة عن السجل الإداري. لا تثبتها خانة السجل ولا تُستبدل بها.',
+    terms: [{ term: 'الشاهد المادي', definition: 'جسم أثري منفصل يمكن لمسه وحفظه وإيداعه.' }],
+    significance: 'تصل القطعة المادية بين مهام المملكة وآلية الأرشيف المركزية.',
+    reference: 'قطعة التحقيق متخيّلة داخل اللعبة.',
+    fictionalNote: 'لا تخلط بين قطعة الشاهد المادية والسجل الإداري غير المكتمل.',
+  },
+  archive: {
+    intro: 'قطعة صخرية صغيرة من صندوق الشواهد.',
+    sections: [{ heading: 'تمييز الشاهد', body: 'القطعة المادية ليست السجل الإداري، ولذلك تُحفظ في حالة تقدم مستقلة.' }],
+    terms: [{ term: 'صلاية نعرمر', definition: 'لوحة أثرية مصرية معروفة؛ أما هذه القطعة فشاهد قصصي داخل اللعبة.' }],
+    significance: 'تثبت أن المفقود المادي يحتاج إلى دليل مادي مستقل.',
+    reference: 'مادة اللعبة مستوحاة من الدرس المدرسي.',
+    textbookFacts: 'تظهر صلاية نعرمر في سياق توحيد مصر المبكر.',
+    textbookLimitation: 'هذه القطعة المحددة ليست أثرًا تاريخيًا حقيقيًا.',
+    fictionalElements: 'صندوق الشواهد ومسار الإيداع جزء من السيناريو.',
+  },
 }
 
 export const KINGDOM_EVIDENCE: WorldEvidenceRecord = {
@@ -131,6 +159,7 @@ export class KingdomWorld implements PlayableWorld {
   private returnGlow!: THREE.MeshStandardMaterial
   private returnBarrier!: THREE.Mesh
   private officeScrollProp!: THREE.Object3D
+  private palettePieceProp!: THREE.Group
   private granaryBins: THREE.Mesh[] = []
   private granaryLedger!: THREE.Mesh
   private brickWorkshopVisuals!: ReturnType<typeof buildBrickWorkshop>
@@ -143,6 +172,7 @@ export class KingdomWorld implements PlayableWorld {
     worker: new THREE.Vector3(KINGDOM_NPC_COORDS.worker.x, 0, KINGDOM_NPC_COORDS.worker.z),
   }
   private readonly office = new THREE.Vector3(KINGDOM_STATION_COORDS.office.x, 0, KINGDOM_STATION_COORDS.office.z)
+  private readonly palacePalettePiece = new THREE.Vector3(16.5, 0, -1.0)
   private readonly grainStore = new THREE.Vector3(KINGDOM_STATION_COORDS.grainStore.x, 0, KINGDOM_STATION_COORDS.grainStore.z)
   private readonly brickStation = new THREE.Vector3(KINGDOM_STATION_COORDS.brickStation.x, 0, KINGDOM_STATION_COORDS.brickStation.z)
   private readonly loomStation = new THREE.Vector3(KINGDOM_STATION_COORDS.loomStation.x, 0, KINGDOM_STATION_COORDS.loomStation.z)
@@ -253,7 +283,9 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   getEvidence(id: string): WorldEvidenceRecord | undefined {
-    return id === KINGDOM_EVIDENCE.id ? KINGDOM_EVIDENCE : undefined
+    if (id === KINGDOM_EVIDENCE.id) return KINGDOM_EVIDENCE
+    if (id === KINGDOM_PALETTE_EVIDENCE.id) return KINGDOM_PALETTE_EVIDENCE
+    return undefined
   }
 
   isEvidenceCollected(id: string): boolean {
@@ -261,9 +293,10 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   collectEvidence(id: string): boolean {
-    if (id !== KINGDOM_EVIDENCE.id || this.collected.has(id) || !this.state.officeInspected) return false
+    if ((id !== KINGDOM_EVIDENCE.id && id !== KINGDOM_PALETTE_EVIDENCE.id) || this.collected.has(id) || !this.state.officeInspected) return false
     this.collected.add(id)
-    this.state.unfinishedRecordCollected = true
+    if (id === KINGDOM_EVIDENCE.id) this.state.unfinishedRecordCollected = true
+    else this.state.palettePieceCollected = true
     this.applyVisualState()
     this.emitProgress()
     return true
@@ -409,6 +442,9 @@ export class KingdomWorld implements PlayableWorld {
   consumeInteraction(): WorldInteraction | undefined {
     if (this.inputLocked || (!this.input.consume('interact') && !this.input.consume('dash'))) return undefined
     const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
+    if (this.state.officeInspected && this.state.unfinishedRecordCollected && !this.state.palettePieceCollected && this.near(this.palacePalettePiece)) {
+      return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
+    }
     if (!next) {
       if (this.nearReturn()) {
         this.returnOpen = true
@@ -604,9 +640,10 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private getNearbyEvidence(): WorldEvidenceRecord | undefined {
-    return this.state.officeInspected && !this.collected.has(KINGDOM_EVIDENCE.id) && this.near(this.office)
-      ? KINGDOM_EVIDENCE
-      : undefined
+    if (!this.state.officeInspected) return undefined
+    if (!this.collected.has(KINGDOM_EVIDENCE.id) && this.near(this.office)) return KINGDOM_EVIDENCE
+    if (this.state.unfinishedRecordCollected && !this.collected.has(KINGDOM_PALETTE_EVIDENCE.id) && this.near(this.palacePalettePiece)) return KINGDOM_PALETTE_EVIDENCE
+    return undefined
   }
 
   private getNearbyNpcPrompt(next: KingdomMissionId | undefined) {
@@ -723,6 +760,14 @@ export class KingdomWorld implements PlayableWorld {
     const officeBuild = buildGovernorOffice(this.visualRes, this.colliders, this.office.x, this.office.z)
     this.officeScrollProp = officeBuild.scrollProp
     this.addShadowed(officeBuild.group)
+    this.palettePieceProp = new THREE.Group()
+    this.palettePieceProp.name = 'Physical Narmer Palette piece in evidence chest'
+    this.palettePieceProp.position.set(16.5, 0.82, -1.0)
+    const palettePiece = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.52), this.visualRes.mats.mudbrickRaw)
+    palettePiece.rotation.y = -0.18
+    palettePiece.castShadow = true
+    this.palettePieceProp.add(palettePiece)
+    this.scene.add(this.palettePieceProp)
 
     // State Granary (3 domed silos around (5, -13))
     const granaryBuild = buildStateGranary(this.visualRes, this.colliders, this.grainStore.x, this.grainStore.z)
@@ -909,6 +954,9 @@ export class KingdomWorld implements PlayableWorld {
 
     if (this.officeScrollProp) {
       this.officeScrollProp.visible = !this.collected.has(KINGDOM_EVIDENCE.id)
+    }
+    if (this.palettePieceProp) {
+      this.palettePieceProp.visible = !this.state.palettePieceCollected
     }
 
     const grainRing = this.stationRings.get('grain-station-marker')
