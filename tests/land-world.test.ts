@@ -41,21 +41,75 @@ function createLandHarness() {
 }
 
 describe('LAND World architecture, educational fidelity & progression', () => {
-  it('constructs the Small Aten Temple with all 106 instanced offering tables and Northern Annex', () => {
+  it('constructs the Small Aten Temple with all 106 instanced offering tables (53+53), Horned Offering Altar, and preserved ritual vessels', () => {
     const { land } = createLandHarness()
     let instancedTables = 0
+    let instancedTops = 0
+    let northCount = 0
+    let southCount = 0
+    const tableCoords: Array<[number, number]> = []
+    let hornedAltarFound = false
+    const vesselPositions: Array<[number, number, number]> = []
+    const mat4 = new THREE.Matrix4()
+    const posVec = new THREE.Vector3()
+
     land.scene.traverse(obj => {
+      if (obj.name === 'Traditional Courtyard Horned Offering Altar') {
+        hornedAltarFound = true
+        expect(obj.children.length).toBeGreaterThanOrEqual(4)
+      }
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const inst = obj as THREE.InstancedMesh
         if (inst.name === 'Aten Temple 106 Offering Tables') {
           instancedTables = inst.count
+          for (let i = 0; i < inst.count; i += 1) {
+            inst.getMatrixAt(i, mat4)
+            posVec.setFromMatrixPosition(mat4)
+            tableCoords.push([posVec.x, posVec.z])
+            if (posVec.z < -23) northCount += 1
+            else if (posVec.z > -23) southCount += 1
+          }
+        } else if (inst.name === 'Aten Temple Offering Table Surfaces') {
+          instancedTops = inst.count
         }
+      } else if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry instanceof THREE.LatheGeometry) {
+        const wp = new THREE.Vector3()
+        obj.getWorldPosition(wp)
+        vesselPositions.push([wp.x, wp.y, wp.z])
       }
     })
     expect(instancedTables).toBe(106)
+    expect(instancedTops).toBe(106)
+    expect(northCount).toBe(53)
+    expect(southCount).toBe(53)
+    expect(hornedAltarFound).toBe(true)
+
+    // Verify all 106 offering tables maintain minimum clear spacing and never overlap each other
+    for (let i = 0; i < tableCoords.length; i += 1) {
+      for (let j = i + 1; j < tableCoords.length; j += 1) {
+        const dist = Math.hypot(tableCoords[i][0] - tableCoords[j][0], tableCoords[i][1] - tableCoords[j][1])
+        expect(dist).toBeGreaterThanOrEqual(1.17)
+      }
+    }
+
+    // Verify player can walk freely along central Aten aisle and approach the Horned Offering Altar
+    const ctx = land.getCollisionContext()
+    for (const ax of [32, 39.5, 46]) {
+      const aislePos = new THREE.Vector3(ax, 0.65, -23)
+      resolveCircleBoxCollisions(aislePos, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0.65)
+      expect(aislePos.x).toBeCloseTo(ax, 2)
+      expect(aislePos.z).toBeCloseTo(-23, 2)
+    }
+
+    // Verify existing jars/vessels remain in place (courtyard altar jar, 2 Aten platform jars, sanctuary jar, 4 annex jars = 8)
+    expect(vesselPositions.some(([x, y, z]) => Math.hypot(x + 3.2, z + 15.0) < 0.05 && Math.abs(y - 1.32) < 0.05)).toBe(true)
+    expect(vesselPositions.some(([x, y, z]) => Math.hypot(x - 40.1, z + 23.45) < 0.05 && Math.abs(y - 1.03) < 0.05)).toBe(true)
+    expect(vesselPositions.some(([x, y, z]) => Math.hypot(x - 40.1, z + 22.55) < 0.05 && Math.abs(y - 1.03) < 0.05)).toBe(true)
+    expect(vesselPositions.some(([x, y, z]) => Math.hypot(x - 73.5, z + 23.0) < 0.05 && Math.abs(y - 0.9) < 0.05)).toBe(true)
+    const annexJars = vesselPositions.filter(([x, , z]) => x > 65 && x < 82 && z < -42 && z > -45)
+    expect(annexJars).toHaveLength(4)
 
     // Verify player can walk inside Northern Annex (x: 65..82, z: -45..-36) through gateway without blockage
-    const ctx = land.getCollisionContext()
     const pos = new THREE.Vector3(73, 0, -37.2)
     resolveCircleBoxCollisions(pos, 0.36, ctx.colliders, ctx.bounds, 0)
     expect(pos.z).toBeCloseTo(-37.2, 2)
@@ -341,4 +395,90 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(archive.isMissingRecordRestored).toBe(true)
     vi.unstubAllGlobals()
   })
+
+  it('aligns walkable floor regions across LAND, opens Return Gateway on papyrus collection for walk-through, and removes mismatched Menkaure cap', () => {
+    const { land, controller } = createLandHarness()
+    const ctx = land.getCollisionContext()
+    const getY = ctx.getFloorHeight!
+
+    // 1. Floor heights across Return Entrance, Temples, Aten Court/Platform, Judgment Hall & Exit, Field of Reeds
+    expect(getY(0, 14, 0)).toBeCloseTo(0, 2)
+    expect(getY(0, 21, 0)).toBeCloseTo(0, 2)
+    expect(getY(0, -15, 0.2)).toBeCloseTo(0.2, 2)
+    expect(getY(0, -3.45, 0.1)).toBeCloseTo(0.1, 2)
+    expect(getY(32, -23, 0.0)).toBeCloseTo(0.1, 2)
+    expect(getY(73.5, -40, 0.0)).toBeCloseTo(0.1, 2)
+    expect(getY(34.1, -23, 0.1)).toBeCloseTo(0.375, 2) // Aten west ramp beats 0.10 court priority
+    expect(getY(39.5, -23, 0.1)).toBeCloseTo(0.65, 2)  // Aten raised platform beats 0.10 court priority
+    expect(getY(0, -188.9, 0.1)).toBeCloseTo(0.125, 2)
+    expect(getY(0, -208, 0.25)).toBeCloseTo(0.25, 2)
+    expect(getY(0, -227.25, 0.2)).toBeCloseTo(0.225, 2)
+    expect(getY(0, -232.3, 0.2)).toBeCloseTo(0.2, 2)   // Judgment North Exit walkway
+    expect(getY(0, -240.7, 0.2)).toBeCloseTo(0.23, 2)  // Field of Reeds entry threshold
+    expect(getY(0, -268.5, 0.26)).toBeCloseTo(0.46, 2) // Bridge deck beats water priority
+
+    // 2. Return Gateway stays closed before papyrus, opens visibly and clears collider on collection, and supports direct walk-through
+    const returnCollider = ctx.colliders.find(c => c.x === 0 && c.z === 21)!
+    const doorLeft = land.scene.getObjectByName('ReturnGatewayDoorLeft') as THREE.Mesh
+    const doorRight = land.scene.getObjectByName('ReturnGatewayDoorRight') as THREE.Mesh
+    expect(returnCollider.active).toBe(true)
+    expect(doorLeft.position.x).toBeCloseTo(-0.98, 2)
+    expect(doorRight.position.x).toBeCloseTo(0.98, 2)
+
+    // Walk into closed gateway before papyrus -> blocked and does NOT trigger return-to-archive
+    controller.player.position.set(0, 0, 21.1)
+    expect(land.consumeInteraction()).toBeUndefined()
+
+    // Collect Missing Papyrus -> gateway animates open & clears doorway collider
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    for (let i = 0; i < 20; i += 1) land.step(0.05)
+    expect(returnCollider.active).toBe(false)
+    expect(doorLeft.position.x).toBeLessThanOrEqual(-2.7)
+    expect(doorRight.position.x).toBeGreaterThanOrEqual(2.7)
+
+    // Walking straight through the open gateway triggers return-to-archive without pressing E
+    controller.player.position.set(0, 0, 21.1)
+    expect(land.consumeInteraction()).toEqual({ type: 'return-to-archive' })
+
+    // 3. Menkaure pyramid around (-18, 0, -172) has no mismatched apex cone cap
+    const apexConesNearMenkaure: THREE.Mesh[] = []
+    land.scene.traverse(obj => {
+      if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry instanceof THREE.ConeGeometry) {
+        const wp = new THREE.Vector3()
+        obj.getWorldPosition(wp)
+        if (Math.hypot(wp.x + 18, wp.z + 172) < 2 && wp.y > 10) {
+          apexConesNearMenkaure.push(obj as THREE.Mesh)
+        }
+      }
+    })
+    expect(apexConesNearMenkaure).toHaveLength(0)
+
+    land.dispose()
+  })
+
+  it('publishes accurate LAND top-down map state and clears discoveries without reverting judgment or completion', () => {
+    const { land, controller } = createLandHarness()
+    controller.player.position.set(0, 0, -208)
+    const mapInitial = land.getHudState().map
+    expect(mapInitial).toBeDefined()
+    expect(mapInitial!.x).toBeCloseTo(0.442, 2)
+    expect(mapInitial!.z).toBeCloseTo(0.33, 2)
+    expect(mapInitial!.evidencePins?.map(p => p.id)).toEqual([...LAND_CLUE_IDS, LAND_EVIDENCE_ID])
+
+    land.applyJudgmentResult(true)
+    land.collectEvidence(LAND_CLUE_IDS[0])
+    land.collectEvidence(LAND_EVIDENCE_ID)
+    expect(land.getHudState().map?.evidencePins?.find(p => p.id === LAND_EVIDENCE_ID)?.collected).toBe(true)
+
+    land.clearDiscoveries()
+    expect(land.getHudState().collected).toEqual([])
+    expect(land.getHudState().clues).toEqual([])
+    expect(land.getHudState().judgmentPassed).toBe(true)
+    expect(land.getHudState().missionComplete).toBe(true)
+    expect(land.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(false)
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+
+    land.dispose()
+  })
 })
+

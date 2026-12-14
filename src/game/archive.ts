@@ -81,6 +81,7 @@ import { EXPLORER_LOCAL_FORWARD_OFFSET } from './archive/types'
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
   initialRecordRestored?: boolean
+  initialLandUnlocked?: boolean
   initialEconomyUnlocked?: boolean
   onCharacterStatus?: (status: string) => void
   onAudioEvent?: (event: 'jump' | 'land') => void
@@ -132,6 +133,7 @@ export class ArchiveScene {
   private landGatewayCollider?: BoxCollider
   private landGatewayLeftDoor?: THREE.Group
   private landGatewayRightDoor?: THREE.Group
+  private landGatewayUnlocked = false
   private landGatewayOpening = false
   private landGatewayProgress = 0
   private landPortalTriggered = false
@@ -338,7 +340,8 @@ export class ArchiveScene {
     this.buildFutureGateways()
     this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
     if (this.economyGatewayUnlocked) this.openEconomyGateway()
-    if (this.progressComplete) this.openLandGateway()
+    this.landGatewayUnlocked = options.initialLandUnlocked === true || this.progressComplete
+    if (this.landGatewayUnlocked) this.openLandGateway()
     this.buildTorches()
 
     this.controller.setPose(new THREE.Vector3(0, 0, 11.2), Math.PI)
@@ -357,6 +360,7 @@ export class ArchiveScene {
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
+  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked || this.progressComplete }
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
 
@@ -499,8 +503,18 @@ export class ArchiveScene {
     this.collected.add(id)
     const marker = this.evidenceMarkers.get(id)
     if (marker) marker.visible = false
-    if (this.progressComplete) this.openLandGateway()
+    if (this.progressComplete) {
+      this.landGatewayUnlocked = true
+      this.openLandGateway()
+    }
     return true
+  }
+
+  clearDiscoveries(): void {
+    this.collected.clear()
+    for (const [, marker] of this.evidenceMarkers) {
+      marker.visible = true
+    }
   }
 
   resetProgress(): void {
@@ -508,6 +522,7 @@ export class ArchiveScene {
     for (const [, marker] of this.evidenceMarkers) {
       marker.visible = true
     }
+    this.landGatewayUnlocked = false
     this.resetLandGateway()
     this.setEconomyGatewayUnlocked(false)
     this.recordRestored = false
@@ -519,7 +534,7 @@ export class ArchiveScene {
   }
 
   isLandPortalTraversable(): boolean {
-    return this.progressComplete && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+    return (this.progressComplete || this.landGatewayUnlocked) && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
   }
 
   private isInsideLandPortalThreshold(): boolean {
@@ -603,7 +618,7 @@ export class ArchiveScene {
   }
 
   openLandGateway(): void {
-    if (!this.progressComplete || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
+    if (!(this.progressComplete || this.landGatewayUnlocked) || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
     if (this.landGatewayOpening || this.landGatewayCollider.active === false) return
     this.landGatewayOpening = true
   }

@@ -40,6 +40,7 @@ function createFixture(options: {
   const archiveScene = new THREE.Scene()
   const collectedArchive = new Set<string>()
   let economyUnlocked = false
+  let landUnlocked = false
   const archiveStep = vi.fn()
   const archiveAnimationUpdate = vi.fn()
   let inputLocked = false
@@ -47,6 +48,7 @@ function createFixture(options: {
     scene: archiveScene,
     getController: () => controller,
     get progressComplete() { return collectedArchive.size === EVIDENCE.length },
+    get landGatewayIsOpen() { return landUnlocked || collectedArchive.size === EVIDENCE.length },
     get collectedIds() { return [...collectedArchive] },
     get economyGatewayIsOpen() { return economyUnlocked },
     step: archiveStep,
@@ -59,9 +61,11 @@ function createFixture(options: {
     collectEvidence: (id: string) => {
       if (!EVIDENCE.some(record => record.id === id) || collectedArchive.has(id)) return false
       collectedArchive.add(id)
+      if (collectedArchive.size === EVIDENCE.length) landUnlocked = true
       return true
     },
-    resetProgress: () => { collectedArchive.clear() },
+    clearDiscoveries: () => { collectedArchive.clear() },
+    resetProgress: () => { collectedArchive.clear(); landUnlocked = false },
     setEconomyGatewayUnlocked: (unlocked: boolean) => { economyUnlocked = unlocked },
     setInputLocked: (locked: boolean) => { inputLocked = locked },
     refreshQualitySettings: vi.fn(),
@@ -341,5 +345,74 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.controller.player.parent).not.toBeNull()
     expect(fixture.inputLocked).toBe(false)
     expect(fixture.manager.isTransitioning).toBe(false)
+  })
+
+  it('supports immediate early return from LAND and ECONOMY while saving and resuming player poses', async () => {
+    const fixture = createFixture()
+    await enterLand(fixture)
+    fixture.controller.player.position.set(12, 0.2, -40)
+    fixture.controller.setYaw(0.95)
+
+    const landReturn = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await landReturn
+    expect(fixture.manager.activeWorldId).toBe('archive')
+
+    await enterLand(fixture)
+    expect(fixture.controller.player.position.x).toBeCloseTo(12, 2)
+    expect(fixture.controller.player.position.z).toBeCloseTo(-40, 2)
+    expect(fixture.controller.playerYaw).toBeCloseTo(0.95, 2)
+
+    const secondReturn = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await secondReturn
+
+    await enterEconomy(fixture)
+    fixture.controller.player.position.set(-14, 0, 5)
+    fixture.controller.setYaw(2.1)
+    const ecoReturn = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await ecoReturn
+    expect(fixture.manager.activeWorldId).toBe('archive')
+
+    await enterEconomy(fixture)
+    expect(fixture.controller.player.position.x).toBeCloseTo(-14, 2)
+    expect(fixture.controller.player.position.z).toBeCloseTo(5, 2)
+    expect(fixture.controller.playerYaw).toBeCloseTo(2.1, 2)
+  })
+
+  it('clears discoveries per category independently without resetting activities, judgment, or world unlocks', async () => {
+    const fixture = createFixture({
+      initialLandCollected: [LAND_EVIDENCE_ID],
+      initialEconomyCollected: ['economy-broken-seal'],
+      initialEconomyActivities: ['scribe-briefing', 'irrigation'],
+    })
+    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+    ;(fixture.archive as unknown as { setEconomyGatewayUnlocked: (unlocked: boolean) => void }).setEconomyGatewayUnlocked(true)
+
+    expect(fixture.manager.clearCategoryDiscoveries('archive')).toBe(true)
+    expect(fixture.archive.collectedIds).toEqual([])
+    expect(fixture.archive.landGatewayIsOpen).toBe(true)
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([LAND_EVIDENCE_ID, 'economy-broken-seal'])
+
+    await enterLand(fixture)
+    const land = (fixture.manager as unknown as { land: LandWorld }).land
+    land.applyJudgmentResult(true)
+    expect(fixture.manager.clearCategoryDiscoveries('land')).toBe(true)
+    expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(false)
+    expect(land.getHudState().judgmentPassed).toBe(true)
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(true)
+
+    const landExit = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await landExit
+
+    await enterEconomy(fixture)
+    expect(fixture.manager.clearCategoryDiscoveries('economy')).toBe(true)
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(false)
+    const economy = (fixture.manager as unknown as { economy: { isActivityComplete(id: EconomyActivityId): boolean } }).economy
+    expect(economy.isActivityComplete('scribe-briefing')).toBe(true)
+    expect(economy.isActivityComplete('irrigation')).toBe(true)
+    expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
   })
 })
