@@ -5,6 +5,7 @@ import type { CameraMode, EvidenceRecord } from '../archive/types'
 import type { BoxCollider } from '../archive/types'
 import type { EconomyActivityId } from './economy-types'
 import type { KingdomMissionId } from './kingdom-types'
+import type { FinalObjectId } from './archive-sequence'
 
 export type WorldId = 'archive' | 'land' | 'economy' | 'kingdom'
 
@@ -37,6 +38,7 @@ export type WorldCollisionContext = {
 
 export type WorldInteraction =
   | { type: 'evidence'; evidenceId: string }
+  | { type: 'deposit-final-object'; objectId: FinalObjectId }
   | { type: 'inspect'; title: string; subtitle: string; location: string; fact: string; reference: string; note?: string }
   | { type: 'judgment' }
   | { type: 'enter-world'; worldId: 'land' | 'economy' | 'kingdom' }
@@ -51,6 +53,7 @@ export type WorldHudState = {
   identity: string
   objective?: string
   nearbyEvidence?: WorldEvidenceRecord
+  nearbyDeposit?: { id: FinalObjectId; label: string }
   nearbyInspectable?: { id: string; title: string; actionLabel?: string }
   nearbyGateway?: string
   landPortalOpen?: boolean
