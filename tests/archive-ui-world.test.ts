@@ -192,7 +192,7 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('[data-category-count="archive"]').textContent).toBe('1 / 3')
     expect(root.querySelector('[data-category-count="land"]').textContent).toBe('1 / 4')
     expect(root.querySelector('[data-category-count="economy"]').textContent).toBe('1 / 5')
-    expect(root.querySelector('[data-category-count="kingdom"]').textContent).toBe('0 / 0')
+    expect(root.querySelector('[data-category-count="kingdom"]').textContent).toBe('0 / 1')
 
     root.dispatchClick('clear-category', { category: 'land' })
     expect(ui.isConfirmOpen).toBe(true)

@@ -2,9 +2,9 @@ import { EVIDENCE, type CameraMode, type EvidenceRecord, type EvidenceTerm, type
 import type { Quality } from '../engine/save'
 import { JUDGMENT_CHALLENGE, type JudgmentFocus } from '../game/worlds/land/types'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
-import type { KingdomMissionId } from '../game/worlds/kingdom-types'
 import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
 import { KINGDOM_EVIDENCE } from '../game/worlds/kingdom'
+import type { KingdomMissionId } from '../game/worlds/kingdom-types'
 import { LAND_EVIDENCE, LAND_CLUES } from '../game/worlds/land'
 import type { DiscoveryCategory } from '../game/worlds/world-manager'
 
@@ -49,7 +49,7 @@ export type ArchiveUiActions = {
 }
 
 export type ArchiveUiState = {
-  world?: 'archive' | 'land' | 'economy'
+  world?: 'archive' | 'land' | 'economy' | 'kingdom'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
   nearbyStatue?: { id: string; title: string }
@@ -57,6 +57,7 @@ export type ArchiveUiState = {
   nearbyActivity?: WorldHudState['nearbyActivity']
   landPortalOpen?: boolean
   economyPortalOpen?: boolean
+  kingdomPortalOpen?: boolean
   zone?: string
   progress: number
   total: number
@@ -120,7 +121,7 @@ export class ArchiveUi {
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
-  private activeWorld: 'archive' | 'land' | 'economy' = 'archive'
+  private activeWorld: 'archive' | 'land' | 'economy' | 'kingdom' = 'archive'
   private economyBriefingAccept?: () => void
   private bannerTimer = 0
 
@@ -225,7 +226,9 @@ export class ArchiveUi {
       ? `قرائن الأرض الموثقة <span dir="ltr">${progress} / ${total}</span>`
       : world === 'economy'
         ? `أنشطة الاقتصاد الموثقة <span dir="ltr">${progress} / ${total}</span>`
-        : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
+        : world === 'kingdom'
+          ? `مهام الطبقات الاجتماعية <span dir="ltr">${progress} / ${total}</span>`
+          : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
@@ -242,6 +245,8 @@ export class ArchiveUi {
       ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
       : world === 'economy'
         ? '<span class="prompt-muted">تابع أنشطة الاقتصاد بين الحقول والسوق والمخزن</span>'
+        : world === 'kingdom'
+          ? '<span class="prompt-muted">استكشف المملكة وتعلّم أدوار الطبقات الاجتماعية</span>'
         : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
   }
 
@@ -254,6 +259,9 @@ export class ArchiveUi {
     } else if (world === 'economy') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الاقتصاد'
       this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الحقول · السوق · النيل</span>'
+    } else if (world === 'kingdom') {
+      this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة المملكة'
+      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الطبقات الاجتماعية · القرية</span>'
     } else {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرشيف'
       this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>وجهات مختومة</span>'
@@ -329,8 +337,8 @@ export class ArchiveUi {
         ? `st:${state.nearbyStatue.id}`
         : state.nearbyActivity
           ? `act:${state.nearbyActivity.id}:${state.nearbyActivity.label}`
-          : state.nearbyGateway
-            ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? (state.landPortalOpen !== false ? 'open' : 'opening') : state.nearbyGateway === 'الاقتصاد' ? (state.economyPortalOpen ? 'open' : 'sealed') : 'sealed'}`
+            : state.nearbyGateway
+              ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? (state.landPortalOpen !== false ? 'open' : 'opening') : state.nearbyGateway === 'الاقتصاد' ? (state.economyPortalOpen ? 'open' : 'sealed') : state.nearbyGateway === 'المملكة' ? (state.kingdomPortalOpen ? 'open' : 'sealed') : 'sealed'}`
             : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
@@ -349,8 +357,10 @@ export class ArchiveUi {
             ? state.landPortalOpen !== false
               ? `<span class="prompt-portal">بوابة الأرض مفتوحة — <b>اعبر البوابة للدخول إلى الأرض</b></span>`
               : `<span class="prompt-muted">تُفتح بوابة <b>الأرض</b> وتتوهج البوابة — استعد للعبور</span>`
-            : state.nearbyGateway === 'الاقتصاد' && state.economyPortalOpen
+              : state.nearbyGateway === 'الاقتصاد' && state.economyPortalOpen
               ? `<span class="prompt-portal">بوابة الاقتصاد مفتوحة — <b>اعبر البوابة للدخول إلى الاقتصاد</b></span>`
+              : state.nearbyGateway === 'المملكة' && state.kingdomPortalOpen
+                ? `<span class="prompt-portal">بوابة المملكة مفتوحة — <b>اعبر البوابة للدخول إلى المملكة</b></span>`
               : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
         this.promptEl.innerHTML = world === 'land'
@@ -384,7 +394,6 @@ export class ArchiveUi {
     const landItems = [LAND_EVIDENCE, ...LAND_CLUES]
     const landCount = landItems.filter(r => collected.includes(r.id)).length
     const economyCount = ECONOMY_EVIDENCE.filter(r => collected.includes(r.id)).length
-    const kingdomCount = collected.includes(KINGDOM_EVIDENCE.id) ? 1 : 0
     const setCount = (category: DiscoveryCategory, count: number, total: number) => {
       const el = this.root.querySelector<HTMLElement>(`[data-category-count="${category}"]`)
       if (el) el.textContent = `${count} / ${total}`
@@ -392,7 +401,7 @@ export class ArchiveUi {
     setCount('archive', archiveCount, EVIDENCE.length)
     setCount('land', landCount, landItems.length)
     setCount('economy', economyCount, ECONOMY_EVIDENCE.length)
-    setCount('kingdom', kingdomCount, kingdomCount ? 1 : 0)
+    setCount('kingdom', Number(collected.includes(KINGDOM_EVIDENCE.id)), 1)
   }
 
   setLandNotebookEntries(entries: WorldEvidenceRecord[]): void {
@@ -430,6 +439,8 @@ export class ArchiveUi {
       ? 'تم الحفظ تلقائيًا في سجل الأرض'
       : world === 'economy'
         ? 'تم الحفظ تلقائيًا في سجل الاقتصاد'
+        : world === 'kingdom'
+          ? 'تم الحفظ تلقائيًا في سجل المملكة'
         : 'تم الحفظ تلقائيًا في الأرشيف'
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
@@ -473,14 +484,33 @@ export class ArchiveUi {
 
   showKingdomDialogue(missionId: KingdomMissionId, speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker', stage: 'briefing' | 'progress' | 'complete'): void {
     const names = { pharaoh: 'الفرعون', vizier: 'الوزير', craftsman: 'الحرفي الماهر', worker: 'العامل الصناعي' } as const
-    const classes = { pharaoh: 'الطبقة الأولى: الفرعون وأسرته.', vizier: 'الطبقة الثانية: الوزير والحكام الإقليميون والكهنة.', craftsman: 'الطبقة الثالثة: موظفو الحكومة والفنانون والحرفيون المهرة.', worker: 'الطبقة الرابعة: العمال الزراعيون والصناعيون والرعاة وعمال المناجم.' } as const
-    const titles: Record<KingdomMissionId, string> = { 'pharaoh-governor': 'الحاكم المهمل', 'vizier-grain': 'مخازن الغلال', 'craftsman-bricks': 'الطوب اللبن', 'worker-textiles': 'صناعة النسيج' }
-    const text = stage === 'briefing' ? `${classes[speaker]}\n\nتابع المهمة التعليمية الخيالية المرتبطة بدور هذه الطبقة.` : stage === 'complete' ? 'أحسنت. اكتملت المهمة التعليمية، وسُجل تقدمك تلقائيًا.' : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة.'
+    const classes = {
+      pharaoh: 'الطبقة الأولى: الفرعون وأسرته. تمثل هذه الطبقة قمة المجتمع والسلطة الملكية في الدرس.',
+      vizier: 'الطبقة الثانية: الوزير والحكام الإقليميون والكهنة. تشمل مسؤولياتها الإدارة المركزية وإدارة شؤون الدولة.',
+      craftsman: 'الطبقة الثالثة: موظفو الحكومة والفنانون والحرفيون المهرة. تسهم هذه الفئات في الإدارة والفنون وصناعة الأدوات والمباني.',
+      worker: 'الطبقة الرابعة: العمال الزراعيون والصناعيون والرعاة وعمال المناجم. تقوم هذه الفئات بأعمال الإنتاج والصناعة والرعي والتعدين.',
+    } as const
+    const missionText: Record<KingdomMissionId, string> = {
+      'pharaoh-governor': 'مهمتك الخيالية: تحقّق من إهمال حاكم إقليمي، اعثر على سجل إداري غير مكتمل، ثم عد إليّ. هذا السيناريو مبني على فكرة ضعف السلطة المركزية، وليس واقعة تاريخية محددة.',
+      'vizier-grain': 'مهمتك الخيالية: افحص مخازن الغلال وسجلاتها، قارن الكمية المسجلة بالمخزنة، ثم صحح السجلات وأبلغني.',
+      'craftsman-bricks': 'مهمتك الخيالية: اخلط طين النيل بالقش، اضغط ثلاث لبنات، ثم استخدمها لإصلاح جزء من البيت.',
+      'worker-textiles': 'مهمتك الخيالية: جهّز النول ومرر خيط الكتان ثلاث مرات حتى تكتمل قطعة القماش.',
+    }
+    const stageText = stage === 'briefing' ? `${classes[speaker]}\n\n${missionText[missionId]}` : stage === 'complete' ? 'أحسنت. اكتملت المهمة التعليمية، وسُجل تقدمك تلقائيًا.' : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة. هذا نشاط تعليمي خيالي مستوحى من أدوار الطبقات الاجتماعية.'
     if (this.settingsOpen) this.closeSettings()
-    this.inspectionOpen = true; this.setInert(this.inspection, false); this.inspection.classList.add('is-open'); this.inspection.setAttribute('aria-hidden', 'false')
-    this.inspectionPanel.dataset.mode = 'briefing'; this.inspectionModeBadge.textContent = stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'; this.inspectionSavedPill.textContent = 'يُحفظ التقدم تلقائيًا في سجل المملكة'
-    this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'; this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${titles[missionId]}`
-    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(text).replace(/\n/g, '<br><br>')}</p>`; this.backToNotebookBtn.hidden = true; this.inspectionPanel.scrollTop = 0
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'briefing'
+    this.inspectionModeBadge.textContent = stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'
+    this.inspectionSavedPill.textContent = 'يُحفظ التقدم تلقائيًا في سجل المملكة'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'
+    this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${missionId === 'pharaoh-governor' ? 'الحاكم المهمل' : missionId === 'vizier-grain' ? 'مخازن الغلال' : missionId === 'craftsman-bricks' ? 'الطوب اللبن' : 'صناعة النسيج'}`
+    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(stageText).replace(/\n/g, '<br><br>')}</p><div class="clue-card"><span>تمييز التاريخ عن اللعبة</span><p class="inspection-fiction">معلومات الطبقات مستندة إلى الدرس المدرسي، أما المهمة والأحداث المحددة فهي سيناريو تعليمي متخيّل داخل اللعبة.</p></div>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
   }
 
   showArchiveEntry(record: EvidenceRecord | undefined): void {
@@ -799,7 +829,7 @@ export class ArchiveUi {
   }
 
   syncWorld(state: WorldHudState, nearbyStatue?: StatueInfo, notebookCollected: string[] = state.collected): void {
-    const world = state.world === 'archive' ? 'archive' : state.world === 'economy' ? 'economy' : 'land'
+    const world = state.world === 'archive' ? 'archive' : state.world === 'economy' ? 'economy' : state.world === 'kingdom' ? 'kingdom' : 'land'
     if (this.activeWorld !== world) {
       this.activeWorld = world
       this.root.dataset.world = world
@@ -828,6 +858,7 @@ export class ArchiveUi {
       nearbyActivity: state.nearbyActivity,
       landPortalOpen: state.landPortalOpen,
       economyPortalOpen: state.economyPortalOpen,
+      kingdomPortalOpen: state.kingdomPortalOpen,
       zone: state.zone,
       progress: state.progress,
       total: state.total,
@@ -1023,7 +1054,7 @@ export class ArchiveUi {
         </section>
         <section class="notebook-category notebook-kingdom-section" data-category="kingdom">
           <div class="notebook-category-head">
-            <div class="notebook-category-title"><h3>المملكة</h3><span class="notebook-category-count" data-category-count="kingdom" dir="ltr">0 / 0</span></div>
+            <div class="notebook-category-title"><h3>المملكة</h3><span class="notebook-category-count" data-category-count="kingdom" dir="ltr">0 / 1</span></div>
             <button type="button" class="category-clear-button" data-action="clear-category" data-category="kingdom">مسح الاكتشافات</button>
           </div>
           <div class="notebook-kingdom-list">${kingdomRows}</div>

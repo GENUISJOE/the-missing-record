@@ -86,6 +86,7 @@ export class KingdomWorld implements PlayableWorld {
   getEvidence(id: string): WorldEvidenceRecord | undefined { return id === KINGDOM_EVIDENCE.id ? KINGDOM_EVIDENCE : undefined }
   isEvidenceCollected(id: string): boolean { return this.collected.has(id) }
   collectEvidence(id: string): boolean { if (id !== KINGDOM_EVIDENCE.id || this.collected.has(id) || !this.state.officeInspected) return false; this.collected.add(id); this.state.unfinishedRecordCollected = true; this.applyVisualState(); this.emitProgress(); return true }
+  clearDiscoveries(): void { this.collected.clear(); this.state.unfinishedRecordCollected = false; this.applyVisualState(); this.emitProgress() }
   getActivityState(): KingdomProgressState { return { ...this.state } }
 
   step(dt: number): void {

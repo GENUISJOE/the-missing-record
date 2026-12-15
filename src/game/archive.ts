@@ -346,12 +346,12 @@ export class ArchiveScene {
     this.buildReliefGallery()
     this.buildArtifacts()
     this.buildFutureGateways()
-    this.landGatewayUnlocked = options.initialLandUnlocked === true || this.progressComplete
     this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
     if (this.economyGatewayUnlocked) this.openEconomyGateway()
+    this.landGatewayUnlocked = options.initialLandUnlocked === true || this.progressComplete
+    if (this.landGatewayUnlocked) this.openLandGateway()
     this.kingdomGatewayUnlocked = options.initialKingdomUnlocked === true
     if (this.kingdomGatewayUnlocked) this.openKingdomGateway()
-    if (this.landGatewayUnlocked) this.openLandGateway()
     this.buildTorches()
 
     this.controller.setPose(new THREE.Vector3(0, 0, 11.2), Math.PI)
@@ -370,7 +370,7 @@ export class ArchiveScene {
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
-  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked }
+  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked || this.progressComplete }
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
   get kingdomGatewayIsOpen(): boolean { return this.kingdomGatewayUnlocked }
@@ -524,13 +524,18 @@ export class ArchiveScene {
     this.collected.add(id)
     const marker = this.evidenceMarkers.get(id)
     if (marker) marker.visible = false
-    if (this.progressComplete) this.openLandGateway()
+    if (this.progressComplete) {
+      this.landGatewayUnlocked = true
+      this.openLandGateway()
+    }
     return true
   }
 
   clearDiscoveries(): void {
     this.collected.clear()
-    for (const [, marker] of this.evidenceMarkers) marker.visible = true
+    for (const [, marker] of this.evidenceMarkers) {
+      marker.visible = true
+    }
   }
 
   resetProgress(): void {
@@ -538,8 +543,10 @@ export class ArchiveScene {
     for (const [, marker] of this.evidenceMarkers) {
       marker.visible = true
     }
+    this.landGatewayUnlocked = false
     this.resetLandGateway()
     this.setEconomyGatewayUnlocked(false)
+    this.setKingdomGatewayUnlocked(false)
     this.recordRestored = false
     this.recordRestoreProgress = 0
     this.recordRestoring = false
@@ -549,7 +556,7 @@ export class ArchiveScene {
   }
 
   isLandPortalTraversable(): boolean {
-    return this.progressComplete && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
+    return (this.progressComplete || this.landGatewayUnlocked) && this.landGatewayCollider?.active === false && this.landGatewayProgress >= 1
   }
 
   private isInsideLandPortalThreshold(): boolean {
@@ -603,7 +610,6 @@ export class ArchiveScene {
       nearbyGateway: this.getNearbyGateway(),
       landPortalOpen: this.isLandPortalTraversable(),
       economyPortalOpen: this.isEconomyPortalTraversable(),
-      kingdomPortalOpen: this.isKingdomPortalTraversable(),
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -642,8 +648,7 @@ export class ArchiveScene {
   }
 
   openLandGateway(): void {
-    this.landGatewayUnlocked = true
-    if (!this.progressComplete || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
+    if (!(this.progressComplete || this.landGatewayUnlocked) || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
     if (this.landGatewayOpening || this.landGatewayCollider.active === false) return
     this.landGatewayOpening = true
   }
@@ -706,7 +711,6 @@ export class ArchiveScene {
   }
 
   resetLandGateway(): void {
-    this.landGatewayUnlocked = false
     this.landGatewayOpening = false
     this.landGatewayProgress = 0
     this.landPortalTriggered = false

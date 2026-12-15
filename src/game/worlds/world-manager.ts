@@ -25,7 +25,13 @@ export type WorldManagerOptions = {
   initialLandMissionComplete?: boolean
   initialLandPlayerPose?: LandPlayerPose
   onLandProgress?: (collected: string[]) => void
-  onLandStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean; missionComplete?: boolean; playerPose?: LandPlayerPose }) => void
+  onLandStateChange?: (state: {
+    collected: string[]
+    clues: string[]
+    judgmentPassed: boolean
+    missionComplete: boolean
+    playerPose?: LandPlayerPose
+  }) => void
   onArchiveRecordRestored?: () => void
   initialEconomyCollected?: string[]
   initialEconomyActivities?: EconomyActivityId[]
@@ -182,17 +188,31 @@ export class WorldManager {
 
   clearCategoryDiscoveries(category: DiscoveryCategory): boolean {
     if (this.transitioning) return false
-    if (category === 'archive') this.archive.clearDiscoveries?.()
-    else if (category === 'land') {
+    if (category === 'archive') {
+      this.archive.clearDiscoveries?.()
+    } else if (category === 'land') {
       this.options.initialLandCollected = []
       this.options.initialLandClues = []
-      this.land?.clearDiscoveries()
-      if (!this.land) this.options.onLandStateChange?.({ collected: [], clues: [], judgmentPassed: Boolean(this.options.initialJudgmentPassed), missionComplete: Boolean(this.options.initialLandMissionComplete), playerPose: this.options.initialLandPlayerPose })
+      if (this.land) {
+        this.land.clearDiscoveries()
+      } else {
+        this.options.onLandProgress?.([])
+        this.options.onLandStateChange?.({
+          collected: [],
+          clues: [],
+          judgmentPassed: Boolean(this.options.initialJudgmentPassed),
+          missionComplete: Boolean(this.options.initialLandMissionComplete),
+          playerPose: this.options.initialLandPlayerPose,
+        })
+      }
     } else if (category === 'economy') {
       this.options.initialEconomyCollected = []
-      this.economy?.clearDiscoveries()
-    } else {
-      this.options.initialKingdomMissions = []
+      if (this.economy) {
+        this.economy.clearDiscoveries()
+      }
+    } else if (category === 'kingdom') {
+      this.options.initialKingdomState = { ...this.options.initialKingdomState, unfinishedRecordCollected: false }
+      this.kingdom?.clearDiscoveries()
     }
     this.options.onCategoryDiscoveriesCleared?.(category)
     return true
@@ -228,7 +248,13 @@ export class WorldManager {
     this.options.initialKingdomState = undefined
     this.options.initialKingdomPlayerPose = undefined
     this.options.onLandProgress?.([])
-    this.options.onLandStateChange?.({ collected: [], clues: [], judgmentPassed: false })
+    this.options.onLandStateChange?.({
+      collected: [],
+      clues: [],
+      judgmentPassed: false,
+      missionComplete: false,
+      playerPose: undefined,
+    })
     this.controller.setPose(this.archive.getSpawn().position, this.archive.getSpawn().yaw)
     this.setInputLocked(false)
     return true
@@ -237,7 +263,8 @@ export class WorldManager {
   async request(interaction: WorldInteraction): Promise<void> {
     if (this.transitioning) return
     if (interaction.type === 'economy-activity') { this.completeActivity(interaction.activityId); return }
-    if (interaction.type === 'enter-world' && interaction.worldId === 'land' && this.activeWorld === 'archive' && (this.archive.landGatewayIsOpen ?? this.archive.progressComplete)) return this.enterLand()
+    const landOpen = Boolean(this.archive.landGatewayIsOpen ?? this.archive.progressComplete)
+    if (interaction.type === 'enter-world' && interaction.worldId === 'land' && this.activeWorld === 'archive' && landOpen) return this.enterLand()
     if (interaction.type === 'enter-world' && interaction.worldId === 'economy' && this.activeWorld === 'archive' && (this.archive.isEconomyPortalTraversable?.() ?? this.archive.economyGatewayIsOpen)) return this.enterEconomy()
     if (interaction.type === 'enter-world' && interaction.worldId === 'kingdom' && this.activeWorld === 'archive' && (this.archive.isKingdomPortalTraversable?.() ?? this.archive.kingdomGatewayIsOpen)) return this.enterKingdom()
     if (interaction.type === 'kingdom-dialogue' && this.activeWorld === 'kingdom') return
@@ -262,7 +289,9 @@ export class WorldManager {
         initialPlayerPose: this.options.initialLandPlayerPose,
         onProgress: collected => {
           this.options.initialLandCollected = collected
-          this.archive.setEconomyGatewayUnlocked(collected.includes(LAND_EVIDENCE_ID))
+          this.archive.setEconomyGatewayUnlocked(
+            Boolean(this.archive.economyGatewayIsOpen || collected.includes(LAND_EVIDENCE_ID) || this.options.initialLandMissionComplete),
+          )
           this.options.onLandProgress?.(collected)
         },
         onStateChange: state => {
@@ -271,15 +300,22 @@ export class WorldManager {
           this.options.initialJudgmentPassed = state.judgmentPassed
           this.options.initialLandMissionComplete = state.missionComplete
           this.options.initialLandPlayerPose = state.playerPose
-          this.archive.setEconomyGatewayUnlocked(state.collected.includes(LAND_EVIDENCE_ID))
+          this.archive.setEconomyGatewayUnlocked(
+            Boolean(this.archive.economyGatewayIsOpen || state.missionComplete || state.collected.includes(LAND_EVIDENCE_ID)),
+          )
           this.options.onLandStateChange?.(state)
         },
       })
       await this.land.ready
       this.archive.detachPlayer()
       this.land.attachPlayer()
-      const spawn = this.land.getSpawn()
-      this.controller.setPose(spawn.position, spawn.yaw)
+      if (this.options.initialLandPlayerPose) {
+        const pose = this.options.initialLandPlayerPose
+        this.controller.setPose(new THREE.Vector3(pose.x, pose.y, pose.z), pose.yaw)
+      } else {
+        const spawn = this.land.getSpawn()
+        this.controller.setPose(spawn.position, spawn.yaw)
+      }
       this.activeWorld = 'land'
       this.renderer.invalidateShadows?.()
       this.emitTransition('fade-in', 'land')
@@ -392,6 +428,7 @@ export class WorldManager {
   }
 
   private async returnToArchive(immediate = false): Promise<void> {
+
     this.transitioning = true
     this.input.unlockPointer()
     this.setInputLocked(true)
@@ -402,9 +439,16 @@ export class WorldManager {
     try {
       this.emitTransition('opening', 'archive')
       if (sourceWorld && !immediate) await sourceWorld.waitForReturnGatewayOpen()
-      if (source === 'land') { this.options.initialLandPlayerPose = { x: sourcePosition.x, y: sourcePosition.y, z: sourcePosition.z, yaw: sourceYaw }; this.land?.saveProgress() }
-      if (source === 'economy') this.economy?.saveProgress()
-      if (source === 'kingdom') this.kingdom?.saveProgress()
+      if (source === 'land') {
+        this.options.initialLandPlayerPose = { x: sourcePosition.x, y: sourcePosition.y, z: sourcePosition.z, yaw: sourceYaw }
+        this.land?.saveProgress()
+      } else if (source === 'economy') {
+        this.options.initialEconomyPlayerPose = { x: sourcePosition.x, y: sourcePosition.y, z: sourcePosition.z, yaw: sourceYaw }
+        this.economy?.saveProgress()
+      } else {
+        this.options.initialKingdomPlayerPose = { x: sourcePosition.x, y: sourcePosition.y, z: sourcePosition.z, yaw: sourceYaw }
+        this.kingdom?.saveProgress()
+      }
       this.emitTransition('fade-out', 'archive')
       sourceWorld?.detachPlayer()
       this.archive.attachPlayer()
@@ -414,7 +458,8 @@ export class WorldManager {
       this.controller.setPose(position, Math.PI)
       this.activeWorld = 'archive'
       this.renderer.invalidateShadows?.()
-      if (source === 'land' && this.land?.isEvidenceCollected(LAND_EVIDENCE_ID) && !this.archive.isMissingRecordRestored) {
+      const landMissionComplete = Boolean(this.land?.isMissionComplete?.() ?? this.land?.isEvidenceCollected(LAND_EVIDENCE_ID))
+      if (source === 'land' && landMissionComplete && !this.archive.isMissingRecordRestored) {
         this.archive.restoreMissingRecord?.(true)
         this.options.onArchiveRecordRestored?.()
       }
