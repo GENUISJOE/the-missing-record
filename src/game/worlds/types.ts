@@ -4,6 +4,7 @@ import type { Renderer } from '../../engine/renderer'
 import type { CameraMode, EvidenceId, EvidenceRecord } from '../archive/types'
 import type { BoxCollider } from '../archive/types'
 import type { EconomyActivityId } from './economy-types'
+import type { KingdomActivityId, KingdomMissionId } from './kingdom-types'
 
 export type WorldId = 'archive' | 'land' | 'economy' | 'kingdom'
 
@@ -38,9 +39,11 @@ export type WorldInteraction =
   | { type: 'evidence'; evidenceId: string }
   | { type: 'inspect'; title: string; subtitle: string; location: string; fact: string; reference: string; note?: string }
   | { type: 'judgment' }
-  | { type: 'enter-world'; worldId: 'land' | 'economy' }
+  | { type: 'enter-world'; worldId: 'land' | 'economy' | 'kingdom' }
   | { type: 'economy-activity'; activityId: EconomyActivityId }
   | { type: 'economy-briefing' }
+  | { type: 'kingdom-activity'; activityId: KingdomActivityId }
+  | { type: 'kingdom-briefing'; missionId: KingdomMissionId }
   | { type: 'return-to-archive' }
   | { type: 'sealed-gateway'; worldId: 'economy' | 'kingdom' }
 
@@ -53,6 +56,7 @@ export type WorldHudState = {
   nearbyGateway?: string
   landPortalOpen?: boolean
   economyPortalOpen?: boolean
+  kingdomPortalOpen?: boolean
   nearbyActivity?: { id: EconomyActivityId; label: string; completed: false }
   zone?: string
   progress: number

@@ -1700,3 +1700,46 @@ button {
   transform: translate(-50%, 0);
 }
 
+
+/* Archive-only navigation and controls stay out of the way in other chapters. */
+#ui[data-world='land'] .archive-map,
+#ui[data-world='land'] .archive-controls,
+#ui[data-world='land'] [data-action='notebook'],
+#ui[data-world='land'] .reset-progress-button,
+#ui[data-world='economy'] .archive-map,
+#ui[data-world='economy'] .archive-controls,
+#ui[data-world='economy'] [data-action='notebook'],
+#ui[data-world='economy'] .reset-progress-button,
+#ui[data-world='kingdom'] .archive-map,
+#ui[data-world='kingdom'] .archive-controls,
+#ui[data-world='kingdom'] .reset-progress-button {
+  display: none !important;
+}
+
+#ui[data-world='kingdom'] .notebook-list,
+#ui[data-world='kingdom'] .notebook-land-section,
+#ui[data-world='kingdom'] .notebook-economy-section,
+#ui[data-world='kingdom'] .notebook-footer,
+#ui[data-world='land'] .notebook-list,
+#ui[data-world='land'] .notebook-economy-section,
+#ui[data-world='land'] .notebook-kingdom-section,
+#ui[data-world='economy'] .notebook-list,
+#ui[data-world='economy'] .notebook-land-section,
+#ui[data-world='economy'] .notebook-kingdom-section {
+  display: none !important;
+}
+
+.notebook-kingdom-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.notebook-kingdom-list {
+  display: grid;
+  gap: 7px;
+}
+
+#ui[data-world='kingdom'] .world-identity {
+  color: #f1ca7a;
+}

@@ -71,6 +71,44 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.innerHTML).toContain('data-notebook-evidence="land-seal-fragment"')
   })
 
+  it('shows Arabic-first Kingdom HUD, interactive prompts, gate state and four separate notebook records', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+    const kingdom: WorldHudState = {
+      world: 'kingdom', identity: 'المملكة / KINGDOM', objective: 'استمع إلى شرح الفرعون.',
+      nearbyInspectable: { id: 'brief-pharaoh', title: 'استمع إلى شرح الفرعون', actionLabel: 'تحدث' },
+      nearbyGateway: 'العودة إلى الأرشيف', kingdomPortalOpen: true,
+      progress: 0, total: 4, collected: ['kingdom-governor-report'], archiveControls: false,
+    }
+    ui.syncWorld(kingdom)
+    expect(root.dataset.world).toBe('kingdom')
+    expect(root.querySelector('.world-identity').textContent).toBe('المملكة')
+    expect(root.querySelector('.evidence-progress-copy').innerHTML).toContain('مهام المملكة المنجزة')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('تحدث')
+    expect(root.innerHTML.match(/data-notebook-evidence="kingdom-/g)).toHaveLength(4)
+    expect(root.querySelector('[data-notebook-evidence="kingdom-governor-report"]').classList.contains('is-collected')).toBe(true)
+    expect(root.querySelector('[data-notebook-evidence="record-fragment"]').classList.contains('is-collected')).toBe(false)
+
+    ui.syncWorld({ ...kingdom, nearbyInspectable: undefined, nearbyGateway: undefined, objective: 'اكتملت المهام.' })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('استكشف المملكة')
+    ui.syncWorld({ ...kingdom, world: 'archive', identity: 'قاعة الأرشيف / ARCHIVE', objective: 'افحص السجل.', nearbyInspectable: undefined, nearbyGateway: 'المملكة', progress: 3, total: 3, kingdomPortalOpen: true, collected: [] })
+    expect(root.dataset.world).toBe('archive')
+    expect(root.querySelector('.world-identity').textContent).toBe('قاعة الأرشيف')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('بوابة المملكة مفتوحة')
+  })
+
+  it('presents Kingdom briefing with a distinct historical/game split and explicit accept action', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+    const accept = vi.fn()
+    ui.showKingdomBriefing('sun-dried-bricks', accept)
+    expect(ui.isBlockingInput).toBe(true)
+    const body = root.querySelector('.inspection-modal').querySelector('.inspection-body')
+    expect(body.innerHTML).toContain('السياق التاريخي المدعوم بالكتب المدرسية')
+    expect(body.innerHTML).toContain('سيناريو اللعبة الخيالي')
+    expect(body.innerHTML).toContain('تابع وابدأ المهمة')
+  })
+
   it('shows LAND identity, objective, LAND progress, evidence and return gateway copy', () => {
     const root = new ElementStub()
     const ui = makeUi(root)

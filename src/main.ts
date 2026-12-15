@@ -8,6 +8,8 @@ import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } f
 import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { LAND_EVIDENCE_ID } from './game/worlds/land'
 import { loadEconomyProgress, saveEconomyProgress } from './game/worlds/economy-progress'
+import { clearKingdomProgress, loadKingdomProgress, saveKingdomProgress } from './game/worlds/kingdom-progress'
+import { KINGDOM_BRIEFING_ACTIVITY, KINGDOM_MISSION_COMPLETE_ACTIVITY } from './game/worlds/kingdom-types'
 import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
@@ -128,18 +130,19 @@ async function boot(): Promise<void> {
       if (activeWorld === 'archive') saveProgress(scene.collectedIds)
       const state = worlds.getHudState()
       ui.setCollected(worlds.getCollectedEvidenceIds())
-      ui.setProgress(state.progress, state.total, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
+      ui.setProgress(state.progress, state.total, activeWorld)
       ui.setObjective(state.objective ?? '')
       if (state.notebookEntries) {
-        ui.setLandNotebookEntries(state.notebookEntries.filter(entry => !entry.id.startsWith('economy-')))
+        ui.setLandNotebookEntries(state.notebookEntries.filter(entry => !entry.id.startsWith('economy-') && !entry.id.startsWith('kingdom-')))
         ui.setEconomyNotebookEntries(state.notebookEntries.filter(entry => entry.id.startsWith('economy-')))
+        ui.setKingdomNotebookEntries(state.notebookEntries.filter(entry => entry.id.startsWith('kingdom-')))
       }
-      ui.clearPrompt(activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
-      audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : activeWorld === 'land' && state.missionComplete ? 'win' : 'pickup')
+      ui.clearPrompt(activeWorld)
+      audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : (activeWorld === 'land' || activeWorld === 'kingdom') && state.missionComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
     }
-    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : 'archive')
+    ui.showDiscovery(record, activeWorld)
   }
 
   const openStatueInfo = (statue: StatueInfo) => {
@@ -233,10 +236,12 @@ async function boot(): Promise<void> {
     landState = { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
     persistLandState()
     try { saveEconomyProgress(localStorage, { collected: [], activities: [] }) } catch { /* storage may be unavailable */ }
+    clearKingdomProgress(localStorage)
     closeOverlay()
     ui.setCollected([])
     ui.setLandNotebookEntries([])
     ui.setEconomyNotebookEntries([])
+    ui.setKingdomNotebookEntries([])
     ui.syncWorld(worlds.getHudState())
     audio?.play('ui')
   }
@@ -273,6 +278,7 @@ async function boot(): Promise<void> {
   ui.setBootProgress(1)
 
   const economyProgress = loadEconomyProgress(localStorage)
+  const kingdomProgress = loadKingdomProgress(localStorage)
 
   const syncWorldHud = () => {
     if (!scene || !ui || !worlds) return
@@ -295,8 +301,12 @@ async function boot(): Promise<void> {
     initialEconomyActivities: economyProgress.activities,
     initialEconomyState: economyProgress.state,
     initialEconomyPlayerPose: economyProgress.playerPose,
+    initialKingdomProgress: kingdomProgress,
     onEconomyProgress: snapshot => {
       try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+    },
+    onKingdomProgress: snapshot => {
+      saveKingdomProgress(snapshot, localStorage)
     },
     onLandStateChange: next => {
       landState = {
@@ -331,6 +341,15 @@ async function boot(): Promise<void> {
       openJudgmentChallenge()
     } else if (interaction.type === 'economy-briefing') {
       ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
+    } else if (interaction.type === 'kingdom-briefing') {
+      input.unlockPointer()
+      worlds?.setInputLocked(true)
+      ui?.showKingdomBriefing(interaction.missionId, () => {
+        closeOverlay()
+        void worlds?.request({ type: 'kingdom-activity', activityId: KINGDOM_BRIEFING_ACTIVITY[interaction.missionId] })
+        syncWorldHud()
+        audio?.play('ui')
+      })
     } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive' || interaction.type === 'economy-activity') {
       if (interaction.type === 'economy-activity') {
         const messages: Partial<Record<typeof interaction.activityId, string>> = {
@@ -344,6 +363,12 @@ async function boot(): Promise<void> {
         if (message) ui?.showRestorationBanner(message)
       }
       void worlds?.request(interaction)
+    } else if (interaction.type === 'kingdom-activity') {
+      void worlds?.request(interaction)
+      if (Object.values(KINGDOM_MISSION_COMPLETE_ACTIVITY).includes(interaction.activityId)) {
+        ui?.showRestorationBanner('اكتملت المهمة وأُضيفت قرينتها إلى سجل المملكة. تحقق من الهدف التالي.')
+      }
+      syncWorldHud()
     } else if (interaction.type === 'sealed-gateway') {
       audio?.play('ui')
     }

@@ -7,7 +7,9 @@ import { EVIDENCE } from '../src/game/archive'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
 import type { EconomyActivityId } from '../src/game/worlds/economy-types'
-import type { EconomyActivityState } from '../src/game/worlds/economy'
+import { ECONOMY_EVIDENCE, type EconomyActivityState } from '../src/game/worlds/economy'
+import { ECONOMY_ACTIVITY_IDS } from '../src/game/worlds/economy-types'
+import { KINGDOM_ACTIVITY_IDS, KINGDOM_EVIDENCE_IDS, type KingdomProgress } from '../src/game/worlds/kingdom-types'
 import { WorldManager } from '../src/game/worlds/world-manager'
 
 function createFixture(options: {
@@ -19,6 +21,8 @@ function createFixture(options: {
   initialEconomyCollected?: string[]
   initialEconomyActivities?: EconomyActivityId[]
   initialEconomyState?: Partial<EconomyActivityState>
+  initialKingdomProgress?: KingdomProgress
+  onKingdomProgress?: (snapshot: KingdomProgress) => void
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -40,6 +44,7 @@ function createFixture(options: {
   const archiveScene = new THREE.Scene()
   const collectedArchive = new Set<string>()
   let economyUnlocked = false
+  let kingdomUnlocked = false
   const archiveStep = vi.fn()
   const archiveAnimationUpdate = vi.fn()
   let inputLocked = false
@@ -49,10 +54,11 @@ function createFixture(options: {
     get progressComplete() { return collectedArchive.size === EVIDENCE.length },
     get collectedIds() { return [...collectedArchive] },
     get economyGatewayIsOpen() { return economyUnlocked },
+    isKingdomPortalTraversable: () => kingdomUnlocked,
     step: archiveStep,
     updateExplorerAnimation: archiveAnimationUpdate,
     render: vi.fn(),
-    getHudState: () => ({ world: 'archive', identity: 'Archive', progress: collectedArchive.size, total: EVIDENCE.length, collected: [...collectedArchive], archiveControls: true }),
+    getHudState: () => ({ world: 'archive', identity: 'Archive', progress: collectedArchive.size, total: EVIDENCE.length, collected: [...collectedArchive], kingdomPortalOpen: kingdomUnlocked, archiveControls: true }),
     consumeWorldInteraction: () => undefined,
     getEvidence: () => undefined,
     isEvidenceCollected: (id: string) => collectedArchive.has(id),
@@ -63,6 +69,7 @@ function createFixture(options: {
     },
     resetProgress: () => { collectedArchive.clear() },
     setEconomyGatewayUnlocked: (unlocked: boolean) => { economyUnlocked = unlocked },
+    setKingdomGatewayUnlocked: (unlocked: boolean) => { kingdomUnlocked = unlocked },
     setInputLocked: (locked: boolean) => { inputLocked = locked },
     refreshQualitySettings: vi.fn(),
     openLandGateway: vi.fn(),
@@ -88,6 +95,8 @@ function createFixture(options: {
     initialEconomyCollected: options.initialEconomyCollected,
     initialEconomyActivities: options.initialEconomyActivities,
     initialEconomyState: options.initialEconomyState,
+    initialKingdomProgress: options.initialKingdomProgress,
+    onKingdomProgress: options.onKingdomProgress,
   })
   return { manager, controller, renderer, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
@@ -341,5 +350,64 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.controller.player.parent).not.toBeNull()
     expect(fixture.inputLocked).toBe(false)
     expect(fixture.manager.isTransitioning).toBe(false)
+  })
+
+  it('keeps Kingdom sealed until every Economy activity and evidence record is complete', async () => {
+    const locked = createFixture()
+    expect((locked.archive as unknown as { isKingdomPortalTraversable(): boolean }).isKingdomPortalTraversable()).toBe(false)
+    await locked.manager.request({ type: 'enter-world', worldId: 'kingdom' })
+    expect(locked.manager.activeWorldId).toBe('archive')
+
+    const incompleteCases = [
+      { initialEconomyActivities: ECONOMY_ACTIVITY_IDS.slice(0, -1), initialEconomyCollected: ECONOMY_EVIDENCE.map(record => record.id), initialEconomyState: { scribeConfirmed: true } },
+      { initialEconomyActivities: [...ECONOMY_ACTIVITY_IDS], initialEconomyCollected: ECONOMY_EVIDENCE.slice(0, -1).map(record => record.id), initialEconomyState: { scribeConfirmed: true } },
+    ]
+    for (const incomplete of incompleteCases) {
+      const partial = createFixture(incomplete)
+      expect((partial.archive as unknown as { isKingdomPortalTraversable(): boolean }).isKingdomPortalTraversable()).toBe(false)
+      await partial.manager.request({ type: 'enter-world', worldId: 'kingdom' })
+      expect(partial.manager.activeWorldId).toBe('archive')
+    }
+
+    const complete = createFixture({
+      initialEconomyCollected: ECONOMY_EVIDENCE.map(record => record.id),
+      initialEconomyActivities: [...ECONOMY_ACTIVITY_IDS],
+    })
+    expect((complete.archive as unknown as { isKingdomPortalTraversable(): boolean }).isKingdomPortalTraversable()).toBe(true)
+    const entry = complete.manager.request({ type: 'enter-world', worldId: 'kingdom' })
+    await vi.advanceTimersByTimeAsync(1050)
+    await entry
+    expect(complete.manager.activeWorldId).toBe('kingdom')
+    expect(complete.controller.player.parent).not.toBe(complete.archive.scene)
+    expect(complete.manager.getHudState()).toMatchObject({ world: 'kingdom', progress: 0, total: 4, collected: [] })
+
+    const returnRequest = complete.manager.request({ type: 'return-to-archive' })
+    await returnRequest
+    expect(complete.manager.activeWorldId).toBe('archive')
+    expect(complete.controller.player.parent).toBe(complete.archive.scene)
+  })
+
+  it('clears Kingdom, Economy, LAND and Archive state on reset without retaining a cached Kingdom world', async () => {
+    const persisted: KingdomProgress[] = []
+    const fixture = createFixture({
+      initialLandCollected: [LAND_EVIDENCE_ID],
+      initialEconomyCollected: ECONOMY_EVIDENCE.map(record => record.id),
+      initialEconomyActivities: [...ECONOMY_ACTIVITY_IDS],
+      initialEconomyState: { scribeConfirmed: true },
+      initialKingdomProgress: { activities: [...KINGDOM_ACTIVITY_IDS], collected: [...KINGDOM_EVIDENCE_IDS] },
+      onKingdomProgress: snapshot => persisted.push(snapshot),
+    })
+    const entry = fixture.manager.request({ type: 'enter-world', worldId: 'kingdom' })
+    await vi.advanceTimersByTimeAsync(1050)
+    await entry
+    expect(fixture.manager.getCollectedEvidenceIds()).toContain('kingdom-woven-cloth')
+
+    expect(fixture.manager.resetProgress()).toBe(true)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([])
+    expect((fixture.archive as unknown as { isKingdomPortalTraversable(): boolean }).isKingdomPortalTraversable()).toBe(false)
+    expect(persisted.at(-1)).toEqual({ activities: [], collected: [] })
+    expect((fixture.manager as unknown as { kingdom?: unknown }).kingdom).toBeUndefined()
   })
 })
