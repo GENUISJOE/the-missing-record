@@ -156,6 +156,8 @@ export class EconomyWorld implements PlayableWorld {
   private boat!: THREE.Group
   private boatHull!: THREE.Group
   private boatCargo!: THREE.Object3D
+  private boatNet!: THREE.Object3D
+  private boatWake!: THREE.Mesh
   private donkeys!: THREE.Group
   private donkeyCargo!: THREE.Object3D
   private marketScale!: THREE.Group
@@ -196,6 +198,8 @@ export class EconomyWorld implements PlayableWorld {
   private inputLocked = false
   private disposed = false
   private returnCompletion?: () => void
+  private mountedTransport: 'boat' | 'donkeys' | null = null
+  private mountedCameraTarget = new THREE.Vector3()
 
   constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: EconomyWorldOptions = {}) {
     this.renderer = renderer
@@ -396,16 +400,35 @@ export class EconomyWorld implements PlayableWorld {
     if (this.disposed) return
     this.elapsed += dt
     this.visualRes.waterUniforms.uTime.value = this.elapsed
+    this.stepMountedTransport(dt)
     this.controller.step(dt, this.getCollisionContext())
     this.skyDome.position.set(this.controller.player.position.x, 0, this.controller.player.position.z)
     this.stepBoatJourney(dt)
     this.stepCaravanJourney(dt)
+    this.updateMountedCamera()
     this.boatHull.position.y = Math.sin(this.elapsed * 1.8) * 0.04
     this.boatHull.rotation.z = Math.sin(this.elapsed * 1.2) * 0.015
 
     const donkeysWalking = this.state.donkeyCargoLoaded && !this.state.caravanArrived && this.state.caravanJourneyProgress > 0
     stepDonkeyRig(this.donkeyLeft.userData.rig as DonkeyAnimRig | undefined, this.elapsed, 0, donkeysWalking)
     stepDonkeyRig(this.donkeyRight.userData.rig as DonkeyAnimRig | undefined, this.elapsed, 1.4, donkeysWalking)
+    const donkeyAlert = THREE.MathUtils.clamp(1 - Math.hypot(this.controller.player.position.x - this.donkeys.position.x, this.controller.player.position.z - this.donkeys.position.z) / 6, 0, 1)
+    if (!this.mountedTransport && donkeyAlert > 0) {
+      for (const donkey of [this.donkeyLeft, this.donkeyRight]) {
+        const rig = donkey.userData.rig as DonkeyAnimRig | undefined
+        if (rig) rig.headPivot.rotation.x = -0.06 * donkeyAlert + Math.sin(this.elapsed * 2.4) * 0.025
+      }
+    }
+    if (this.boatNet) {
+      this.boatNet.rotation.z = Math.sin(this.elapsed * 1.7) * 0.035
+      this.boatNet.position.y = 0.58 + Math.sin(this.elapsed * 1.4) * 0.025
+    }
+    if (this.boatWake) {
+      const moving = this.state.boatCargoLoaded && !this.state.boatArrived && this.state.boatJourneyProgress > 0
+      this.boatWake.visible = moving
+      this.boatWake.scale.set(1 + Math.sin(this.elapsed * 3) * 0.08, 1, 1 + Math.cos(this.elapsed * 2.7) * 0.05)
+      ;(this.boatWake.material as THREE.MeshBasicMaterial).opacity = moving ? 0.24 : 0
+    }
 
     for (const entry of this.goatEntries) {
       const cycle = (this.elapsed * 0.36 + entry.phase) % (Math.PI * 2)
@@ -531,6 +554,12 @@ export class EconomyWorld implements PlayableWorld {
   }
 
   consumeInteraction(): WorldInteraction | undefined {
+    if (this.mountedTransport) {
+      if (this.input.consume('interact') || this.input.consume('dash')) {
+        this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
+      }
+      return undefined
+    }
     if (this.inputLocked) return undefined
     const p = this.controller.player.position
     if (
@@ -766,6 +795,7 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     if (this.state.boatCargoLoaded && !this.state.boatArrived && nearBoat) {
+      this.mountTransport('boat', new THREE.Vector3(0, 0.82, 0.15))
       this.state.boatJourneyProgress = Math.max(this.state.boatJourneyProgress, 0.01)
       this.emitProgress()
       return
@@ -795,6 +825,7 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     if (this.state.donkeyCargoLoaded && !this.state.caravanArrived && nearDonkeys) {
+      this.mountTransport('donkeys', new THREE.Vector3(0, 1.2, 0.1))
       this.state.caravanJourneyProgress = Math.max(this.state.caravanJourneyProgress, 0.01)
       this.emitProgress()
       return
@@ -890,20 +921,72 @@ export class EconomyWorld implements PlayableWorld {
     if (!this.state.boatCargoLoaded || this.state.boatArrived || this.state.boatJourneyProgress <= 0) return
     this.state.boatJourneyProgress = Math.min(1, this.state.boatJourneyProgress + dt * 0.22)
     const t = this.state.boatJourneyProgress
-    this.boat.position.set(18 - 14 * t, 0, 15 - 27 * t)
-    this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
-    if (t >= 1) this.state.boatArrived = true
+    // The route stays on the actual river and basin: harbour approach -> main Nile -> basin mouth -> unloading dock.
+    const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [4.5, -12.0]]
+    const scaled = t * (route.length - 1)
+    const segment = Math.min(route.length - 2, Math.floor(scaled))
+    const localT = Math.min(1, scaled - segment)
+    const [x0, z0] = route[segment]
+    const [x1, z1] = route[segment + 1]
+    this.boat.position.set(THREE.MathUtils.lerp(x0, x1, localT), 0, THREE.MathUtils.lerp(z0, z1, localT))
+    this.boat.rotation.y = Math.atan2(x1 - x0, z1 - z0)
+    if (this.mountedTransport !== 'boat') this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
+    if (t >= 1) {
+      this.state.boatArrived = true
+      this.dismountTransport(new THREE.Vector3(4, 0, -12), Math.PI)
+    }
     this.emitProgress()
   }
   private stepCaravanJourney(dt: number): void {
     if (!this.state.donkeyCargoLoaded || this.state.caravanArrived || this.state.caravanJourneyProgress <= 0) return
+    if (this.mountedTransport === 'donkeys' && Math.hypot(this.input.move.x, this.input.move.y) >= 0.02) return
     this.state.caravanJourneyProgress = Math.min(1, this.state.caravanJourneyProgress + dt * 0.18)
     const t = this.state.caravanJourneyProgress
     this.donkeys.position.set(4, 0, 4 - 16 * t)
     this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
-    if (t >= 1) this.state.caravanArrived = true
+    if (t >= 1) {
+      this.state.caravanArrived = true
+      this.dismountTransport(new THREE.Vector3(4, 0, -12), Math.PI)
+    }
     this.emitProgress()
   }
+  private stepMountedTransport(dt: number): void {
+    if (this.mountedTransport !== 'donkeys') return
+    const move = this.input.move
+    if (Math.hypot(move.x, move.y) < 0.02) return
+    const speed = this.input.held('sprint') ? 5.2 : 2.8
+    this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + move.x * speed * dt, -28, 28)
+    this.donkeys.position.z = THREE.MathUtils.clamp(this.donkeys.position.z + move.y * speed * dt, -27, 20)
+    this.donkeys.rotation.y = Math.atan2(move.x, move.y)
+  }
+
+  private mountTransport(kind: 'boat' | 'donkeys', localSeat: THREE.Vector3): void {
+    if (this.mountedTransport === kind) return
+    if (this.mountedTransport) this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
+    const carrier = kind === 'boat' ? this.boat : this.donkeys
+    carrier.attach(this.controller.player)
+    this.controller.player.position.copy(localSeat)
+    this.controller.player.rotation.y = kind === 'boat' ? 0 : Math.PI
+    this.mountedTransport = kind
+    this.controller.setInputLocked(true)
+  }
+
+  private dismountTransport(position: THREE.Vector3, yaw: number): void {
+    if (!this.mountedTransport) return
+    this.scene.attach(this.controller.player)
+    this.controller.setPose(position, yaw)
+    this.mountedTransport = null
+    this.controller.setInputLocked(false)
+  }
+
+  private updateMountedCamera(): void {
+    if (!this.mountedTransport) return
+    const worldPosition = this.controller.player.getWorldPosition(new THREE.Vector3())
+    this.controller.camera.position.lerp(worldPosition.clone().add(new THREE.Vector3(0, 1.58, 0)), 0.35)
+    this.mountedCameraTarget.set(0, 1.45, -6).applyMatrix4(this.controller.player.matrixWorld)
+    this.controller.camera.lookAt(this.mountedCameraTarget)
+  }
+
   private applyVisualState(): void {
     this.gateControl.rotation.y = this.state.irrigationGatesOpen ? -0.35 : 0
     this.routedWater.visible = this.state.irrigationGatesOpen
@@ -1846,6 +1929,18 @@ export class EconomyWorld implements PlayableWorld {
     boatCargoGroup.visible = false
     this.boatCargo = boatCargoGroup
     this.boatHull.add(this.boatCargo)
+    const boatNet = new THREE.Group()
+    boatNet.name = 'boat-mounted fishing net'
+    boatNet.add(this.box(2.0, 0.035, 1.25, 0, 0, 0, mats.netRope))
+    boatNet.position.set(0, 0.58, 0)
+    this.boatNet = boatNet
+    this.boatHull.add(this.boatNet)
+    const wakeMaterial = new THREE.MeshBasicMaterial({ color: '#d8f1e5', transparent: true, opacity: 0, depthWrite: false })
+    this.boatWake = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), wakeMaterial)
+    this.boatWake.name = 'subtle Nile boat wake'
+    this.boatWake.rotation.x = -Math.PI / 2
+    this.boatWake.position.set(0, 0.07, 0.9)
+    this.boat.add(this.boatWake)
     this.boat.add(this.boatHull)
     this.add(this.boat)
     this.collider(20.6, 15, 1.4, 1.6)

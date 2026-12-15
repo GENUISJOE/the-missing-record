@@ -19,7 +19,7 @@ function createWorld(options: ConstructorParameters<typeof EconomyWorld>[3] = {}
   const renderer = { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer
   const controller = new ExplorerController(renderer, input)
   const world = new EconomyWorld(renderer, controller, input, options)
-  return { world, controller, pressed }
+  return { world, controller, pressed, input }
 }
 
 function interactAt(controller: ExplorerController, pressed: Set<string>, x: number, z: number) {
@@ -153,7 +153,9 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(second.controller.playerYaw).toBeCloseTo(1.1)
     second.world.step(1)
     expect(second.world.getActivityState().boatJourneyProgress).toBeCloseTo(0.64)
-    expect(second.controller.player.position.x).toBeCloseTo(18 - 14 * 0.64)
+    // At t=.64 the boat is on the main-Nile-to-basin segment: (24, -7.5) -> (20.5, -9.2).
+    expect(second.controller.player.position.x).toBeCloseTo(24 - 3.5 * 0.56)
+    expect(second.controller.player.position.z).toBeCloseTo(-7.5 - 1.7 * 0.56 + 1.2)
   })
 
   it('saves every donkey journey tick and resumes the exact route and cargo after reload', async () => {
@@ -203,6 +205,20 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'donkey-transport' })
     expect(world.completeActivity('donkey-transport')).toBe(true)
     expect(world.getActivityState()).toMatchObject({ donkeyUnloaded: true, donkeyCargoLoaded: false })
+  })
+
+  it('attaches the player to the boat, exposes its net and wake, and restores control on dismount', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 1, fishCaught: 1 } })
+    expect(world.scene.getObjectByName('boat-mounted fishing net')).toBeDefined()
+    expect(world.scene.getObjectByName('subtle Nile boat wake')).toBeDefined()
+    interactAt(controller, pressed, 18, 15)
+    expect(world.consumeInteraction()).toBeUndefined()
+    interactAt(controller, pressed, 18, 15)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent?.name).toBe('traditional wooden Nile transport boat')
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent).toBe(world.scene)
   })
 
   it('keeps the connected-world collision bounds and initially closed return gate', () => {
