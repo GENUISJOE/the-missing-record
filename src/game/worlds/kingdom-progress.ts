@@ -1,6 +1,7 @@
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressState, type KingdomPlayerPose } from './kingdom-types'
 
 export const KINGDOM_SAVE_KEY = 'missing-record.kingdom.progress.v1'
+export const KINGDOM_LEGACY_SAVE_KEY = 'missing-record.kingdom.legacy-progress.v1'
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 export type KingdomProgress = { missions?: KingdomMissionId[]; state?: Partial<KingdomProgressState>; playerPose?: KingdomPlayerPose }
@@ -30,9 +31,81 @@ function validatePose(value: unknown): KingdomPlayerPose | undefined {
     : undefined
 }
 
+const LEGACY_ACTIVITY_ORDER = [
+  'brief-pharaoh', 'inspect-governor-office', 'recover-governor-record', 'report-pharaoh',
+  'brief-vizier', 'inspect-grain-store', 'organize-grain-store', 'report-vizier',
+  'brief-craftsman', 'prepare-bricks', 'lay-bricks',
+  'brief-industrial-worker', 'set-up-loom', 'weave-cloth', 'finish-cloth',
+]
+
+function migrateLegacyProgress(parsed: Record<string, unknown>): KingdomProgress | undefined {
+  if (!Array.isArray(parsed.activities)) return undefined
+
+  const stored = new Set(parsed.activities.filter((id): id is string => typeof id === 'string'))
+  const activities: string[] = []
+  for (const id of LEGACY_ACTIVITY_ORDER) {
+    if (!stored.has(id)) break
+    activities.push(id)
+  }
+  const has = (id: string) => activities.includes(id)
+  const missions: KingdomMissionId[] = []
+  const state: Partial<KingdomProgressState> = {}
+
+  if (has('brief-pharaoh')) state.pharaohBriefed = true
+  if (has('inspect-governor-office')) state.officeInspected = true
+  if (has('recover-governor-record')) state.unfinishedRecordCollected = true
+  if (has('report-pharaoh')) {
+    state.pharaohReported = true
+    missions.push('pharaoh-governor')
+  }
+
+  if (has('inspect-grain-store')) {
+    state.grainStoreVisited = true
+    state.grainRecordInspected = true
+  }
+  if (has('organize-grain-store')) {
+    state.grainBinsChecked = 3
+    state.grainRecordsCorrected = true
+  }
+  if (has('report-vizier')) {
+    state.vizierReported = true
+    missions.push('vizier-grain')
+  }
+
+  if (has('brief-craftsman')) state.craftsmanBriefed = true
+  if (has('prepare-bricks')) state.brickMixPrepared = true
+  if (has('lay-bricks')) {
+    state.bricksPressed = 3
+    state.buildingRepaired = true
+    state.craftsmanReported = true
+    missions.push('craftsman-bricks')
+  }
+
+  if (has('brief-industrial-worker')) state.workerBriefed = true
+  if (has('set-up-loom')) state.loomPrepared = true
+  if (has('weave-cloth')) state.textilePasses = 3
+  if (has('finish-cloth')) {
+    state.clothCompleted = true
+    state.workerReported = true
+    missions.push('worker-textiles')
+  }
+
+  // The old format had no equivalent of the newer physical Palette-piece collectible.
+  // Keep that gate closed until the player collects it in the current world.
+  return { missions, state }
+}
+
 export function loadKingdomProgress(storage: StorageLike): KingdomProgress {
   try {
-    const parsed = JSON.parse(storage.getItem(KINGDOM_SAVE_KEY) ?? '{}') as Record<string, unknown>
+    const raw = storage.getItem(KINGDOM_SAVE_KEY) ?? '{}'
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (!Array.isArray(parsed.missions)) {
+      const migrated = migrateLegacyProgress(parsed)
+      if (migrated) {
+        try { storage.setItem(KINGDOM_LEGACY_SAVE_KEY, raw) } catch { /* preserve gameplay when storage is unavailable */ }
+        return migrated
+      }
+    }
     const missions = Array.isArray(parsed.missions)
       ? [...new Set(parsed.missions.filter((id): id is KingdomMissionId => typeof id === 'string' && KINGDOM_MISSION_IDS.includes(id as KingdomMissionId)))]
       : []
