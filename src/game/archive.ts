@@ -113,6 +113,7 @@ type GatewayShaderPalette = {
   glow: readonly [number, number, number]
   gold: readonly [number, number, number]
   mote: readonly [number, number, number]
+  moteGold: readonly [number, number, number]
 }
 
 type GatewayPalette = {
@@ -149,6 +150,7 @@ const ECONOMY_GATEWAY_PALETTE: GatewayPalette = {
     glow: [0.3, 0.64, 0.96],
     gold: [0.96, 0.76, 0.32],
     mote: [0.3, 0.62, 0.98],
+    moteGold: [0.98, 0.8, 0.36],
   },
 }
 
@@ -163,6 +165,7 @@ const KINGDOM_GATEWAY_PALETTE: GatewayPalette = {
     glow: [0.88, 0.27, 0.4],
     gold: [0.96, 0.76, 0.32],
     mote: [0.95, 0.34, 0.47],
+    moteGold: [0.98, 0.8, 0.36],
   },
 }
 
@@ -1144,7 +1147,9 @@ export class ArchiveScene {
       const accentPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
       visual.primaryAccent.emissiveIntensity = 0.04 + accentPower * 1.45 + surge * 1.1 + idlePulse * 0.85
     }
-  }  private applyLandGatewayVisualProgress(progress: number): void {
+  }
+
+  private applyLandGatewayVisualProgress(progress: number): void {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
     const surge = Math.sin(p * Math.PI) * 0.95
@@ -3361,7 +3366,9 @@ export class ArchiveScene {
       rightDoor,
       visual: { portalGroup, portalMaterial, motesMaterial, portalLight, goldAccent, primaryAccent },
     }
-  }  private makeGatewayAccentGlyph(
+  }
+
+  private makeGatewayAccentGlyph(
     kind: GlyphKind,
     goldMat: THREE.Material,
     accentMat: THREE.Material,
@@ -4720,6 +4727,7 @@ function makeLandPortalShaderMaterial(palette: GatewayShaderPalette = {
   glow: [0.28, 0.88, 0.96],
   gold: [0.96, 0.76, 0.32],
   mote: [0.28, 0.94, 0.96],
+  moteGold: [0.98, 0.8, 0.36],
 }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -4840,13 +4848,14 @@ function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
   glow: [0.28, 0.88, 0.96],
   gold: [0.96, 0.76, 0.32],
   mote: [0.28, 0.94, 0.96],
+  moteGold: [0.98, 0.8, 0.36],
 }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uActivation: { value: 0 },
       uPrimaryColor: { value: new THREE.Vector3(...palette.mote) },
-      uGoldColor: { value: new THREE.Vector3(...palette.gold) },
+      uGoldColor: { value: new THREE.Vector3(...palette.moteGold) },
     },
     vertexShader: `
       attribute float aSeed;
