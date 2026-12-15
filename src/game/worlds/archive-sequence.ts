@@ -89,6 +89,20 @@ export function getArchiveGates(state: ArchiveSequenceState, archiveEvidenceComp
   }
 }
 
+export function getAccessibleArchiveGates(state: ArchiveSequenceState, archiveEvidenceComplete: boolean): {
+  economy: boolean
+  kingdom: boolean
+  land: boolean
+} {
+  const deposits = normalizeDeposits(state.deposited)
+  const allFinalObjectsDeposited = deposits.length === FINAL_OBJECTS.length
+  return {
+    economy: !allFinalObjectsDeposited && archiveEvidenceComplete,
+    kingdom: !allFinalObjectsDeposited && deposits.includes(ECONOMY_FINAL_OBJECT_ID),
+    land: !allFinalObjectsDeposited && deposits.includes(KINGDOM_FINAL_OBJECT_ID),
+  }
+}
+
 export function getEligibleFinalObject(
   state: ArchiveSequenceState,
   readiness: SequenceReadiness,

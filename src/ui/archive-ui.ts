@@ -54,6 +54,8 @@ export type ArchiveUiActions = {
   returnToArchive?(): void
   clearCategoryDiscoveries?(category: DiscoveryCategory): void
   resetProgress?(): void
+  replayGame?(): void
+  returnToMainMenu?(): void
   onToggleMap?(expanded: boolean): void
 }
 
@@ -117,6 +119,8 @@ export class ArchiveUi {
   private readonly characterStatusEl: HTMLElement
   private readonly mapContainer: HTMLElement
   private readonly mapExpandButton: HTMLButtonElement
+  private readonly finaleSubtitleEl: HTMLElement
+  private readonly finaleCurtainEl: HTMLElement
   private inspectionOpen = false
   private notebookOpen = false
   private settingsOpen = false
@@ -174,6 +178,8 @@ export class ArchiveUi {
     this.mapContainer = this.root.querySelector('.archive-map')!
     this.mapExpandButton = this.root.querySelector<HTMLButtonElement>('.map-expand-button')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
+    this.finaleSubtitleEl = this.root.querySelector('.finale-subtitle')!
+    this.finaleCurtainEl = this.root.querySelector('.finale-curtain')!
     this.setInert(this.inspection, true)
     this.setInert(this.notebook, true)
     this.setInert(this.settingsPanel, true)
@@ -194,6 +200,7 @@ export class ArchiveUi {
   get isSettingsOpen(): boolean { return this.settingsOpen }
   get isConfirmOpen(): boolean { return this.confirmOpen }
   get isMapExpanded(): boolean { return this.mapExpanded }
+  get isGameOverOpen(): boolean { return Boolean(this.root.querySelector('.game-over-screen')) }
 
   private setInert(el: HTMLElement, value: boolean): void {
     if ('inert' in el) (el as HTMLElement & { inert: boolean }).inert = value
@@ -210,9 +217,52 @@ export class ArchiveUi {
   }
 
   enter(): void {
+    this.hideGameOver()
     this.intro.classList.remove('is-active')
     this.shell.classList.add('is-live')
     this.shell.setAttribute('aria-hidden', 'false')
+  }
+
+  returnToMainMenuView(): void {
+    this.hideGameOver()
+    this.closeInspection()
+    this.closeNotebook()
+    this.closeSettings()
+    this.closeConfirmModal()
+    this.closeExpandedMap()
+    this.boot.classList.add('is-hidden')
+    this.shell.classList.remove('is-live')
+    this.shell.setAttribute('aria-hidden', 'true')
+    this.intro.classList.add('is-active')
+  }
+
+  setFinaleMode(active: boolean): void {
+    this.root.classList.toggle('is-finale', active)
+    if (active) {
+      this.closeInspection()
+      this.closeNotebook()
+      this.closeSettings()
+      this.closeConfirmModal()
+      this.closeExpandedMap()
+    } else {
+      this.setFinaleSubtitle(null)
+      this.setFinaleFade(0)
+    }
+  }
+
+  setFinaleSubtitle(text: string | null): void {
+    if (text) {
+      this.finaleSubtitleEl.textContent = text
+      this.finaleSubtitleEl.classList.add('is-visible')
+    } else {
+      this.finaleSubtitleEl.textContent = ''
+      this.finaleSubtitleEl.classList.remove('is-visible')
+    }
+  }
+
+  setFinaleFade(opacity: number): void {
+    const clamped = Math.max(0, Math.min(1, opacity))
+    this.finaleCurtainEl.style.opacity = clamped.toFixed(3)
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -376,8 +426,10 @@ export class ArchiveUi {
       } else if (state.nearbyActivity) {
         this.promptEl.innerHTML = `<span class="prompt-key" dir="ltr">E</span><span>${this.escape(state.nearbyActivity.label)}</span>`
       } else if (state.nearbyGateway) {
-        this.promptEl.innerHTML = world === 'land'
-          ? `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`
+        this.promptEl.innerHTML = (world === 'land' || world === 'economy' || world === 'kingdom')
+          ? (state.nearbyGateway.includes('مغلقة')
+            ? `<span class="prompt-muted"><b>${this.escape(state.nearbyGateway)}</b></span>`
+            : `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`)
           : archiveComplete && state.nearbyGateway === 'الأرض'
             ? state.landPortalOpen !== false
               ? `<span class="prompt-portal">بوابة الأرض مفتوحة — <b>اعبر البوابة للدخول إلى الأرض</b></span>`
@@ -409,7 +461,7 @@ export class ArchiveUi {
     const collectedKey = collected.slice().sort().join(',')
     if (this.lastCollectedKey === collectedKey) return
     this.lastCollectedKey = collectedKey
-    for (const record of [...EVIDENCE, LAND_EVIDENCE, ...LAND_CLUES, ...ECONOMY_EVIDENCE, KINGDOM_EVIDENCE]) {
+    for (const record of [...EVIDENCE, ...ECONOMY_EVIDENCE, KINGDOM_EVIDENCE, ...LAND_CLUES, LAND_EVIDENCE]) {
       const has = collected.includes(record.id)
       const row = this.root.querySelector<HTMLElement>(`[data-notebook-evidence="${record.id}"]`)
       row?.classList.toggle('is-collected', has)
@@ -418,7 +470,7 @@ export class ArchiveUi {
       if (stateEl) stateEl.textContent = has ? 'مؤرشف · عرض السجل' : 'غير مكتشف'
     }
     const archiveCount = EVIDENCE.filter(r => collected.includes(r.id)).length
-    const landItems = [LAND_EVIDENCE, ...LAND_CLUES]
+    const landItems = [...LAND_CLUES, LAND_EVIDENCE]
     const landCount = landItems.filter(r => collected.includes(r.id)).length
     const economyCount = ECONOMY_EVIDENCE.filter(r => collected.includes(r.id)).length
     const setCount = (category: DiscoveryCategory, count: number, total: number) => {
@@ -426,9 +478,9 @@ export class ArchiveUi {
       if (el) el.textContent = `${count} / ${total}`
     }
     setCount('archive', archiveCount, EVIDENCE.length)
-    setCount('land', landCount, landItems.length)
     setCount('economy', economyCount, ECONOMY_EVIDENCE.length)
     setCount('kingdom', Number(collected.includes(KINGDOM_EVIDENCE.id)), 1)
+    setCount('land', landCount, landItems.length)
   }
 
   setLandNotebookEntries(entries: WorldEvidenceRecord[]): void {
@@ -750,13 +802,33 @@ export class ArchiveUi {
   showGameOver(): void {
     this.closeInspection()
     this.closeNotebook()
+    this.closeSettings()
+    this.closeExpandedMap()
     this.inspectionOpen = false
+    this.setFinaleSubtitle(null)
+    this.setFinaleFade(1)
     this.root.querySelector('.game-over-screen')?.remove()
     const screen = document.createElement('section')
     screen.className = 'game-over-screen'
-    screen.setAttribute('role', 'status')
-    screen.innerHTML = '<div class="game-over-card"><div class="game-over-kicker">THE MISSING RECORD</div><h1>GAME OVER</h1><p dir="rtl">تهانينا أيها المستكشف. لقد أكملت THE MISSING RECORD.</p></div>'
+    screen.setAttribute('role', 'dialog')
+    screen.setAttribute('aria-modal', 'true')
+    screen.setAttribute('aria-label', 'نهاية اللعبة')
+    screen.innerHTML = `
+      <div class="game-over-card">
+        <div class="game-over-kicker">THE MISSING RECORD</div>
+        <h1>GAME OVER</h1>
+        <p dir="rtl">تهانينا أيها المستكشف. لقد أكملت THE MISSING RECORD.</p>
+        <div class="game-over-actions" dir="rtl">
+          <button type="button" class="game-over-btn is-primary" data-action="replay-game">إعادة اللعب</button>
+          <button type="button" class="game-over-btn" data-action="main-menu">العودة إلى القائمة الرئيسية</button>
+        </div>
+      </div>`
     this.root.append(screen)
+  }
+
+  hideGameOver(): void {
+    this.root.querySelector('.game-over-screen')?.remove()
+    this.setFinaleMode(false)
   }
 
   showRestorationBanner(message: string): void {
@@ -896,6 +968,12 @@ export class ArchiveUi {
     }
     if (action === 'reset-progress') {
       this.actions.resetProgress?.()
+    }
+    if (action === 'replay-game') {
+      this.actions.replayGame?.()
+    }
+    if (action === 'main-menu') {
+      this.actions.returnToMainMenu?.()
     }
   }
 
@@ -1047,11 +1125,11 @@ export class ArchiveUi {
 
   private template(): string {
     const evidenceRows = this.renderRows(EVIDENCE as unknown as WorldEvidenceRecord[])
-    const landRows = this.renderRows([LAND_EVIDENCE, ...LAND_CLUES])
     const economyRows = this.renderRows(ECONOMY_EVIDENCE)
     const kingdomRows = this.renderRows([KINGDOM_EVIDENCE])
+    const landRows = this.renderRows([...LAND_CLUES, LAND_EVIDENCE])
     const archiveMapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
-    const landMapPins = [LAND_EVIDENCE, ...LAND_CLUES].map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const landMapPins = [...LAND_CLUES, LAND_EVIDENCE].map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     const economyMapPins = ECONOMY_EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     const kingdomMapLayer = this.renderKingdomMapLayer()
     return `
@@ -1217,13 +1295,6 @@ export class ArchiveUi {
           </div>
           <div class="notebook-list">${evidenceRows}</div>
         </section>
-        <section class="notebook-category notebook-land-section" data-category="land">
-          <div class="notebook-category-head">
-            <div class="notebook-category-title"><h3>الأرض</h3><span class="notebook-category-count" data-category-count="land" dir="ltr">0 / 4</span></div>
-            <button type="button" class="category-clear-button" data-action="clear-category" data-category="land">مسح الاكتشافات</button>
-          </div>
-          <div class="notebook-land-list">${landRows}</div>
-        </section>
         <section class="notebook-category notebook-economy-section" data-category="economy">
           <div class="notebook-category-head">
             <div class="notebook-category-title"><h3>الاقتصاد</h3><span class="notebook-category-count" data-category-count="economy" dir="ltr">0 / 5</span></div>
@@ -1238,6 +1309,13 @@ export class ArchiveUi {
           </div>
           <div class="notebook-kingdom-list">${kingdomRows}</div>
         </section>
+        <section class="notebook-category notebook-land-section" data-category="land">
+          <div class="notebook-category-head">
+            <div class="notebook-category-title"><h3>الأرض</h3><span class="notebook-category-count" data-category-count="land" dir="ltr">0 / 4</span></div>
+            <button type="button" class="category-clear-button" data-action="clear-category" data-category="land">مسح الاكتشافات</button>
+          </div>
+          <div class="notebook-land-list">${landRows}</div>
+        </section>
         <div class="notebook-footer"><b>حفظ التقدّم</b><span>أربعة فصول متصلة</span><small>تُحفظ الأدلة والمهام لكل عالم تلقائيًا في متصفحك.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة تعيين اللعبة بالكامل</button></div>
       </aside>
       <section class="confirm-modal" aria-hidden="true" role="dialog" aria-modal="true">
@@ -1250,6 +1328,8 @@ export class ArchiveUi {
             <button type="button" class="quiet-button confirm-cancel-button" data-action="cancel-clear-category">إلغاء</button>
           </div>
         </div>
-      </section>`
+      </section>
+      <div class="finale-subtitle" dir="rtl" aria-live="polite"></div>
+      <div class="finale-curtain" aria-hidden="true"></div>`
   }
 }

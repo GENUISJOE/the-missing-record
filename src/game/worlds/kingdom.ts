@@ -186,7 +186,6 @@ export class KingdomWorld implements PlayableWorld {
     for (const id of options.initialMissions ?? []) {
       if (KINGDOM_MISSION_IDS.includes(id)) this.missions.add(id)
     }
-    this.returnOpen = this.missions.size === KINGDOM_MISSION_IDS.length
     this.state = {
       ...DEFAULT_STATE,
       ...options.initialState,
@@ -195,6 +194,8 @@ export class KingdomWorld implements PlayableWorld {
       textilePasses: Math.max(0, Math.min(3, Math.floor(options.initialState?.textilePasses ?? 0))),
     }
     if (this.state.unfinishedRecordCollected) this.collected.add(KINGDOM_EVIDENCE.id)
+    if (this.state.palettePieceCollected) this.collected.add(KINGDOM_PALETTE_EVIDENCE.id)
+    this.returnOpen = this.isWorldComplete()
 
     this.visualRes = createKingdomVisualResources(renderer.shadowMapSize >= 1024 ? 4 : 2)
     this.scene.background = new THREE.Color('#e2c391')
@@ -253,6 +254,16 @@ export class KingdomWorld implements PlayableWorld {
     this.controller.setInputLocked(locked)
   }
 
+  static createEmptyState(): KingdomProgressState {
+    return { ...DEFAULT_STATE }
+  }
+
+  isWorldComplete(): boolean {
+    return this.missions.size === KINGDOM_MISSION_IDS.length
+      && this.state.unfinishedRecordCollected
+      && this.state.palettePieceCollected
+  }
+
   getSpawn(): { position: THREE.Vector3; yaw: number } {
     return { position: new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z), yaw: KINGDOM_SPAWN.yaw }
   }
@@ -297,13 +308,14 @@ export class KingdomWorld implements PlayableWorld {
     this.collected.add(id)
     if (id === KINGDOM_EVIDENCE.id) this.state.unfinishedRecordCollected = true
     else this.state.palettePieceCollected = true
+    if (this.isWorldComplete()) this.returnOpen = true
     this.applyVisualState()
     this.emitProgress()
     return true
   }
 
   clearDiscoveries(): void {
-    this.collected.clear()
+    this.collected.delete(KINGDOM_EVIDENCE.id)
     this.state.unfinishedRecordCollected = false
     this.applyVisualState()
     this.emitProgress()
@@ -358,7 +370,8 @@ export class KingdomWorld implements PlayableWorld {
     const nearbyNpc = this.getNearbyNpcPrompt(next)
     const nearbyStation = nearbyNpc ? undefined : this.getNearbyStationPrompt(next)
     const nearbyActivity = nearbyNpc ?? nearbyStation
-    const finished = this.missions.size === KINGDOM_MISSION_IDS.length
+    const missionsFinished = this.missions.size === KINGDOM_MISSION_IDS.length
+    const worldComplete = this.isWorldComplete()
     const p = this.controller.player.position
     const projectedPlayer = projectKingdomPoint(p.x, p.z)
     const evidenceCoord = projectKingdomPoint(this.office.x, this.office.z)
@@ -366,17 +379,25 @@ export class KingdomWorld implements PlayableWorld {
     return {
       world: 'kingdom',
       identity: 'المملكة / KINGDOM',
-      objective: finished ? 'اكتملت مهام الطبقات الاجتماعية. عد إلى الأرشيف.' : MISSION_LABELS[next ?? 'worker-textiles'],
+      objective: worldComplete
+        ? 'اكتملت مهام المملكة وجُمعت قطعة صلاية نعرمر. عد إلى الأرشيف.'
+        : missionsFinished
+          ? (!this.state.unfinishedRecordCollected
+            ? 'افحص مكتب الحاكم واستعد السجل الإداري غير المكتمل.'
+            : 'التقط قطعة صلاية نعرمر المادية من صندوق الشواهد في القصر الملكي.')
+          : MISSION_LABELS[next ?? 'worker-textiles'],
       zone: this.zone(),
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyActivity: nearbyActivity as WorldHudState['nearbyActivity'],
-      nearbyGateway: this.nearReturn() ? 'العودة إلى الأرشيف' : undefined,
+      nearbyGateway: this.nearReturn()
+        ? (worldComplete ? 'العودة إلى الأرشيف' : 'بوابة العودة مغلقة حتى اكتمال المهام وقطعة صلاية نعرمر')
+        : undefined,
       progress: this.missions.size,
       total: KINGDOM_MISSION_IDS.length,
       collected: [...this.collected],
       kingdomMissions: [...this.missions],
       missionActive: Boolean(next),
-      missionComplete: finished,
+      missionComplete: missionsFinished,
       map: {
         x: projectedPlayer.x,
         z: projectedPlayer.z,
@@ -431,7 +452,7 @@ export class KingdomWorld implements PlayableWorld {
           {
             id: 'kingdom-return-gate',
             ...projectKingdomPoint(KINGDOM_STATION_COORDS.returnGate.x, KINGDOM_STATION_COORDS.returnGate.z),
-            active: finished,
+            active: worldComplete,
           },
         ],
       },
@@ -440,13 +461,23 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   consumeInteraction(): WorldInteraction | undefined {
-    if (this.inputLocked || (!this.input.consume('interact') && !this.input.consume('dash'))) return undefined
+    if (this.inputLocked) return undefined
+    const p = this.controller.player.position
+    if (
+      this.returnOpen
+      && this.returnCollider.active === false
+      && Math.abs(p.x) <= 2.1
+      && p.z <= -29.5
+    ) {
+      return { type: 'return-to-archive' }
+    }
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     const next = KINGDOM_MISSION_IDS.find(id => !this.missions.has(id))
     if (this.state.officeInspected && this.state.unfinishedRecordCollected && !this.state.palettePieceCollected && this.near(this.palacePalettePiece)) {
       return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
     }
     if (!next) {
-      if (this.nearReturn()) {
+      if (this.isWorldComplete() && this.nearReturn()) {
         this.returnOpen = true
         return { type: 'return-to-archive' }
       }
@@ -605,7 +636,7 @@ export class KingdomWorld implements PlayableWorld {
   private complete(id: KingdomMissionId): void {
     if (!this.missions.has(id)) {
       this.missions.add(id)
-      if (this.missions.size === KINGDOM_MISSION_IDS.length) this.returnOpen = true
+      if (this.isWorldComplete()) this.returnOpen = true
       this.applyVisualState()
       this.emitProgress()
     }

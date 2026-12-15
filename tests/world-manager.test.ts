@@ -6,9 +6,10 @@ import type { ArchiveScene } from '../src/game/archive'
 import { EVIDENCE } from '../src/game/archive'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
-import type { EconomyActivityId } from '../src/game/worlds/economy-types'
-import type { EconomyActivityState } from '../src/game/worlds/economy'
-import type { KingdomMissionId, KingdomProgressState } from '../src/game/worlds/kingdom-types'
+import { ECONOMY_EVIDENCE, type EconomyActivityState } from '../src/game/worlds/economy'
+import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from '../src/game/worlds/economy-types'
+import { KINGDOM_EVIDENCE, KINGDOM_PALETTE_EVIDENCE } from '../src/game/worlds/kingdom'
+import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressState } from '../src/game/worlds/kingdom-types'
 import { WorldManager } from '../src/game/worlds/world-manager'
 
 function createFixture(options: {
@@ -22,6 +23,7 @@ function createFixture(options: {
   initialEconomyState?: Partial<EconomyActivityState>
   initialKingdomMissions?: KingdomMissionId[]
   initialKingdomState?: Partial<KingdomProgressState>
+  canReplayWorld?: (world: 'economy' | 'kingdom' | 'land') => boolean
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -100,6 +102,7 @@ function createFixture(options: {
     initialEconomyState: options.initialEconomyState,
     initialKingdomMissions: options.initialKingdomMissions,
     initialKingdomState: options.initialKingdomState,
+    canReplayWorld: options.canReplayWorld,
   })
   return { manager, controller, renderer, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
@@ -238,7 +241,7 @@ describe('WorldManager transition lifecycle', () => {
   it('unions Archive, saved LAND, and ECONOMY evidence without duplicates before lazy worlds load', () => {
     const fixture = createFixture({ initialLandCollected: [LAND_EVIDENCE_ID, LAND_EVIDENCE_ID], initialEconomyCollected: ['economy-broken-seal', 'economy-broken-seal'] })
     fixture.manager.collectEvidence(EVIDENCE[0].id)
-    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([EVIDENCE[0].id, LAND_EVIDENCE_ID, 'economy-broken-seal'])
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([EVIDENCE[0].id, 'economy-broken-seal', LAND_EVIDENCE_ID])
     expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(true)
     expect(fixture.manager.getEvidence('economy-broken-seal')?.id).toBe('economy-broken-seal')
   })
@@ -458,7 +461,7 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.clearCategoryDiscoveries('archive')).toBe(true)
     expect(fixture.archive.collectedIds).toEqual([])
     expect(fixture.archive.landGatewayIsOpen).toBe(true)
-    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([LAND_EVIDENCE_ID, 'economy-broken-seal'])
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual(['economy-broken-seal', LAND_EVIDENCE_ID])
 
     await enterLand(fixture)
     const land = (fixture.manager as unknown as { land: LandWorld }).land
@@ -479,5 +482,118 @@ describe('WorldManager transition lifecycle', () => {
     expect(economy.isActivityComplete('scribe-briefing')).toBe(true)
     expect(economy.isActivityComplete('irrigation')).toBe(true)
     expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
+  })
+
+  it('includes saved Kingdom administrative evidence in progression order on reload before entering Kingdom', () => {
+    const fixture = createFixture({
+      initialLandCollected: [LAND_EVIDENCE_ID],
+      initialEconomyCollected: ['economy-canal-symbol'],
+      initialKingdomState: { unfinishedRecordCollected: true },
+    })
+    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+
+    expect(fixture.manager.isEvidenceCollected(KINGDOM_EVIDENCE.id)).toBe(true)
+    expect(fixture.manager.getCollectedEvidenceIds()).toEqual([
+      ...EVIDENCE.map(item => item.id),
+      'economy-canal-symbol',
+      KINGDOM_EVIDENCE.id,
+      LAND_EVIDENCE_ID,
+    ])
+    expect(fixture.manager.getHudState().notebookEntries?.map(item => item.id)).toEqual([
+      'economy-canal-symbol',
+      KINGDOM_EVIDENCE.id,
+      LAND_EVIDENCE_ID,
+    ])
+  })
+
+  it('completes collect -> exit gate open -> leave -> replay reset for ECONOMY, KINGDOM, and LAND without erasing other worlds', async () => {
+    const deposited = new Set<'economy' | 'kingdom' | 'land'>()
+    const fixture = createFixture({
+      canReplayWorld: world => deposited.has(world),
+      initialEconomyCollected: ECONOMY_EVIDENCE.slice(0, 4).map(item => item.id),
+      initialEconomyActivities: [...ECONOMY_ACTIVITY_IDS],
+      initialEconomyState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: false, scribeConfirmed: true },
+      initialKingdomMissions: [...KINGDOM_MISSION_IDS],
+      initialKingdomState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: false },
+    })
+    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+
+    // 1) ECONOMY: collect last item, verify gate opens, return, deposit, then replay resets ONLY ECONOMY
+    await enterEconomy(fixture)
+    fixture.controller.player.position.set(8, -3, 8)
+    expect(fixture.manager.collectEvidence('economy-missing-register')).toBe(true)
+    const ecoWorld = (fixture.manager as unknown as { economy: { step(dt: number): void; isWorldComplete(): boolean } }).economy
+    expect(ecoWorld.isWorldComplete()).toBe(true)
+    for (let i = 0; i < 40; i += 1) ecoWorld.step(0.05)
+    fixture.controller.player.position.set(0, 0, 13)
+    fixture.pressed.add('interact')
+    const ecoExit = fixture.manager.consumeInteraction()
+    expect(ecoExit?.type).toBe('return-to-archive')
+    await fixture.manager.request(ecoExit!)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    deposited.add('economy')
+
+    // 2) KINGDOM: collect physical palette piece, verify gate opens, return, deposit, then replay resets ONLY KINGDOM
+    await enterKingdom(fixture)
+    fixture.controller.player.position.set(16.5, 0, -1.0)
+    expect(fixture.manager.collectEvidence(KINGDOM_PALETTE_EVIDENCE.id)).toBe(true)
+    const kingdomWorld = (fixture.manager as unknown as { kingdom: { step(dt: number): void; isWorldComplete(): boolean } }).kingdom
+    expect(kingdomWorld.isWorldComplete()).toBe(true)
+    kingdomWorld.step(0.05)
+    fixture.controller.player.position.set(0, 0, -27)
+    fixture.pressed.add('interact')
+    const kingdomExit = fixture.manager.consumeInteraction()
+    expect(kingdomExit?.type).toBe('return-to-archive')
+    await fixture.manager.request(kingdomExit!)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    deposited.add('kingdom')
+
+    // 3) LAND: collect final papyrus, verify gate opens, return, deposit
+    await enterLand(fixture)
+    fixture.controller.player.position.set(18, 0.2, -310.5)
+    expect(fixture.manager.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    const landWorld = (fixture.manager as unknown as { land: LandWorld }).land
+    for (let i = 0; i < 40; i += 1) landWorld.step(0.05)
+    fixture.controller.player.position.set(0, 0, 21.1)
+    const landExit = fixture.manager.consumeInteraction()
+    expect(landExit?.type).toBe('return-to-archive')
+    await fixture.manager.request(landExit!)
+    expect(fixture.manager.activeWorldId).toBe('archive')
+    deposited.add('land')
+
+    // Replay ECONOMY: resets ECONOMY only; KINGDOM, LAND, and Archive remain intact
+    await enterEconomy(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ world: 'economy', progress: 0, total: ECONOMY_ACTIVITY_IDS.length, collected: [] })
+    expect(fixture.manager.isEvidenceCollected(KINGDOM_EVIDENCE.id)).toBe(true)
+    expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+    expect(fixture.archive.collectedIds).toEqual(EVIDENCE.map(item => item.id))
+
+    // Partial exit during ECONOMY replay resumes mid-replay without wiping again
+    fixture.controller.player.position.set(12, 0, 8)
+    expect(fixture.manager.completeActivity('scribe-briefing')).toBe(true)
+    const midEcoReturn = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await midEcoReturn
+    await enterEconomy(fixture)
+    expect(fixture.manager.getHudState().progress).toBe(1)
+
+    const backFromEco = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await backFromEco
+
+    // Replay KINGDOM: resets KINGDOM only; LAND and Archive stay intact
+    await enterKingdom(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ world: 'kingdom', progress: 0, total: 4, collected: [] })
+    expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+    expect(fixture.archive.collectedIds).toEqual(EVIDENCE.map(item => item.id))
+
+    const backFromKingdom = fixture.manager.request({ type: 'return-to-archive', immediate: true })
+    await vi.advanceTimersByTimeAsync(100)
+    await backFromKingdom
+
+    // Replay LAND: resets LAND only; Archive remains intact
+    await enterLand(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ world: 'land', progress: 0, total: 1, collected: [] })
+    expect(fixture.archive.collectedIds).toEqual(EVIDENCE.map(item => item.id))
   })
 })

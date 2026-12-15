@@ -802,6 +802,78 @@ describe('ArchiveScene solid environment collisions', () => {
       }
     }
   })
+
+  it('presents Anubis as a towering ~10m god behind the central mechanism in strict first-person POV and resets cleanly', () => {
+    const { scene } = createTestScene(EVIDENCE.map(record => record.id))
+    scene.setCameraMode('third')
+    expect(scene.playerVisual.visible).toBe(true)
+
+    const events: string[] = []
+    const subtitles: Array<string | null> = []
+    const fades: number[] = []
+    scene.setAnubisSpeechEnvelope(Array.from({ length: 170 }, (_, i) => (i % 6 < 3 ? 0.85 : 0.15)))
+    scene.startAnubisFinale(
+      () => events.push('speech'),
+      () => events.push('complete'),
+      {
+        onSnap: () => events.push('snap'),
+        onSubtitle: (text: string | null) => subtitles.push(text),
+        onFadeChange: (opacity: number) => fades.push(opacity),
+      },
+    )
+
+    // Strict first-person camera invariant immediately upon starting finale
+    expect(scene.isFinaleActive).toBe(true)
+    expect(scene.controller.cameraMode).toBe('first')
+    expect(scene.playerVisual.visible).toBe(false)
+
+    const anubis = scene.scene.getObjectByName('Anubis supernatural jackal-headed deity') as THREE.Group
+    expect(anubis).toBeDefined()
+    expect(anubis.position.z).toBeLessThan(-4.2) // behind central pedestal (-1.2) and central mechanism (3.35)
+    anubis.visible = true
+    anubis.updateMatrixWorld(true)
+    const size = new THREE.Box3().setFromObject(anubis).getSize(new THREE.Vector3())
+    expect(size.y).toBeGreaterThan(9.2)
+    anubis.visible = false
+
+    // Step through surge (0..1.25s) and manifest (1.25..2.35s)
+    for (let i = 0; i < 47; i += 1) scene.step(0.05) // t = 2.35s
+    expect(anubis.visible).toBe(true)
+    expect(events).toEqual(['speech'])
+    expect(subtitles).toContain('«ما كان ينبغي لك أن تكون هنا.»')
+    expect(scene.controller.cameraMode).toBe('first')
+    expect(scene.playerVisual.visible).toBe(false)
+    expect(scene.camera.position.y).toBeCloseTo(1.58, 1)
+
+    // Check eye contact pitch & jaw motion while speaking
+    const headPivot = scene.scene.getObjectByName('Anubis head pivot') as THREE.Group
+    const jawPivot = scene.scene.getObjectByName('Anubis jaw pivot') as THREE.Group
+    for (let i = 0; i < 20; i += 1) scene.step(0.05) // t = 3.35s
+    expect(headPivot.rotation.x).toBeGreaterThan(0.15) // looking down toward player
+    expect(jawPivot.rotation.x).toBeGreaterThan(0.02)
+
+    // Step through full 5.6s speech without cutoff -> arm raise -> snap (t ~ 9.4s)
+    for (let i = 0; i < 122; i += 1) scene.step(0.05) // t = 9.45s
+    expect(events).toEqual(['speech', 'snap'])
+    expect(subtitles[subtitles.length - 1]).toBeNull()
+    const rightShoulder = scene.scene.getObjectByName('Anubis right shoulder') as THREE.Group
+    expect(rightShoulder.rotation.x).toBeLessThan(-1.2) // arm raised forward toward player
+
+    // Step through POV vanish, Anubis disappearance, and black fade -> complete
+    for (let i = 0; i < 102; i += 1) scene.step(0.05) // t = 14.55s
+    expect(anubis.visible).toBe(false)
+    expect(events).toEqual(['speech', 'snap', 'complete'])
+    expect(fades[fades.length - 1]).toBe(1)
+    expect(scene.isFinaleActive).toBe(false)
+    expect(scene.playerVisual.visible).toBe(false)
+
+    // Complete reset restores Archive Hub & clears finale state cleanly
+    scene.resetProgress()
+    expect(scene.scene.getObjectByName('Anubis supernatural jackal-headed deity')).toBeUndefined()
+    expect(scene.archiveSequenceState).toEqual({ deposited: [], finaleStarted: false, finaleCompleted: false })
+    expect(scene.camera.fov).toBe(54)
+    expect(scene.collectedIds).toHaveLength(0)
+  })
 })
 
 describe('Arabic localization & RTL audit', () => {
@@ -1936,3 +2008,4 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     expect(combinedAngle(new THREE.Vector3(1, 0, 0), horemheb).x).toBeCloseTo(-1, 5)
   })
 })
+

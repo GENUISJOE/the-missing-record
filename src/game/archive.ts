@@ -7,7 +7,14 @@ import type { Renderer } from '../engine/renderer'
 import type { ArchiveMaterials } from './archive/materials'
 import { ExplorerController } from './worlds/explorer-controller'
 import type { WorldCollisionContext, WorldHudState, WorldInteraction } from './worlds/types'
-import { FINAL_OBJECTS, type ArchiveSequenceState, type FinalObjectId } from './worlds/archive-sequence'
+import {
+  ECONOMY_FINAL_OBJECT_ID,
+  FINAL_OBJECTS,
+  KINGDOM_FINAL_OBJECT_ID,
+  LAND_FINAL_OBJECT_ID,
+  type ArchiveSequenceState,
+  type FinalObjectId,
+} from './worlds/archive-sequence'
 import {
   buildNarmerPalettePlinth,
   buildStatueDisplayPlinth,
@@ -92,7 +99,12 @@ type ArchiveOptions = {
 
 type ExplorerState = 'idle' | 'walk' | 'run' | 'jump'
 type DepositFlight = { objectId: FinalObjectId; mesh: THREE.Group; elapsed: number; duration: number; start: THREE.Vector3; target: THREE.Vector3 }
-type FinalePhase = 'idle' | 'surge' | 'anubis' | 'snap' | 'vanish' | 'fade' | 'complete'
+type FinalePhase = 'idle' | 'surge' | 'manifest' | 'anubis' | 'raise' | 'snap' | 'vanish' | 'anubisFade' | 'fade' | 'complete'
+export type FinaleHooks = {
+  onSnap?: () => void
+  onSubtitle?: (text: string | null) => void
+  onFadeChange?: (opacity: number) => void
+}
 
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
@@ -171,6 +183,9 @@ export class ArchiveScene {
   private readonly gltfLoader = new GLTFLoader()
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1)
   private readonly sun: THREE.DirectionalLight
+  private readonly hemiLight: THREE.HemisphereLight
+  private readonly bounceLight: THREE.DirectionalLight
+  private readonly hallFog: THREE.Fog
   private galleryGroup?: THREE.Group
   private statueLoadToken = 0
   galleryLoadReport?: LoadedGalleryReport
@@ -199,7 +214,20 @@ export class ArchiveScene {
   private readonly mechanismObjects = new Map<FinalObjectId, THREE.Group>()
   private readonly depositFlights: DepositFlight[] = []
   private anubis?: THREE.Group
+  private anubisHeadPivot?: THREE.Group
+  private anubisJawPivot?: THREE.Group
+  private anubisRightShoulder?: THREE.Group
+  private anubisRightElbow?: THREE.Group
+  private anubisRightHand?: THREE.Group
+  private anubisRightThumb?: THREE.Mesh
+  private anubisRightFingers?: THREE.Mesh
+  private anubisSnapRing?: THREE.Mesh
+  private anubisSnapLight?: THREE.PointLight
   private anubisLight?: THREE.PointLight
+  private anubisKeyLight?: THREE.SpotLight
+  private anubisRimLight?: THREE.PointLight
+  private anubisAuraMaterial?: THREE.MeshBasicMaterial
+  private anubisSpeechEnvelope?: number[]
   private finaleParticles?: THREE.Points
   private playerVanishParticles?: THREE.Points
   private playerVanishVelocities?: THREE.Vector3[]
@@ -207,7 +235,14 @@ export class ArchiveScene {
   private finaleElapsed = 0
   private finaleSpeech?: () => void
   private finaleComplete?: () => void
-  private anubisHands?: THREE.Group[]
+  private finaleHooks?: FinaleHooks
+  private finaleCameraOrigin = new THREE.Vector3()
+  private finaleSnapTriggered = false
+  private finaleSpeechTriggered = false
+  private finaleSubtitleCleared = false
+  private finaleAnubisFadeBurst = false
+  private torchDimFactor = 1
+  private sceneDim = 0
 
   constructor(private readonly renderer: Renderer, private readonly input: Input, options: ArchiveOptions, controller?: ExplorerController) {
     this.controller = controller ?? new ExplorerController(renderer, input)
@@ -336,8 +371,10 @@ export class ArchiveScene {
     })
 
     this.scene.background = new THREE.Color('#201912')
-    this.scene.fog = new THREE.Fog('#30241a', 30, 92)
-    this.scene.add(new THREE.HemisphereLight('#f7ddba', '#211711', 1.35))
+    this.hallFog = new THREE.Fog('#30241a', 30, 92)
+    this.scene.fog = this.hallFog
+    this.hemiLight = new THREE.HemisphereLight('#f7ddba', '#211711', 1.35)
+    this.scene.add(this.hemiLight)
 
     const sun = new THREE.DirectionalLight('#ffe1ad', 3.4)
     sun.position.set(-25, 34, 18)
@@ -357,6 +394,7 @@ export class ArchiveScene {
     const bounceLight = new THREE.DirectionalLight('#f4c78d', 1.05)
     bounceLight.position.set(8, -20, -24)
     bounceLight.castShadow = false
+    this.bounceLight = bounceLight
     this.scene.add(bounceLight)
 
     this.scene.add(this.buildRoom())
@@ -423,17 +461,90 @@ export class ArchiveScene {
     return true
   }
 
-  startAnubisFinale(onSpeech: () => void, onComplete: () => void): void {
+  setAnubisSpeechEnvelope(envelope: number[]): void {
+    this.anubisSpeechEnvelope = envelope
+  }
+
+  startAnubisFinale(onSpeech: () => void, onComplete: () => void, hooks?: FinaleHooks): void {
     if (this.finalePhase !== 'idle') return
     this.finalePhase = 'surge'
     this.finaleElapsed = 0
     this.finaleSpeech = onSpeech
     this.finaleComplete = onComplete
+    this.finaleHooks = hooks
+    this.finaleSnapTriggered = false
+    this.finaleSpeechTriggered = false
+    this.finaleSubtitleCleared = false
+    this.finaleAnubisFadeBurst = false
     this.setInputLocked(true)
+    this.setCameraMode('first')
     this.player.visible = true
-    this.playerVisual.visible = true
-    this.controller.setScriptedCamera(new THREE.Vector3(0, 4.3, 12.6), new THREE.Vector3(0, 3.4, -1.8))
+    this.playerVisual.visible = false
+    ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0
+    this.finaleCameraOrigin.set(this.player.position.x, this.player.position.y + 1.58, this.player.position.z)
+    this.controller.setScriptedCamera(
+      this.finaleCameraOrigin.clone(),
+      new THREE.Vector3(0, 4.45, 3.35),
+      { fov: 54, roll: 0, lerpSpeed: 5.0 },
+    )
     this.buildAnubisFinaleActors()
+    hooks?.onSubtitle?.(null)
+    hooks?.onFadeChange?.(0)
+  }
+
+  resetFinaleState(): void {
+    this.finalePhase = 'idle'
+    this.finaleElapsed = 0
+    this.finaleSpeech = undefined
+    this.finaleComplete = undefined
+    this.finaleHooks?.onSubtitle?.(null)
+    this.finaleHooks?.onFadeChange?.(0)
+    this.finaleHooks = undefined
+    this.anubisSpeechEnvelope = undefined
+    this.finaleSnapTriggered = false
+    this.finaleSpeechTriggered = false
+    this.finaleSubtitleCleared = false
+    this.finaleAnubisFadeBurst = false
+    this.torchDimFactor = 1
+    this.sceneDim = 0
+    this.hemiLight.intensity = 1.35
+    this.sun.intensity = 3.4
+    this.bounceLight.intensity = 1.05
+    if (this.scene.background instanceof THREE.Color) this.scene.background.set('#201912')
+    this.hallFog.color.set('#30241a')
+    if (this.mechanismCore) {
+      this.mechanismCore.rotation.set(0, 0, 0)
+    }
+    this.anubis?.removeFromParent()
+    this.anubis = undefined
+    this.anubisHeadPivot = undefined
+    this.anubisJawPivot = undefined
+    this.anubisRightShoulder = undefined
+    this.anubisRightElbow = undefined
+    this.anubisRightHand = undefined
+    this.anubisRightThumb = undefined
+    this.anubisRightFingers = undefined
+    this.anubisSnapRing = undefined
+    this.anubisSnapLight?.removeFromParent()
+    this.anubisSnapLight = undefined
+    this.anubisLight?.removeFromParent()
+    this.anubisLight = undefined
+    this.anubisKeyLight?.target.removeFromParent()
+    this.anubisKeyLight?.removeFromParent()
+    this.anubisKeyLight = undefined
+    this.anubisRimLight?.removeFromParent()
+    this.anubisRimLight = undefined
+    this.anubisAuraMaterial = undefined
+    this.finaleParticles?.removeFromParent()
+    this.finaleParticles = undefined
+    this.playerVanishParticles?.removeFromParent()
+    this.playerVanishParticles = undefined
+    this.playerVanishVelocities = undefined
+    this.player.visible = true
+    this.playerVisual.scale.setScalar(1)
+    ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28
+    this.controller.clearScriptedCamera()
+    this.setCameraMode('first')
   }
 
   get isFinaleActive(): boolean { return this.finalePhase !== 'idle' && this.finalePhase !== 'complete' }
@@ -501,6 +612,8 @@ export class ArchiveScene {
 
   attachPlayer(): void {
     this.landPortalTriggered = false
+    this.economyPortalTriggered = false
+    this.kingdomPortalTriggered = false
     this.controller.attachTo(this.scene)
   }
 
@@ -532,10 +645,11 @@ export class ArchiveScene {
   }
 
   getObjective(): string {
+    const deposits = new Set(this.sequenceState.deposited)
     if (this.availableDeposit) return 'اقترب من الآلية المصرية العائمة وأودع القرينة التالية.'
-    if (this.economyGatewayUnlocked) return 'اتجه إلى بوابة الاقتصاد.'
-    if (this.kingdomGatewayUnlocked) return 'اتجه إلى بوابة المملكة.'
-    if (this.landGatewayUnlocked) return 'اتجه إلى بوابة الأرض.'
+    if (this.landGatewayUnlocked && !deposits.has(LAND_FINAL_OBJECT_ID)) return 'اتجه إلى بوابة الأرض.'
+    if (this.kingdomGatewayUnlocked && !deposits.has(KINGDOM_FINAL_OBJECT_ID)) return 'اتجه إلى بوابة المملكة.'
+    if (this.economyGatewayUnlocked && !deposits.has(ECONOMY_FINAL_OBJECT_ID)) return 'اتجه إلى بوابة الاقتصاد.'
     if (this.progressComplete) return 'اكتملت أدلة الأرشيف. تابع استعادة السجل عبر العوالم الثلاثة.'
     if (!this.collected.has('record-fragment')) return 'ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.'
     if (!this.collected.has('stone-palette-fragment')) return 'تفقّد الجناح الغربي وافحص صلاية نعرمر غير المكتملة لتكتشف دليلها.'
@@ -618,6 +732,12 @@ export class ArchiveScene {
   }
 
   resetProgress(): void {
+    this.resetFinaleState()
+    for (const flight of this.depositFlights) flight.mesh.removeFromParent()
+    this.depositFlights.length = 0
+    this.sequenceState = { deposited: [], finaleStarted: false, finaleCompleted: false }
+    this.availableDeposit = undefined
+    this.applyMechanismState()
     this.collected.clear()
     for (const [, marker] of this.evidenceMarkers) {
       marker.visible = true
@@ -690,6 +810,7 @@ export class ArchiveScene {
       nearbyGateway: this.getNearbyGateway(),
       landPortalOpen: this.isLandPortalTraversable(),
       economyPortalOpen: this.isEconomyPortalTraversable(),
+      kingdomPortalOpen: this.isKingdomPortalTraversable(),
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -996,7 +1117,7 @@ export class ArchiveScene {
     this.torches.forEach((light, i) => {
       const flicker =
         0.95 + Math.sin(this.elapsed * 5.2 + i * 1.9) * 0.036 + Math.sin(this.elapsed * 11.7 + i * 3.1) * 0.018
-      light.intensity = 1.5 * flicker
+      light.intensity = 1.5 * flicker * this.torchDimFactor
       const baseX = (light.userData.baseX as number | undefined) ?? light.position.x
       const baseZ = (light.userData.baseZ as number | undefined) ?? light.position.z
       light.position.set(
@@ -1137,188 +1258,717 @@ export class ArchiveScene {
     if (this.anubis) return
     const deity = new THREE.Group()
     deity.name = 'Anubis supernatural jackal-headed deity'
-    deity.position.set(0, 0, -2.6)
+    // Monumental 10.2m god standing directly behind the central Archive mechanism & pedestal, facing +Z toward the player.
+    deity.position.set(0, 0, -5.05)
     deity.visible = false
-    const skin = new THREE.MeshStandardMaterial({ color: '#9b6848', roughness: 0.78, metalness: 0.02 })
-    const dark = new THREE.MeshStandardMaterial({ color: '#15131a', roughness: 0.52, metalness: 0.18 })
-    const linen = new THREE.MeshStandardMaterial({ color: '#d6bd8b', roughness: 0.84, metalness: 0.02 })
-    const gold = new THREE.MeshStandardMaterial({ color: '#d6a84d', roughness: 0.28, metalness: 0.82, emissive: '#5c3b12', emissiveIntensity: 0.32 })
-    const lapis = new THREE.MeshStandardMaterial({ color: '#214f72', roughness: 0.38, metalness: 0.42, emissive: '#0b2130', emissiveIntensity: 0.22 })
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.5, 8, 16), skin)
-    torso.position.y = 2.05
-    torso.scale.set(1.0, 1.18, 0.72)
-    deity.add(torso)
-    const kilt = new THREE.Mesh(new THREE.ConeGeometry(0.92, 1.1, 4), linen)
-    kilt.position.set(0, 0.78, 0)
-    kilt.scale.z = 0.68
-    kilt.rotation.y = Math.PI / 4
+
+    const obsidianSkin = new THREE.MeshStandardMaterial({
+      color: '#1b1721',
+      roughness: 0.42,
+      metalness: 0.22,
+      emissive: '#0c0811',
+      emissiveIntensity: 0.28,
+    })
+    const royalLinen = new THREE.MeshStandardMaterial({
+      color: '#e5d4ad',
+      roughness: 0.78,
+      metalness: 0.04,
+      emissive: '#261b0b',
+      emissiveIntensity: 0.14,
+    })
+    const divineGold = new THREE.MeshStandardMaterial({
+      color: '#e4b756',
+      roughness: 0.25,
+      metalness: 0.86,
+      emissive: '#6e4710',
+      emissiveIntensity: 0.42,
+    })
+    const lapis = new THREE.MeshStandardMaterial({
+      color: '#1d577b',
+      roughness: 0.34,
+      metalness: 0.36,
+      emissive: '#0a2538',
+      emissiveIntensity: 0.3,
+    })
+    const eyeGlow = new THREE.MeshStandardMaterial({
+      color: '#ffdf78',
+      roughness: 0.15,
+      metalness: 0.1,
+      emissive: '#ffb830',
+      emissiveIntensity: 2.8,
+    })
+
+    // Stepped obsidian & gold dais grounding the towering deity cleanly on the hall floor.
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.34, 3.2), obsidianSkin)
+    plinth.position.y = 0.17
+    plinth.castShadow = true
+    plinth.receiveShadow = true
+    const plinthGold = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.1, 2.88), divineGold)
+    plinthGold.position.y = 0.38
+    deity.add(plinth, plinthGold)
+
+    // Muscular striding legs (+Z forward stride) with golden anklets and sandaled feet.
+    const legDefs: Array<{ x: number; z: number; rotX: number }> = [
+      { x: -0.62, z: 0.36, rotX: -0.14 },
+      { x: 0.62, z: -0.24, rotX: 0.14 },
+    ]
+    for (const legDef of legDefs) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.34, 3.05, 14), obsidianSkin)
+      leg.position.set(legDef.x, 1.9, legDef.z)
+      leg.rotation.x = legDef.rotX
+      leg.castShadow = true
+      const anklet = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.08, 8, 18), divineGold)
+      anklet.rotation.x = Math.PI / 2
+      anklet.position.set(legDef.x, 0.72, legDef.z + (legDef.rotX < 0 ? 0.16 : -0.14))
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 1.15), obsidianSkin)
+      foot.position.set(legDef.x, 0.54, legDef.z + (legDef.rotX < 0 ? 0.36 : -0.06))
+      deity.add(leg, anklet, foot)
+    }
+
+    // Pleated royal linen Shendyt kilt, broad golden girdle belt, and ceremonial front apron (+Z).
+    const kilt = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.38, 1.65, 14), royalLinen)
+    kilt.position.set(0, 3.35, 0.04)
+    kilt.scale.z = 0.76
+    kilt.castShadow = true
     deity.add(kilt)
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.16, 0.18), gold)
-    belt.position.set(0, 1.28, -0.58)
+
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.04, 0.36, 18), divineGold)
+    belt.position.set(0, 4.18, 0.04)
+    belt.scale.z = 0.74
     deity.add(belt)
+
+    const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.16), lapis)
+    beltBuckle.position.set(0, 4.18, 0.78)
+    const beltFrame = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.54, 0.1), divineGold)
+    beltFrame.position.set(0, 4.18, 0.73)
+    deity.add(beltFrame, beltBuckle)
+
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.64, 1.65, 0.12), divineGold)
+    apron.position.set(0, 3.22, 0.88)
+    apron.rotation.x = -0.14
+    const apronInlay = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.36, 0.14), lapis)
+    apronInlay.position.set(0, 3.22, 0.9)
+    apronInlay.rotation.x = -0.14
+    deity.add(apron, apronInlay)
+
+    // Sculpted V-tapered divine torso via LatheGeometry (y = 4.05 .. 7.1).
+    const torsoProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.88, 0.0),
+      new THREE.Vector2(0.95, 0.75),
+      new THREE.Vector2(1.26, 1.75),
+      new THREE.Vector2(1.42, 2.38),
+      new THREE.Vector2(1.18, 2.74),
+      new THREE.Vector2(0.56, 3.02),
+    ]
+    const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoProfile, 18), obsidianSkin)
+    torso.position.set(0, 4.08, 0)
+    torso.scale.set(1.08, 1.0, 0.72)
+    torso.castShadow = true
+    deity.add(torso)
+
+    // Crossed golden chest harness straps & pectoral centerpiece facing +Z.
+    for (const side of [-1, 1]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.45, 0.14), divineGold)
+      strap.position.set(side * 0.42, 5.45, 0.82)
+      strap.rotation.z = side * 0.44
+      strap.rotation.x = -0.12
+      deity.add(strap)
+    }
+    const pectoral = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), lapis)
+    pectoral.position.set(0, 5.55, 0.96)
+    pectoral.scale.set(1.2, 1.35, 0.45)
+    const pectoralRim = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.06, 8, 18), divineGold)
+    pectoralRim.position.set(0, 5.55, 0.95)
+    deity.add(pectoral, pectoralRim)
+
+    // Multi-ring Wesekh collar encircling neck & broad shoulders.
     const collar = new THREE.Group()
-    collar.position.set(0, 3.27, -0.02)
+    collar.position.set(0, 6.72, 0.05)
     for (let i = 0; i < 5; i += 1) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.52 - i * 0.045, 0.055, 8, 28), i % 2 ? lapis : gold)
-      band.rotation.x = Math.PI / 2
-      band.scale.y = 0.48
-      band.position.y = -i * 0.055
-      collar.add(band)
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.18 - i * 0.13, 0.095, 10, 32),
+        i % 2 === 0 ? divineGold : lapis,
+      )
+      ring.rotation.x = Math.PI / 2 + 0.12
+      ring.scale.y = 0.76
+      ring.position.y = i * 0.09
+      collar.add(ring)
     }
     deity.add(collar)
-    const shoulderMantle = new THREE.Mesh(new THREE.ConeGeometry(1.05, 0.5, 6), linen)
-    shoulderMantle.position.set(0, 3.0, 0)
-    shoulderMantle.rotation.x = Math.PI
-    shoulderMantle.scale.z = 0.64
-    deity.add(shoulderMantle)
-    for (const x of [-0.42, 0.42]) {
-      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.85, 8, 12), skin)
-      limb.position.set(x, 1.15, 0)
-      deity.add(limb)
+
+    // Tripartite Nemes front lappets resting on shoulders (+Z) and sculpted rear veil (-Z).
+    for (const side of [-1, 1]) {
+      const lappet = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.55, 0.34), lapis)
+      lappet.position.set(side * 0.92, 6.58, 0.46)
+      lappet.rotation.z = -side * 0.08
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.38), divineGold)
+      trim.position.set(side * 0.92, 5.95, 0.46)
+      deity.add(lappet, trim)
     }
-    this.anubisHands = []
-    for (const x of [-0.92, 0.92]) {
-      const arm = new THREE.Group()
-      arm.position.set(x, 2.75, 0)
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 1.35, 8, 10), skin)
-      upper.rotation.z = x < 0 ? -0.28 : 0.28
-      arm.add(upper)
-      deity.add(arm)
-      this.anubisHands.push(arm)
+
+    // Articulated Jackal Head Pivot (tracks player's camera directly + animates jaw while speaking).
+    const headPivot = new THREE.Group()
+    headPivot.name = 'Anubis head pivot'
+    headPivot.position.set(0, 7.64, 0.1)
+
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.74, 20, 16), obsidianSkin)
+    cranium.scale.set(0.86, 1.06, 1.12)
+    headPivot.add(cranium)
+
+    // Nemes back hood framing behind head without covering face.
+    const nemesBack = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 1.08, 1.75, 12), lapis)
+    nemesBack.position.set(0, -0.35, -0.32)
+    nemesBack.scale.set(1.06, 1.0, 0.62)
+    headPivot.add(nemesBack)
+
+    // Golden royal diadem & Uraeus cobra crest facing +Z.
+    const diadem = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.085, 10, 28), divineGold)
+    diadem.rotation.x = Math.PI / 2
+    diadem.position.set(0, 0.36, 0.08)
+    const uraeus = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 8), divineGold)
+    uraeus.position.set(0, 0.56, 0.72)
+    uraeus.rotation.x = 0.25
+    headPivot.add(diadem, uraeus)
+
+    // Long sculpted upper jackal snout extending +Z toward player.
+    const upperSnout = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 1.28, 12), obsidianSkin)
+    upperSnout.rotation.x = Math.PI / 2 + 0.06
+    upperSnout.scale.set(0.82, 1.0, 0.68)
+    upperSnout.position.set(0, -0.02, 1.02)
+    headPivot.add(upperSnout)
+
+    const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), obsidianSkin)
+    noseTip.scale.set(1.05, 0.8, 0.9)
+    noseTip.position.set(0, -0.04, 1.66)
+    const muzzleGold = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.04, 8, 18), divineGold)
+    muzzleGold.position.set(0, -0.02, 0.76)
+    muzzleGold.scale.set(0.95, 0.72, 1.0)
+    headPivot.add(noseTip, muzzleGold)
+
+    // Articulated lower jaw pivot hinged cleanly beneath the snout for speaking animation.
+    const jawPivot = new THREE.Group()
+    jawPivot.name = 'Anubis jaw pivot'
+    jawPivot.position.set(0, -0.18, 0.42)
+    const lowerJaw = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 1.04, 10), obsidianSkin)
+    lowerJaw.rotation.x = Math.PI / 2
+    lowerJaw.scale.set(0.84, 1.0, 0.52)
+    lowerJaw.position.set(0, -0.06, 0.52)
+    const chinGold = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.14), divineGold)
+    chinGold.position.set(0, -0.22, 0.92)
+    jawPivot.add(lowerJaw, chinGold)
+    headPivot.add(jawPivot)
+    this.anubisJawPivot = jawPivot
+
+    // Piercing glowing golden-amber eyes facing +Z under sculpted brow ridges.
+    for (const side of [-1, 1]) {
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.22), divineGold)
+      brow.position.set(side * 0.28, 0.22, 0.66)
+      brow.rotation.z = -side * 0.18
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), eyeGlow)
+      eye.scale.set(1.15, 0.72, 0.75)
+      eye.position.set(side * 0.27, 0.13, 0.68)
+      headPivot.add(brow, eye)
     }
-    const jackal = new THREE.Group()
-    jackal.position.set(0, 4.25, 0)
-    const nemes = new THREE.Mesh(new THREE.ConeGeometry(0.92, 1.9, 4), linen)
-    nemes.position.set(0, 0.1, 0.18)
-    nemes.scale.z = 0.56
-    nemes.rotation.y = Math.PI / 4
-    jackal.add(nemes)
-    const crownBand = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.09, 8, 24), gold)
-    crownBand.rotation.x = Math.PI / 2
-    crownBand.position.y = 0.18
-    jackal.add(crownBand)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.66, 18, 14), dark)
-    head.scale.set(0.78, 1.2, 0.92)
-    jackal.add(head)
-    const muzzle = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 0.72, 8, 12), dark)
-    muzzle.rotation.x = Math.PI / 2
-    muzzle.position.set(0, -0.15, -0.58)
-    jackal.add(muzzle)
-    for (const x of [-0.38, 0.38]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.23, 1.05, 4), dark)
-      ear.position.set(x, 0.84, 0)
-      ear.rotation.z = x > 0 ? -0.16 : 0.16
-      jackal.add(ear)
+
+    // Tall sweeping jackal ears reaching ~10.2m world height.
+    for (const side of [-1, 1]) {
+      const earGroup = new THREE.Group()
+      earGroup.position.set(side * 0.44, 0.68, -0.05)
+      earGroup.rotation.z = -side * 0.12
+      earGroup.rotation.x = -0.08
+      const earOuter = new THREE.Mesh(new THREE.ConeGeometry(0.25, 1.88, 6), obsidianSkin)
+      earOuter.scale.set(0.72, 1.0, 0.46)
+      earOuter.position.y = 0.94
+      const earInner = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.48, 4), lapis)
+      earInner.scale.set(0.66, 1.0, 0.26)
+      earInner.position.set(0, 0.86, 0.07)
+      const earTrim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.032, 6, 16), divineGold)
+      earTrim.rotation.x = Math.PI / 2
+      earTrim.scale.set(0.75, 0.52, 1)
+      earTrim.position.y = 0.12
+      earGroup.add(earOuter, earInner, earTrim)
+      headPivot.add(earGroup)
     }
-    deity.add(jackal)
-    for (const x of [-0.62, 0.62]) {
-      const staff = new THREE.Group()
-      staff.position.set(x, 2.0, -0.1)
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.45, 8), gold)
-      shaft.rotation.z = x < 0 ? -0.08 : 0.08
-      staff.add(shaft)
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), lapis)
-      finial.position.y = 1.25
-      staff.add(finial)
-      deity.add(staff)
-    }
-    const auraMaterial = new THREE.MeshBasicMaterial({ color: '#c7a35b', transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending })
-    const aura = new THREE.Mesh(new THREE.SphereGeometry(2.15, 20, 16), auraMaterial)
-    aura.position.y = 2.65
-    deity.add(aura)
-    for (const radius of [1.7, 2.35, 2.8]) {
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.025, 6, 48), auraMaterial.clone())
-      halo.rotation.x = Math.PI / 2
-      halo.position.y = 2.7
-      halo.userData.auraHalo = true
-      deity.add(halo)
-    }
+
+    deity.add(headPivot)
+    this.anubisHeadPivot = headPivot
+
+    // Left Arm gripping tall ceremonial Was-scepter / Ankh staff grounded on plinth.
+    const leftArm = new THREE.Group()
+    leftArm.position.set(-1.44, 6.45, 0.05)
+    const leftUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.23, 1.56, 12), obsidianSkin)
+    leftUpper.position.set(-0.08, -0.74, 0.08)
+    leftUpper.rotation.z = -0.14
+    leftUpper.rotation.x = -0.18
+    const leftFore = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 1.45, 12), obsidianSkin)
+    leftFore.position.set(-0.18, -1.62, 0.56)
+    leftFore.rotation.x = -0.72
+    const leftBracer = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.21, 0.48, 12), divineGold)
+    leftBracer.position.set(-0.18, -1.68, 0.64)
+    leftBracer.rotation.x = -0.72
+    leftArm.add(leftUpper, leftFore, leftBracer)
+    deity.add(leftArm)
+
+    const staff = new THREE.Group()
+    staff.position.set(-1.65, 0.35, 0.98)
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 8.2, 12), divineGold)
+    shaft.position.y = 4.1
+    const ankhLoop = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.07, 10, 20), divineGold)
+    ankhLoop.position.set(0, 8.48, 0)
+    const ankhBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.12), divineGold)
+    ankhBar.position.set(0, 8.08, 0)
+    const ankhGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), lapis)
+    ankhGem.position.set(0, 8.48, 0)
+    staff.add(shaft, ankhLoop, ankhBar, ankhGem)
+    deity.add(staff)
+
+    // Right Articulated Arm + Elbow + Snap Hand Rig (raises cleanly into camera view & snaps fingers).
+    const rightShoulder = new THREE.Group()
+    rightShoulder.name = 'Anubis right shoulder'
+    rightShoulder.position.set(1.44, 6.45, 0.05)
+
+    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), obsidianSkin)
+    const rightUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.23, 1.56, 12), obsidianSkin)
+    rightUpper.position.set(0.06, -0.76, 0)
+    const rightArmlet = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.055, 8, 18), divineGold)
+    rightArmlet.rotation.x = Math.PI / 2
+    rightArmlet.position.set(0.06, -0.62, 0)
+    rightShoulder.add(shoulderCap, rightUpper, rightArmlet)
+
+    const rightElbow = new THREE.Group()
+    rightElbow.name = 'Anubis right elbow'
+    rightElbow.position.set(0.08, -1.52, 0)
+    const rightFore = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.17, 1.46, 12), obsidianSkin)
+    rightFore.position.set(0, -0.72, 0)
+    const rightBracer = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.48, 12), divineGold)
+    rightBracer.position.set(0, -1.04, 0)
+    rightElbow.add(rightFore, rightBracer)
+
+    const rightHand = new THREE.Group()
+    rightHand.name = 'Anubis right hand'
+    rightHand.position.set(0, -1.48, 0)
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.18), obsidianSkin)
+    palm.position.y = -0.14
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 6, 8), obsidianSkin)
+    thumb.position.set(-0.14, -0.2, 0.12)
+    thumb.rotation.z = 0.45
+    const snapFingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.34, 6, 8), obsidianSkin)
+    snapFingers.position.set(0.04, -0.44, 0.06)
+    const curledFingers = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.14), obsidianSkin)
+    curledFingers.position.set(0.1, -0.34, -0.02)
+    rightHand.add(palm, thumb, snapFingers, curledFingers)
+
+    // Expanding golden-turquoise shockwave ring & burst light at Anubis's fingertips for the snap.
+    const snapRingMat = new THREE.MeshBasicMaterial({
+      color: '#ffe38e',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    const snapRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 32), snapRingMat)
+    snapRing.position.set(0, -0.42, 0.16)
+    rightHand.add(snapRing)
+
+    rightElbow.add(rightHand)
+    rightShoulder.add(rightElbow)
+    deity.add(rightShoulder)
+
+    this.anubisRightShoulder = rightShoulder
+    this.anubisRightElbow = rightElbow
+    this.anubisRightHand = rightHand
+    this.anubisRightThumb = thumb
+    this.anubisRightFingers = snapFingers
+    this.anubisSnapRing = snapRing
+
+    // Subtle ground divine seal & restrained shoulder halo (never obscuring face or chest).
+    const auraMaterial = new THREE.MeshBasicMaterial({
+      color: '#e5ba5c',
+      transparent: true,
+      opacity: 0.1,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const groundSeal = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.55, 48), auraMaterial)
+    groundSeal.rotation.x = -Math.PI / 2
+    groundSeal.position.y = 0.04
+    const innerSeal = new THREE.Mesh(new THREE.RingGeometry(1.65, 1.78, 48), auraMaterial)
+    innerSeal.rotation.x = -Math.PI / 2
+    innerSeal.position.y = 0.045
+    deity.add(groundSeal, innerSeal)
+    this.anubisAuraMaterial = auraMaterial
+
     this.anubis = deity
     this.scene.add(deity)
-    const light = new THREE.PointLight('#d6a84d', 0, 12, 2)
-    light.position.set(0, 4.2, -1.5)
-    this.anubisLight = light
-    this.scene.add(light)
-    const positions = new Float32Array(360 * 3)
-    for (let i = 0; i < positions.length; i += 3) {
-      positions[i] = (Math.random() - 0.5) * 5.0
-      positions[i + 1] = Math.random() * 5.2
-      positions[i + 2] = -2.6 + (Math.random() - 0.5) * 2.5
+
+    // Hero Key Spotlight aimed directly down onto Anubis's jackal face, gold collar, and snapping hand.
+    const keySpot = new THREE.SpotLight('#ffd888', 0, 26, 0.56, 0.62, 1.2)
+    keySpot.position.set(2.1, 10.7, 2.2)
+    keySpot.target.position.set(0, 6.4, -5.05)
+    keySpot.castShadow = false
+    this.anubisKeyLight = keySpot
+    this.scene.add(keySpot, keySpot.target)
+
+    // Dramatic cool-turquoise rim light behind Anubis separating his 10m silhouette from the north wall.
+    const rimLight = new THREE.PointLight('#74d0f2', 0, 18, 1.5)
+    rimLight.position.set(0, 8.3, -8.35)
+    this.anubisRimLight = rimLight
+    this.scene.add(rimLight)
+
+    // Warm golden chest/face fill light in front of Anubis.
+    const fillLight = new THREE.PointLight('#efc05b', 0, 22, 1.4)
+    fillLight.position.set(0, 6.2, -1.9)
+    this.anubisLight = fillLight
+    this.scene.add(fillLight)
+
+    // Snap flash point light positioned near his snapping hand.
+    const snapLight = new THREE.PointLight('#fff0b5', 0, 18, 1.5)
+    snapLight.position.set(1.2, 6.8, -3.1)
+    this.anubisSnapLight = snapLight
+    this.scene.add(snapLight)
+
+    // Subtle rising ambient motes around Anubis's flanks (far sparser and outside center sightline).
+    const count = 180
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1
+      const spreadX = side * (2.2 + Math.random() * 2.8)
+      positions[i * 3] = spreadX
+      positions[i * 3 + 1] = 0.4 + Math.random() * 9.5
+      positions[i * 3 + 2] = -5.05 + (Math.random() - 0.5) * 3.8
     }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    this.finaleParticles = new THREE.Points(geometry, new THREE.PointsMaterial({ color: '#e6c06b', size: 0.055, transparent: true, opacity: 0, depthWrite: false }))
+    this.finaleParticles = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({
+        color: '#f0cc75',
+        size: 0.06,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
     this.scene.add(this.finaleParticles)
   }
 
-  private emitPlayerVanishParticles(): void {
+  private emitFirstPersonVanishParticles(): void {
     if (this.playerVanishParticles) return
-    const count = 260
+    const count = 320
     const positions = new Float32Array(count * 3)
     const velocities: THREE.Vector3[] = []
-    const origin = this.player.position.clone().add(new THREE.Vector3(0, 0.9, 0))
+    const origin = this.camera.position.clone()
     for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = origin.x + (Math.random() - 0.5) * 0.45
-      positions[i * 3 + 1] = origin.y + Math.random() * 1.7
-      positions[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.35
-      velocities.push(new THREE.Vector3((Math.random() - 0.5) * 1.3, 0.45 + Math.random() * 1.8, (Math.random() - 0.5) * 1.3))
+      const angle = Math.random() * Math.PI * 2
+      const radius = 0.55 + Math.random() * 1.45
+      positions[i * 3] = origin.x + Math.cos(angle) * radius
+      positions[i * 3 + 1] = origin.y - 1.1 + Math.random() * 1.9
+      positions[i * 3 + 2] = origin.z - 0.6 + Math.sin(angle) * radius
+      velocities.push(new THREE.Vector3(
+        Math.cos(angle + 1.1) * (0.45 + Math.random() * 0.9),
+        0.75 + Math.random() * 1.95,
+        Math.sin(angle + 1.1) * (0.45 + Math.random() * 0.9) - 0.35,
+      ))
     }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    this.playerVanishParticles = new THREE.Points(geometry, new THREE.PointsMaterial({ color: '#f1cc72', size: 0.075, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }))
+    this.playerVanishParticles = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({
+        color: '#f6d680',
+        size: 0.085,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
     this.playerVanishVelocities = velocities
     this.scene.add(this.playerVanishParticles)
   }
 
+  private emitAnubisDisappearDust(): void {
+    if (!this.finaleParticles) return
+    const pos = this.finaleParticles.geometry.getAttribute('position') as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i += 1) {
+      const angle = Math.random() * Math.PI * 2
+      const r = Math.random() * 1.9
+      pos.setXYZ(
+        i,
+        Math.cos(angle) * r,
+        0.5 + Math.random() * 8.8,
+        -5.05 + Math.sin(angle) * r,
+      )
+    }
+    pos.needsUpdate = true
+  }
+
+  private sampleAnubisSpeechAmplitude(speechSeconds: number): number {
+    if (speechSeconds < 0 || speechSeconds > 5.55) return 0
+    const env = this.anubisSpeechEnvelope
+    if (env && env.length > 0) {
+      const idx = Math.min(env.length - 1, Math.floor(speechSeconds * 30))
+      return env[idx]
+    }
+    // Natural fallback Arabic phrase cadence over 5.6s when audio hasn't decoded yet.
+    const pulse = Math.max(0, Math.sin(speechSeconds * 11.4)) * 0.65 + Math.max(0, Math.sin(speechSeconds * 6.1 + 0.8)) * 0.35
+    const phraseEnvelope = speechSeconds < 0.25 ? speechSeconds / 0.25 : speechSeconds > 4.9 ? Math.max(0, (5.55 - speechSeconds) / 0.65) : 1
+    return THREE.MathUtils.clamp(pulse * phraseEnvelope, 0, 1)
+  }
+
   private updateAnubisFinale(dt: number): void {
     if (this.finalePhase === 'idle' || this.finalePhase === 'complete') return
+    // Guarantee strict first-person visibility invariant throughout the entire finale.
+    this.playerVisual.visible = false
     this.finaleElapsed += dt
     const t = this.finaleElapsed
-    if (this.finalePhase === 'surge' && t >= 1.2) {
-      this.finalePhase = 'anubis'
-      if (this.anubis) this.anubis.visible = true
-      this.finaleSpeech?.()
-    }
-    if (this.finalePhase === 'anubis' && t >= 5.0) this.finalePhase = 'snap'
-    if (this.finalePhase === 'snap') {
-      this.anubisHands?.forEach((hand, index) => { hand.rotation.z = (index === 0 ? -1 : 1) * (0.28 + Math.sin(t * 30) * 0.08) })
-      if (t >= 5.35) {
-        this.emitPlayerVanishParticles()
-        this.finalePhase = 'vanish'
+
+    // Phase timeline (14.4s total, keeping full 5.6s intact for /audio/anubis-final-line.wav):
+    // 0.00 - 1.20: surge      (mechanism flares, hall dims, player turns/steps to clear first-person vantage)
+    // 1.20 - 2.25: manifest   (Anubis manifests at 10.2m height behind mechanism, camera tilts up to his eyes)
+    // 2.25 - 7.85: anubis     (eye contact + full 5.6s Arabic line + jaw movement + subtle dread tremor)
+    // 7.85 - 9.35: raise      (Anubis raises articulated right arm forward toward the player)
+    // 9.35 - 9.80: snap       (finger snap + shockwave ring + flash + crisp snap SFX)
+    // 9.80 - 11.75: vanish    (snap triggers player golden-dust disappearance in strict first-person POV)
+    // 11.75 - 12.95: anubisFade (Anubis dissolves into golden motes & shadow)
+    // 12.95 - 14.35: fade     (screen fades cleanly to pure black -> complete -> Game Over menu)
+
+    if (t >= 1.2 && this.finalePhase === 'surge') {
+      this.finalePhase = 'manifest'
+      if (this.anubis) {
+        this.anubis.visible = true
+        this.anubis.position.y = -0.35
       }
     }
-    if (this.finalePhase === 'vanish' && t >= 7.2) {
+    if (t >= 2.25 && !this.finaleSpeechTriggered) {
+      this.finaleSpeechTriggered = true
+      this.finalePhase = 'anubis'
+      this.finaleHooks?.onSubtitle?.('«ما كان ينبغي لك أن تكون هنا.»')
+      this.finaleSpeech?.()
+    }
+    if (t >= 7.85 && this.finalePhase === 'anubis') {
+      this.finalePhase = 'raise'
+    }
+    if (t >= 8.15 && !this.finaleSubtitleCleared) {
+      this.finaleSubtitleCleared = true
+      this.finaleHooks?.onSubtitle?.(null)
+    }
+    if (t >= 9.35 && !this.finaleSnapTriggered) {
+      this.finaleSnapTriggered = true
+      this.finalePhase = 'snap'
+      this.finaleHooks?.onSnap?.()
+      if (this.anubisRightHand && this.anubisSnapLight) {
+        this.anubisRightHand.getWorldPosition(this.anubisSnapLight.position)
+      }
+    }
+    if (t >= 9.8 && this.finalePhase === 'snap') {
+      this.finalePhase = 'vanish'
+      this.emitFirstPersonVanishParticles()
+    }
+    if (t >= 11.75 && !this.finaleAnubisFadeBurst) {
+      this.finaleAnubisFadeBurst = true
+      this.finalePhase = 'anubisFade'
+      this.emitAnubisDisappearDust()
+    }
+    if (t >= 12.95 && this.finalePhase === 'anubisFade') {
       if (this.anubis) this.anubis.visible = false
       this.finalePhase = 'fade'
     }
-    if (this.finalePhase === 'fade' && t >= 8.2) {
+    if (t >= 14.35 && this.finalePhase === 'fade') {
       this.finalePhase = 'complete'
+      this.finaleHooks?.onFadeChange?.(1)
       this.finaleComplete?.()
+      return
     }
+
+    // Smooth atmospheric dimming so Anubis dominates the hall visually.
+    const dimTarget = t < 1.2 ? THREE.MathUtils.clamp(t / 1.2, 0, 1) * 0.85 : t < 11.75 ? 0.92 : 1.0
+    this.sceneDim = THREE.MathUtils.lerp(this.sceneDim, dimTarget, 1 - Math.exp(-3.5 * dt))
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.35, 0.22, this.sceneDim)
+    this.sun.intensity = THREE.MathUtils.lerp(3.4, 0.34, this.sceneDim)
+    this.bounceLight.intensity = THREE.MathUtils.lerp(1.05, 0.16, this.sceneDim)
+    this.torchDimFactor = THREE.MathUtils.lerp(1.0, 0.24, this.sceneDim)
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.set('#201912').lerp(new THREE.Color('#090706'), this.sceneDim)
+    }
+    this.hallFog.color.set('#30241a').lerp(new THREE.Color('#0b0807'), this.sceneDim)
+
+    // Mechanism core surge (dims quietly after Anubis asserts dominance).
     const surge = THREE.MathUtils.clamp(t / 1.2, 0, 1)
-    if (this.mechanismCore) this.mechanismCore.rotation.y += dt * (2 + surge * 8)
-    if (this.mechanismLight) this.mechanismLight.intensity = 1 + Math.sin(t * 8) * 0.5 + surge * 2.5
-    if (this.anubisLight) this.anubisLight.intensity = this.anubis?.visible ? 2.5 + Math.sin(t * 5) * 0.5 : 0
+    if (this.mechanismCore) {
+      this.mechanismCore.rotation.y += dt * (t < 3.0 ? 2.5 + surge * 7.5 : 1.8)
+    }
+    if (this.mechanismLight) {
+      this.mechanismLight.intensity = t < 2.2 ? 1.2 + surge * 2.4 + Math.sin(t * 9) * 0.45 : THREE.MathUtils.lerp(2.2, 0.65, THREE.MathUtils.clamp((t - 2.2) / 1.5, 0, 1))
+    }
+
+    // First-person camera choreography (eye height y = 1.58, unobstructed vantage framing Anubis cleanly inside the central mechanism).
+    const vantage = new THREE.Vector3(1.15, 1.58, 5.15)
+    let camPos = vantage.clone()
+    let camTarget = new THREE.Vector3(0, 7.2, -5.05)
+    let camFov = 56
+    let camRoll = 0
+    let camLerp = 4.5
+
+    if (t < 1.2) {
+      const p = THREE.MathUtils.smoothstep(t, 0, 1.2)
+      camPos.lerpVectors(this.finaleCameraOrigin, vantage, p)
+      camTarget.set(0, THREE.MathUtils.lerp(4.45, 6.2, p), THREE.MathUtils.lerp(3.35, -3.5, p))
+      camLerp = 5.2
+    } else if (t < 2.25) {
+      const p = THREE.MathUtils.smoothstep(t, 1.2, 2.25)
+      camTarget.set(0, THREE.MathUtils.lerp(6.1, 7.25, p), -5.05)
+      camFov = THREE.MathUtils.lerp(56, 55, p)
+      camRoll = Math.sin(t * 17) * 0.004 * p
+      camPos.x += Math.sin(t * 21) * 0.008 * p
+      camLerp = 4.8
+    } else if (t < 7.85) {
+      // Speaking awe + subtle restrained fear tremor while locked onto Anubis's eyes.
+      const tremor = 0.007 + 0.004 * Math.sin(t * 2.1)
+      camPos.x += Math.sin(t * 19.3) * tremor
+      camPos.y += Math.cos(t * 24.7) * tremor * 0.65
+      camRoll = Math.sin(t * 15.7) * 0.0045
+      camTarget.set(0, 7.15 + Math.sin(t * 1.4) * 0.06, -5.05)
+      camFov = 55
+      camLerp = 7.0
+    } else if (t < 9.35) {
+      // Anubis raises his right arm: camera slightly widens / trembles while watching eyes and raised hand.
+      const p = THREE.MathUtils.smoothstep(t, 7.85, 9.35)
+      const tremor = 0.011 + p * 0.006
+      camPos.x += Math.sin(t * 23) * tremor
+      camPos.y += Math.cos(t * 27) * tremor * 0.6
+      camRoll = Math.sin(t * 18) * (0.005 + p * 0.003)
+      camTarget.set(THREE.MathUtils.lerp(0, 0.35, p), THREE.MathUtils.lerp(7.15, 6.9, p), THREE.MathUtils.lerp(-5.05, -4.1, p))
+      camFov = THREE.MathUtils.lerp(55, 56.5, p)
+      camLerp = 8.0
+    } else if (t < 9.8) {
+      // Snap impact jolt.
+      const p = (t - 9.35) / 0.45
+      const jolt = Math.exp(-p * 6) * 0.045
+      camPos.x += Math.sin(t * 58) * jolt
+      camPos.y += Math.cos(t * 64) * jolt
+      camRoll = Math.sin(t * 48) * 0.014 * (1 - p)
+      camTarget.set(0.35, 6.9, -4.1)
+      camFov = 56.5 + Math.sin(p * Math.PI) * 4.5
+      camLerp = 14.0
+    } else {
+      // Vanish -> Anubis fade -> Black fade in first-person POV.
+      const vp = THREE.MathUtils.clamp((t - 9.8) / 2.2, 0, 1)
+      camPos.y = 1.58 + vp * 0.28 + Math.sin(t * 14) * 0.01 * (1 - vp)
+      camTarget.set(THREE.MathUtils.lerp(0.35, 0, vp), THREE.MathUtils.lerp(6.9, 7.2, vp), -5.05)
+      camFov = THREE.MathUtils.lerp(58, 66, vp)
+      camRoll = (1 - vp) * Math.sin(t * 12) * 0.006
+      camLerp = 5.0
+    }
+
+    this.controller.setScriptedCamera(camPos, camTarget, { fov: camFov, roll: camRoll, lerpSpeed: camLerp })
+
+    // Animate monumental Anubis presence, eye contact, jaw speech, arm raise, and finger snap.
+    if (this.anubis) {
+      const manifestP = THREE.MathUtils.smoothstep(t, 1.2, 2.25)
+      const fadeOutP = t >= 11.75 ? THREE.MathUtils.clamp((t - 11.75) / 1.15, 0, 1) : 0
+      this.anubis.position.y = THREE.MathUtils.lerp(-0.38, 0, manifestP) + (this.anubis.visible ? Math.sin(t * 1.45) * 0.04 : 0)
+
+      const lightFade = manifestP * (1 - fadeOutP)
+      if (this.anubisKeyLight) this.anubisKeyLight.intensity = 68 * lightFade
+      if (this.anubisRimLight) this.anubisRimLight.intensity = 16 * lightFade
+      if (this.anubisLight) this.anubisLight.intensity = (7.4 + Math.sin(t * 3.8) * 0.6) * lightFade
+      if (this.anubisAuraMaterial) this.anubisAuraMaterial.opacity = 0.14 * lightFade
+
+      // Direct eye contact: turn head pivot subtly toward the player's camera position.
+      if (this.anubisHeadPivot) {
+        const dx = this.camera.position.x - this.anubis.position.x
+        const dz = this.camera.position.z - this.anubis.position.z
+        const dy = this.camera.position.y - (this.anubis.position.y + 7.64)
+        const desiredYaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.45, 0.45)
+        const desiredPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, dz)) * 0.78, -0.25, 0.48)
+        const k = 1 - Math.exp(-6.5 * dt)
+        this.anubisHeadPivot.rotation.y = THREE.MathUtils.lerp(this.anubisHeadPivot.rotation.y, desiredYaw, k)
+        this.anubisHeadPivot.rotation.x = THREE.MathUtils.lerp(this.anubisHeadPivot.rotation.x, desiredPitch, k)
+      }
+
+      // Synchronized jaw motion while delivering «ما كان ينبغي لك أن تكون هنا.»
+      if (this.anubisJawPivot) {
+        const speechSec = t - 2.25
+        const amp = this.finalePhase === 'anubis' ? this.sampleAnubisSpeechAmplitude(speechSec) : 0
+        const targetJaw = amp * 0.34
+        this.anubisJawPivot.rotation.x = THREE.MathUtils.lerp(this.anubisJawPivot.rotation.x, targetJaw, 1 - Math.exp(-22 * dt))
+      }
+
+      // Articulated right arm raise -> crisp finger snap -> gentle lower.
+      if (this.anubisRightShoulder && this.anubisRightElbow && this.anubisRightHand) {
+        const raiseP = THREE.MathUtils.smoothstep(t, 7.85, 9.25)
+        const lowerP = t >= 10.6 ? THREE.MathUtils.smoothstep(t, 10.6, 12.2) : 0
+        const armP = raiseP * (1 - lowerP * 0.65)
+        this.anubisRightShoulder.rotation.x = THREE.MathUtils.lerp(-0.08, -1.62, armP)
+        this.anubisRightShoulder.rotation.y = THREE.MathUtils.lerp(0, -0.22, armP)
+        this.anubisRightShoulder.rotation.z = THREE.MathUtils.lerp(0.06, -0.18, armP)
+        this.anubisRightElbow.rotation.x = THREE.MathUtils.lerp(-0.18, -0.58, armP)
+        this.anubisRightHand.rotation.z = THREE.MathUtils.lerp(0, 0.42, armP)
+
+        if (this.anubisRightThumb && this.anubisRightFingers) {
+          if (t >= 9.35 && t < 9.9) {
+            const sp = (t - 9.35) / 0.55
+            this.anubisRightFingers.rotation.x = -0.55 * Math.sin(Math.min(1, sp * 2.2) * Math.PI)
+            this.anubisRightThumb.rotation.z = 0.72
+          } else {
+            this.anubisRightFingers.rotation.x = 0
+            this.anubisRightThumb.rotation.z = 0.45
+          }
+        }
+      }
+
+      // Expanding golden snap shockwave ring & flash light.
+      if (this.anubisSnapRing && this.anubisSnapLight) {
+        if (t >= 9.35 && t <= 10.45) {
+          const sp = THREE.MathUtils.clamp((t - 9.35) / 0.85, 0, 1)
+          this.anubisSnapRing.scale.setScalar(1 + sp * 11)
+          ;(this.anubisSnapRing.material as THREE.MeshBasicMaterial).opacity = (1 - sp) * 0.92
+          this.anubisSnapLight.intensity = Math.max(0, 1 - sp * 1.35) * 18
+        } else {
+          ;(this.anubisSnapRing.material as THREE.MeshBasicMaterial).opacity = 0
+          this.anubisSnapLight.intensity = 0
+        }
+      }
+    }
+
+    // Restrained flanking motes / dissolution dust.
     if (this.finaleParticles) {
       const material = this.finaleParticles.material as THREE.PointsMaterial
-      material.opacity = this.finalePhase === 'vanish' ? THREE.MathUtils.clamp((t - 5.35) / 1.85, 0, 1) : surge * 0.72
-      this.finaleParticles.rotation.y += dt * 0.7
+      if (t >= 11.75) {
+        const dp = THREE.MathUtils.clamp((t - 11.75) / 1.2, 0, 1)
+        material.opacity = (1 - dp) * 0.85
+        this.finaleParticles.position.y = dp * 1.4
+      } else {
+        material.opacity = THREE.MathUtils.smoothstep(t, 1.0, 2.4) * 0.34
+        this.finaleParticles.rotation.y += dt * 0.18
+      }
     }
+
+    // First-person POV vanish particles swirling upward around camera after finger snap.
     if (this.playerVanishParticles && this.playerVanishVelocities) {
       const positions = this.playerVanishParticles.geometry.getAttribute('position') as THREE.BufferAttribute
       for (let i = 0; i < this.playerVanishVelocities.length; i += 1) {
-        positions.setXYZ(i, positions.getX(i) + this.playerVanishVelocities[i].x * dt, positions.getY(i) + this.playerVanishVelocities[i].y * dt, positions.getZ(i) + this.playerVanishVelocities[i].z * dt)
-        this.playerVanishVelocities[i].y -= dt * 0.32
+        positions.setXYZ(
+          i,
+          positions.getX(i) + this.playerVanishVelocities[i].x * dt,
+          positions.getY(i) + this.playerVanishVelocities[i].y * dt,
+          positions.getZ(i) + this.playerVanishVelocities[i].z * dt,
+        )
+        this.playerVanishVelocities[i].y += dt * 0.35
       }
       positions.needsUpdate = true
-      ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = THREE.MathUtils.clamp(1 - (t - 5.35) / 2.8, 0, 1)
+      const vp = THREE.MathUtils.clamp((t - 9.8) / 2.2, 0, 1)
+      ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = Math.max(0, 0.92 * (1 - vp * 0.75))
     }
-    if (this.finalePhase === 'vanish' && t >= 5.35) {
-      const vanish = THREE.MathUtils.clamp((t - 5.35) / 1.85, 0, 1)
-      this.playerVisual.scale.setScalar(1 - vanish)
-      ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28 * (1 - vanish)
-      if (vanish >= 1) this.player.visible = false
-    }
+
+    // Screen fades gently during vanish (up to ~0.35 vignette dim) and fully to pure black 12.95s -> 14.25s.
+    const vanishFade = t >= 9.95 ? THREE.MathUtils.smoothstep(t, 9.95, 11.75) * 0.32 : 0
+    const blackFade = t >= 12.75 ? THREE.MathUtils.smoothstep(t, 12.75, 14.25) : 0
+    this.finaleHooks?.onFadeChange?.(Math.min(1, Math.max(vanishFade, blackFade)))
   }
 
   private registerEvidence(): void {
@@ -2482,10 +3132,13 @@ export class ArchiveScene {
         this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
         this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
         this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
+        this.landGatewayCollider.active = true
       } else if (label === 'الاقتصاد') {
         this.economyGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
+        this.economyGatewayCollider.active = true
       } else {
         this.kingdomGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
+        this.kingdomGatewayCollider.active = true
       }
     }
   }

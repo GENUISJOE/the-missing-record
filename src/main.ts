@@ -1,5 +1,5 @@
 import './styles/main.css'
-import { Audio } from './engine/audio'
+import { Audio, computeAudioEnvelope } from './engine/audio'
 import { Input } from './engine/input'
 import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
@@ -13,7 +13,19 @@ import { WorldManager } from './game/worlds/world-manager'
 import type { WorldInteraction } from './game/worlds/types'
 import { ArchiveUi } from './ui/archive-ui'
 import { TouchControls } from './ui/touch'
-import { appendFinalObjectDeposit, getArchiveGates, getEligibleFinalObject, loadArchiveSequence, markFinaleCompleted, markFinaleStarted, saveArchiveSequence, type ArchiveSequenceState } from './game/worlds/archive-sequence'
+import {
+  ECONOMY_FINAL_OBJECT_ID,
+  KINGDOM_FINAL_OBJECT_ID,
+  LAND_FINAL_OBJECT_ID,
+  appendFinalObjectDeposit,
+  getAccessibleArchiveGates,
+  getEligibleFinalObject,
+  loadArchiveSequence,
+  markFinaleCompleted,
+  markFinaleStarted,
+  saveArchiveSequence,
+  type ArchiveSequenceState,
+} from './game/worlds/archive-sequence'
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
@@ -81,6 +93,7 @@ async function boot(): Promise<void> {
   let ui: ArchiveUi | undefined
   let live = false
   let manualQualityOverride = false
+  let activeAnubisSource: AudioBufferSourceNode | undefined
 
   const readLandState = (): LandPersistentState => {
     try {
@@ -146,7 +159,7 @@ async function boot(): Promise<void> {
   const syncArchiveSequence = () => {
     if (!scene) return
     scene.setArchiveSequenceState(archiveSequence)
-    const gates = getArchiveGates(archiveSequence, scene.progressComplete)
+    const gates = getAccessibleArchiveGates(archiveSequence, scene.progressComplete)
     scene.setEconomyGatewayUnlocked(gates.economy)
     scene.setKingdomGatewayUnlocked(gates.kingdom)
     scene.setLandGatewayUnlocked(gates.land)
@@ -222,6 +235,8 @@ async function boot(): Promise<void> {
     if (!scene || !ui) return
     live = true
     ui.enter()
+    if (worlds) worlds.setInputLocked(false)
+    else scene.setInputLocked(false)
     audio?.unlock()
     audio?.setVolumes(0.42, 0.7, muted)
     audio?.startMusic()
@@ -229,13 +244,13 @@ async function boot(): Promise<void> {
   }
 
   const toggleCamera = () => {
-    if (!live || !scene || !ui || ui.isBlockingInput) return
+    if (!live || !scene || !ui || ui.isBlockingInput || scene.isFinaleActive || ui.isGameOverOpen) return
     ui.setCameraMode(worlds ? worlds.toggleCameraMode() : scene.toggleCameraMode())
     audio?.play('ui')
   }
 
   const toggleNotebook = () => {
-    if (!live || !ui) return
+    if (!live || !ui || scene?.isFinaleActive || ui.isGameOverOpen) return
     input.unlockPointer()
     const open = ui.toggleNotebook()
     if (worlds) worlds.setInputLocked(open)
@@ -267,20 +282,53 @@ async function boot(): Promise<void> {
     audio?.play('ui')
   }
 
-  const resetProgress = () => {
-    if (!scene || !ui || !worlds || !worlds.resetProgress()) return
+  const performFullReset = (): boolean => {
+    if (!scene || !ui || !worlds) return false
+    try { activeAnubisSource?.stop() } catch { /* already stopped */ }
+    activeAnubisSource = undefined
+    if (!worlds.resetProgress()) return false
     archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false }
     saveSequence()
+    archiveSave = { collected: [], landUnlocked: false }
     saveArchiveData([], false)
     landState = { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
-    try { saveEconomyProgress(localStorage, { collected: [], activities: [] }) } catch { /* storage may be unavailable */ }
+    economyProgress = { collected: [], activities: [] }
+    try { saveEconomyProgress(localStorage, economyProgress) } catch { /* storage may be unavailable */ }
     try { saveKingdomProgress(localStorage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(localStorage) } catch { /* storage may be unavailable */ }
+    syncArchiveSequence()
     closeOverlay()
+    ui.hideGameOver()
     ui.setCollected([])
     ui.setLandNotebookEntries([])
     ui.setEconomyNotebookEntries([])
+    ui.clearPrompt('archive')
     ui.syncWorld(worlds.getHudState())
+    return true
+  }
+
+  const resetProgress = () => {
+    if (!performFullReset()) return
+    audio?.play('ui')
+  }
+
+  const replayGame = () => {
+    if (!performFullReset() || !ui || !worlds) return
+    live = true
+    ui.enter()
+    worlds.setInputLocked(false)
+    audio?.unlock()
+    audio?.setVolumes(0.42, 0.7, muted)
+    audio?.startMusic()
+    audio?.play('ui')
+  }
+
+  const returnToMainMenu = () => {
+    if (!performFullReset() || !ui || !worlds) return
+    live = false
+    input.unlockPointer()
+    worlds.setInputLocked(true)
+    ui.returnToMainMenuView()
     audio?.play('ui')
   }
 
@@ -314,6 +362,8 @@ async function boot(): Promise<void> {
     returnToArchive,
     clearCategoryDiscoveries,
     resetProgress,
+    replayGame,
+    returnToMainMenu,
     onToggleMap: expanded => {
       if (expanded) input.unlockPointer()
       if (worlds) worlds.setInputLocked(expanded)
@@ -329,12 +379,13 @@ async function boot(): Promise<void> {
   renderer = new Renderer(canvas, initialQuality)
   ui.setQuality(initialQuality)
   ui.setBootProgress(0.56)
+  const initialGates = getAccessibleArchiveGates(archiveSequence, archiveSave.collected.length === 3)
   scene = new ArchiveScene(renderer, input, {
     initialCollected: archiveSave.collected,
-    initialLandUnlocked: false,
+    initialLandUnlocked: initialGates.land,
     initialRecordRestored: landState.archiveRestored,
-    initialKingdomUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).kingdom,
-    initialEconomyUnlocked: getArchiveGates(archiveSequence, archiveSave.collected.length === 3).economy,
+    initialKingdomUnlocked: initialGates.kingdom,
+    initialEconomyUnlocked: initialGates.economy,
     initialSequenceState: archiveSequence,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
@@ -417,6 +468,14 @@ async function boot(): Promise<void> {
       audio?.play('win')
       ui?.showRestorationBanner('تم وصل البردية المفقودة واستعادة الجزء الناقص من السجل التاريخي.')
     },
+    canReplayWorld: world => {
+      const targetId = world === 'economy'
+        ? ECONOMY_FINAL_OBJECT_ID
+        : world === 'kingdom'
+          ? KINGDOM_FINAL_OBJECT_ID
+          : LAND_FINAL_OBJECT_ID
+      return archiveSequence.deposited.includes(targetId)
+    },
   })
   const routeWorldInteraction = (interaction: WorldInteraction) => {
     if (interaction.type === 'deposit-final-object') {
@@ -424,6 +483,15 @@ async function boot(): Promise<void> {
       if (eligible !== interaction.objectId || !scene || !worlds) return
       worlds.setInputLocked(true)
       const next = appendFinalObjectDeposit(archiveSequence, interaction.objectId)
+      let preloadedBuffer: Promise<AudioBuffer> | undefined
+      if (next && next.deposited.length === 3 && audio) {
+        // Preload /audio/anubis-final-line.wav during deposit flight so speech & jaw sync start cleanly.
+        preloadedBuffer = audio.load(ANUBIS_AUDIO_URL).then(buffer => {
+          scene?.setAnubisSpeechEnvelope(computeAudioEnvelope(buffer))
+          return buffer
+        })
+        preloadedBuffer.catch(() => undefined)
+      }
       if (!next || !scene.startFinalObjectDeposit(interaction.objectId, () => {
         archiveSequence = next
         saveSequence()
@@ -432,15 +500,25 @@ async function boot(): Promise<void> {
         if (archiveSequence.deposited.length === 3) {
           const started = markFinaleStarted(archiveSequence)
           if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
+          input.unlockPointer()
+          ui?.setFinaleMode(true)
           scene?.startAnubisFinale(() => {
             // The recovered production WAV is the only speech source; never substitute English.
-            void audio?.load(ANUBIS_AUDIO_URL).then(buffer => audio?.playBuffer(buffer, 'sfx')).catch(() => {
+            const loadPromise = preloadedBuffer ?? audio?.load(ANUBIS_AUDIO_URL)
+            void loadPromise?.then(buffer => {
+              scene?.setAnubisSpeechEnvelope(computeAudioEnvelope(buffer))
+              activeAnubisSource = audio?.playBuffer(buffer, 'sfx')
+            }).catch(() => {
               console.warn(`Missing Arabic Anubis recording for line ${ANUBIS_LINE}: ${ANUBIS_AUDIO_URL}`)
             })
           }, () => {
             const completed = markFinaleCompleted(archiveSequence)
             if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
             ui?.showGameOver()
+          }, {
+            onSnap: () => audio?.play('snap'),
+            onSubtitle: text => ui?.setFinaleSubtitle(text),
+            onFadeChange: opacity => ui?.setFinaleFade(opacity),
           })
         } else {
           worlds?.setInputLocked(false)
@@ -542,7 +620,7 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', event => {
     if (event.code === 'KeyC') toggleCamera()
     if (event.code === 'KeyN') toggleNotebook()
-    if (event.code === 'KeyM' && live && ui) {
+    if (event.code === 'KeyM' && live && ui && !scene?.isFinaleActive && !ui.isGameOverOpen) {
       ui.toggleExpandedMap()
     }
     if (event.code === 'Escape') {
@@ -554,7 +632,7 @@ async function boot(): Promise<void> {
     if (event.code === 'Enter' && !live && !event.repeat) enter()
   })
   canvas.addEventListener('click', () => {
-    if (live && !ui?.isBlockingInput) input.lockPointer()
+    if (live && !ui?.isBlockingInput && !scene?.isFinaleActive && !ui?.isGameOverOpen) input.lockPointer()
   })
 
   ;(window as unknown as { __game: unknown }).__game = { scene, worlds, ui, input, renderer }

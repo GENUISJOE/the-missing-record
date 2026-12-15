@@ -5,9 +5,25 @@
  * The starter ships no audio files: SFX are synthesized and the music is a generative ambient
  * pad. To use recorded assets, `load(url)` an AudioBuffer and `playBuffer()` it on either bus.
  */
-export type Sfx = 'pickup' | 'jump' | 'land' | 'hurt' | 'ui' | 'win' | 'lose' | 'dash'
+export type Sfx = 'pickup' | 'jump' | 'land' | 'hurt' | 'ui' | 'win' | 'lose' | 'dash' | 'snap'
 
 export type AmbienceMode = 'archive' | 'temple' | 'desert' | 'interior' | 'reeds'
+
+export function computeAudioEnvelope(buffer: AudioBuffer, fps = 30): number[] {
+  const data = buffer.getChannelData(0)
+  const step = Math.max(1, Math.floor(buffer.sampleRate / fps))
+  const out: number[] = []
+  let peak = 0.0001
+  for (let start = 0; start < data.length; start += step) {
+    const end = Math.min(data.length, start + step)
+    let sum = 0
+    for (let i = start; i < end; i += 1) sum += data[i] * data[i]
+    const rms = Math.sqrt(sum / Math.max(1, end - start))
+    if (rms > peak) peak = rms
+    out.push(rms)
+  }
+  return out.map(v => Math.min(1, v / peak))
+}
 
 export class Audio {
   readonly ctx: AudioContext
@@ -183,6 +199,34 @@ export class Audio {
       case 'dash': tone(500, 180, 0.18, 'sawtooth', 0.1); break
       case 'win': [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.3, 'triangle', 0.25, i * 0.11)); break
       case 'lose': [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.38, 'sine', 0.25, i * 0.16)); break
+      case 'snap': {
+        tone(2200, 720, 0.055, 'triangle', 0.5)
+        tone(1450, 480, 0.045, 'square', 0.22, 0.004)
+        tone(128, 36, 0.58, 'sine', 0.44, 0.01)
+        try {
+          const snapLen = Math.max(1, Math.floor(this.ctx.sampleRate * 0.08))
+          const noiseBuf = this.ctx.createBuffer(1, snapLen, this.ctx.sampleRate)
+          const ch = noiseBuf.getChannelData(0)
+          for (let i = 0; i < snapLen; i += 1) {
+            const env = Math.exp((-i / snapLen) * 8)
+            ch[i] = (Math.random() * 2 - 1) * env
+          }
+          const src = this.ctx.createBufferSource()
+          src.buffer = noiseBuf
+          const bp = this.ctx.createBiquadFilter()
+          bp.type = 'bandpass'
+          bp.frequency.value = 2400
+          bp.Q.value = 1.9
+          const g = this.ctx.createGain()
+          g.gain.setValueAtTime(0.65, t)
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.075)
+          src.connect(bp).connect(g).connect(this.sfx)
+          src.start(t)
+        } catch {
+          // Noise fallback already covered by dual oscillators above.
+        }
+        break
+      }
     }
   }
 

@@ -114,10 +114,10 @@ function evidence(id: string, title: string, location: string, description: stri
 }
 
 export const ECONOMY_EVIDENCE: WorldEvidenceRecord[] = [
-  evidence('economy-broken-seal', 'الختم الطيني المكسور', 'الحقل المحصود', 'يكشف الحصاد ختمًا طينيًا مكسورًا كان يثبت حزمة مخزنة.', 'يشير الكسر إلى أن سجل المحاصيل مرّ بمرحلة نقل غير مكتملة.', new THREE.Vector3(10, 0.9, -4)),
   evidence('economy-canal-symbol', 'رمز حجر القناة', 'قناة الري', 'يحمل الحجر الذي أصلحه اللاعب رمزًا يطابق نصف الختم.', 'يربط الرمز بين إدارة الماء وحركة الحبوب.', new THREE.Vector3(-18, 0.8, 6)),
-  evidence('economy-clay-tablet', 'اللوح الطيني', 'مخزن الحبوب', 'يشرح لوح صغير أن آلية بسيطة تحت أرضية المخزن تقود إلى حجرة قديمة.', 'يفتح اللوح طريق البحث الأخير دون إضافة وجهة جديدة.', new THREE.Vector3(8, 0.85, 8)),
+  evidence('economy-broken-seal', 'الختم الطيني المكسور', 'الحقل المحصود', 'يكشف الحصاد ختمًا طينيًا مكسورًا كان يثبت حزمة مخزنة.', 'يشير الكسر إلى أن سجل المحاصيل مرّ بمرحلة نقل غير مكتملة.', new THREE.Vector3(10, 0.9, -4)),
   evidence('economy-market-discrepancy', 'فرق سجل السوق', 'منطقة الوزن', 'يظهر في سجل التجارة القديم فرق بين كمية مقاسة وكمية منقولة.', 'يجب مقارنة الفرق بسجل الدولة دون اتهام أي موظف.', new THREE.Vector3(4, 0.85, -13)),
+  evidence('economy-clay-tablet', 'اللوح الطيني', 'مخزن الحبوب', 'يشرح لوح صغير أن آلية بسيطة تحت أرضية المخزن تقود إلى حجرة قديمة.', 'يفتح اللوح طريق البحث الأخير دون إضافة وجهة جديدة.', new THREE.Vector3(8, 0.85, 8)),
   evidence('economy-missing-register', 'سجل الزراعة المفقود', 'الحجرة تحت المخزن', 'يوثق السجل محاصيل وحصادًا ونقل حبوب كان سطره مفقودًا من لغز الأرشيف.', 'توضح القرينة معلومات انتقال الحبوب وتكمل دليل فصل الاقتصاد.', new THREE.Vector3(8, 0.85, 8)),
 ]
 
@@ -280,6 +280,13 @@ export class EconomyWorld implements PlayableWorld {
     this.returnGlow = gateway.glow
     this.returnGatewayCollider = gateway.collider
     for (const id of ECONOMY_ACTIVITY_IDS) this.buildStationMarker(id)
+    this.returnOpen = this.isWorldComplete()
+    if (this.returnOpen) {
+      this.returnAngle = 1.35
+      this.leftDoorPivot.rotation.y = -1.35
+      this.rightDoorPivot.rotation.y = 1.35
+      this.returnGatewayCollider.active = false
+    }
     this.applyVisualState()
 
     this.ready = Promise.resolve().then(() => {
@@ -290,6 +297,14 @@ export class EconomyWorld implements PlayableWorld {
       )
       this.renderer.invalidateShadows?.()
     })
+  }
+
+  static createEmptyState(): EconomyActivityState {
+    return { ...DEFAULT_STATE, plantedPlots: [], harvestedSections: [] }
+  }
+
+  isWorldComplete(): boolean {
+    return this.activities.size === ECONOMY_ACTIVITY_IDS.length && this.collected.size === ECONOMY_EVIDENCE.length
   }
 
   setInputLocked(locked: boolean): void {
@@ -349,6 +364,7 @@ export class EconomyWorld implements PlayableWorld {
     if (!this.getEvidence(id) || this.collected.has(id) || !this.isEvidenceAvailable(id)) return false
     if (id === 'economy-missing-register') this.state.missingRecordCollected = true
     this.collected.add(id)
+    if (this.isWorldComplete()) this.returnOpen = true
     this.applyVisualState()
     this.emitProgress()
     return true
@@ -370,7 +386,7 @@ export class EconomyWorld implements PlayableWorld {
     if (id === 'hidden-chamber' && !this.state.missingRecordCollected) return false
     if (id === 'scribe-confirm' && !this.state.scribeConfirmed) return false
     this.activities.add(id)
-    if (id === 'scribe-confirm') this.returnOpen = true
+    if (this.isWorldComplete()) this.returnOpen = true
     this.applyVisualState()
     this.emitProgress()
     return true
@@ -465,7 +481,7 @@ export class EconomyWorld implements PlayableWorld {
       next && this.isStationAvailable(next) && this.isNearActivity(next)
         ? { id: next, label: this.activityLabel(next), completed: false as const }
         : undefined
-    const finished = this.activities.size === ECONOMY_ACTIVITY_IDS.length && this.collected.size === ECONOMY_EVIDENCE.length
+    const finished = this.isWorldComplete()
     const playerMap = projectEconomyPoint(p.x, p.z)
     const boatMap = projectEconomyPoint(this.boat.position.x, this.boat.position.z)
     const donkeyMap = projectEconomyPoint(this.donkeys.position.x, this.donkeys.position.z)
@@ -480,7 +496,7 @@ export class EconomyWorld implements PlayableWorld {
         ? 'اكتمل سجل الزراعة. عد إلى الأرشيف لتسجيل القرينة النهائية.'
         : next
           ? stationInfo[next].label
-          : 'افحص القرائن ثم فعّل أرضية مخزن الحبوب.',
+          : 'اجمع القرائن المتبقية في العالم لفتح بوابة العودة.',
       zone:
         p.x < -10
           ? 'قنوات الري والحقول'
@@ -491,7 +507,9 @@ export class EconomyWorld implements PlayableWorld {
               : 'القرية ومخزن الحبوب',
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyActivity,
-      nearbyGateway: this.isNearReturn() ? 'العودة إلى الأرشيف' : undefined,
+      nearbyGateway: this.isNearReturn()
+        ? (finished ? 'العودة إلى الأرشيف' : 'بوابة العودة مغلقة حتى اكتمال المهام والقرائن')
+        : undefined,
       progress: this.activities.size,
       total: ECONOMY_ACTIVITY_IDS.length,
       collected: [...this.collected],
@@ -513,7 +531,18 @@ export class EconomyWorld implements PlayableWorld {
   }
 
   consumeInteraction(): WorldInteraction | undefined {
-    if (this.inputLocked || (!this.input.consume('interact') && !this.input.consume('dash'))) return undefined
+    if (this.inputLocked) return undefined
+    const p = this.controller.player.position
+    if (
+      this.returnOpen
+      && this.returnGatewayCollider.active === false
+      && Math.abs(p.x) <= 1.85
+      && p.z >= 12.4
+      && p.z <= 13.45
+    ) {
+      return { type: 'return-to-archive' }
+    }
+    if (!this.input.consume('interact') && !this.input.consume('dash')) return undefined
     const clue = this.getNearbyEvidence()
     if (clue) return { type: 'evidence', evidenceId: clue.id }
     const next = ECONOMY_ACTIVITY_IDS.find(id => !this.activities.has(id))
@@ -569,7 +598,7 @@ export class EconomyWorld implements PlayableWorld {
       }
       if (this.isNearActivity(next)) return { type: 'economy-activity', activityId: next }
     }
-    if (this.isNearReturn() && this.activities.has('scribe-confirm')) {
+    if (this.isNearReturn() && this.isWorldComplete()) {
       this.returnOpen = true
       return { type: 'return-to-archive' }
     }

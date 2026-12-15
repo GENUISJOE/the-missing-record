@@ -85,7 +85,7 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
   it('restores visual-progress state and preserves evidence definitions', () => {
     const { world: saved } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation'], initialState: { irrigationGatesOpen: true, irrigationCanalRepaired: true, plantedPlots: ['furrow-west'], produce: 0 } })
     expect(saved.getActivityState()).toMatchObject({ irrigationGatesOpen: true, irrigationCanalRepaired: true, plantedPlots: ['furrow-west'] })
-    expect(ECONOMY_EVIDENCE.map(item => item.id)).toEqual(['economy-broken-seal', 'economy-canal-symbol', 'economy-clay-tablet', 'economy-market-discrepancy', 'economy-missing-register'])
+    expect(ECONOMY_EVIDENCE.map(item => item.id)).toEqual(['economy-canal-symbol', 'economy-broken-seal', 'economy-market-discrepancy', 'economy-clay-tablet', 'economy-missing-register'])
   })
 
 
@@ -388,5 +388,35 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     controller.player.position.set(8, -3, 8)
     expect(world.getHudState().nearbyEvidence?.id).toBe('economy-missing-register')
     expect(world.collectEvidence('economy-missing-register')).toBe(true)
+  })
+
+  it('keeps ECONOMY exit gate locked until all 12 activities and all 5 collectibles are completed, then opens cleanly', () => {
+    const allActivities = ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm'] as const
+    const fourItems = ['economy-canal-symbol', 'economy-broken-seal', 'economy-market-discrepancy', 'economy-clay-tablet']
+    const { world, controller, pressed } = createWorld({
+      initialCollected: fourItems,
+      initialActivities: [...allActivities],
+      initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: false, scribeConfirmed: true },
+    })
+
+    expect(world.isWorldComplete()).toBe(false)
+    interactAt(controller, pressed, 0, 13)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getHudState().nearbyGateway).toContain('مغلقة')
+    expect(world.getCollisionContext().colliders.find(c => c.x === 0 && c.z === 13)?.active).not.toBe(false)
+
+    // Collect the final 5th evidence item from the hidden chamber
+    controller.player.position.set(8, -3, 8)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('economy-missing-register')
+    expect(world.collectEvidence('economy-missing-register')).toBe(true)
+    expect(world.getHudState().nearbyEvidence).toBeUndefined()
+    expect(world.isWorldComplete()).toBe(true)
+
+    for (let i = 0; i < 40; i += 1) world.step(0.05)
+    expect(world.getCollisionContext().colliders.find(c => c.x === 0 && c.z === 13)?.active).toBe(false)
+    interactAt(controller, pressed, 0, 13)
+    expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
+    controller.player.position.set(0, 0, 12.8)
+    expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
   })
 })

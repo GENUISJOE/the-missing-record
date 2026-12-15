@@ -178,14 +178,36 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(returnToArchive).toHaveBeenCalledTimes(1)
   })
 
-  it('renders 4 independent notebook categories and clears a category only after custom confirmation', () => {
+  it('renders 4 notebook categories in narrative progression order without duplicates and clears a category only after confirmation', () => {
     const root = new ElementStub()
     const clearCategoryDiscoveries = vi.fn()
     const ui = makeUi(root, { clearCategoryDiscoveries })
 
-    for (const cat of ['archive', 'land', 'economy', 'kingdom']) {
-      expect(root.innerHTML).toContain(`data-category="${cat}"`)
-    }
+    const catOrder = ['archive', 'economy', 'kingdom', 'land'].map(cat => root.innerHTML.indexOf(`data-category="${cat}"`))
+    expect(catOrder.every(idx => idx > -1)).toBe(true)
+    expect(catOrder).toEqual([...catOrder].sort((a, b) => a - b))
+
+    const economyOrder = [
+      'economy-canal-symbol',
+      'economy-broken-seal',
+      'economy-market-discrepancy',
+      'economy-clay-tablet',
+      'economy-missing-register',
+    ].map(id => root.innerHTML.indexOf(`data-notebook-evidence="${id}"`))
+    expect(economyOrder.every(idx => idx > -1)).toBe(true)
+    expect(economyOrder).toEqual([...economyOrder].sort((a, b) => a - b))
+
+    const landOrder = [
+      'land-clue-bridge',
+      'land-clue-marsh',
+      'land-clue-stela',
+      'land-seal-fragment',
+    ].map(id => root.innerHTML.indexOf(`data-notebook-evidence="${id}"`))
+    expect(landOrder.every(idx => idx > -1)).toBe(true)
+    expect(landOrder).toEqual([...landOrder].sort((a, b) => a - b))
+
+    const allRowMatches = [...root.innerHTML.matchAll(/data-notebook-evidence="([^"]+)"/g)].map(m => m[1])
+    expect(new Set(allRowMatches).size).toBe(allRowMatches.length)
     expect(root.innerHTML).toContain('إعادة تعيين اللعبة بالكامل')
 
     ui.setCollected(['record-fragment', 'land-seal-fragment', 'economy-broken-seal'])
@@ -208,6 +230,32 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(ui.isConfirmOpen).toBe(false)
     expect(clearCategoryDiscoveries).toHaveBeenCalledTimes(1)
     expect(clearCategoryDiscoveries).toHaveBeenCalledWith('economy')
+
+    ui.syncWorld({
+      world: 'economy',
+      identity: 'الاقتصاد / ECONOMY',
+      objective: 'عد إلى الأرشيف.',
+      progress: 12,
+      total: 12,
+      collected: ['economy-missing-register'],
+      nearbyGateway: 'بوابة العودة مغلقة حتى اكتمال المهام والقرائن',
+      archiveControls: false,
+    })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('prompt-muted')
+    expect(root.querySelector('.interaction-prompt').innerHTML).not.toContain('الفصول القادمة')
+
+    ui.syncWorld({
+      world: 'kingdom',
+      identity: 'المملكة / KINGDOM',
+      objective: 'عد إلى الأرشيف.',
+      progress: 4,
+      total: 4,
+      collected: ['kingdom-unfinished-record'],
+      nearbyGateway: 'العودة إلى الأرشيف',
+      archiveControls: false,
+    })
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('>E</span>')
+    expect(root.querySelector('.interaction-prompt').innerHTML).toContain('العودة إلى الأرشيف')
   })
 
   it('updates the nearby LAND gateway prompt at 3/3 while keeping other Archive gates sealed', () => {
@@ -370,5 +418,83 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(ui.isMapExpanded).toBe(false)
     expect(ui.isBlockingInput).toBe(false)
   })
+
+  it('shows Arabic Game Over screen with Replay and Main Menu buttons and routes both actions cleanly', () => {
+    const root = new ElementStub() as ElementStub & { appended?: ElementStub[]; append?: (...els: ElementStub[]) => void }
+    const replayGame = vi.fn()
+    const returnToMainMenu = vi.fn()
+    const created: ElementStub[] = []
+
+    const originalQuery = root.querySelector.bind(root)
+    ;(root as unknown as { append: (...els: ElementStub[]) => void }).append = (...els: ElementStub[]) => {
+      created.push(...els)
+    }
+    ;(root as unknown as { querySelector: <T extends ElementStub>(sel: string) => T | null }).querySelector = <T extends ElementStub>(sel: string): T | null => {
+      if (sel === '.game-over-screen') {
+        const found = created.find(el => el.classList.contains('game-over-screen'))
+        return (found as T | undefined) ?? null
+      }
+      return originalQuery(sel) as unknown as T
+    }
+
+    vi.stubGlobal('document', {
+      getElementById: () => root,
+      addEventListener: () => {},
+      createElement: () => {
+        const el = new ElementStub() as ElementStub & { remove?: () => void; className?: string }
+        Object.defineProperty(el, 'className', {
+          set(val: string) {
+            for (const cls of val.split(/\s+/).filter(Boolean)) el.classList.add(cls)
+          },
+          get() { return '' },
+        })
+        el.remove = () => {
+          const idx = created.indexOf(el)
+          if (idx >= 0) created.splice(idx, 1)
+        }
+        return el
+      },
+    })
+
+    const ui = new ArchiveUi({
+      enter: () => {},
+      toggleCamera: () => {},
+      toggleNotebook: () => {},
+      closeInspection: () => {},
+      replayGame,
+      returnToMainMenu,
+    })
+
+    ui.setFinaleMode(true)
+    expect(root.classList.contains('is-finale')).toBe(true)
+    ui.setFinaleSubtitle('«ما كان ينبغي لك أن تكون هنا.»')
+    expect(root.querySelector('.finale-subtitle')!.textContent).toBe('«ما كان ينبغي لك أن تكون هنا.»')
+    expect(root.querySelector('.finale-subtitle')!.classList.contains('is-visible')).toBe(true)
+    ui.setFinaleFade(1)
+    expect(root.querySelector('.finale-curtain')!.style.opacity).toBe('1.000')
+
+    ui.showGameOver()
+    expect(ui.isGameOverOpen).toBe(true)
+    const screen = created.find(el => el.classList.contains('game-over-screen'))!
+    expect(screen.innerHTML).toContain('GAME OVER')
+    expect(screen.innerHTML).toContain('تهانينا أيها المستكشف. لقد أكملت THE MISSING RECORD.')
+    expect(screen.innerHTML).toContain('data-action="replay-game"')
+    expect(screen.innerHTML).toContain('إعادة اللعب')
+    expect(screen.innerHTML).toContain('data-action="main-menu"')
+    expect(screen.innerHTML).toContain('العودة إلى القائمة الرئيسية')
+
+    root.dispatchClick('replay-game')
+    expect(replayGame).toHaveBeenCalledTimes(1)
+
+    root.dispatchClick('main-menu')
+    expect(returnToMainMenu).toHaveBeenCalledTimes(1)
+
+    ui.returnToMainMenuView()
+    expect(ui.isGameOverOpen).toBe(false)
+    expect(root.classList.contains('is-finale')).toBe(false)
+    expect(root.querySelector('.archive-shell')!.classList.contains('is-live')).toBe(false)
+    expect(root.querySelector('.archive-intro')!.classList.contains('is-active')).toBe(true)
+  })
 })
+
 

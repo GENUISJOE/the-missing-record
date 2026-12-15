@@ -22,7 +22,13 @@ export class ExplorerController {
   private grounded = true
   private inputLocked = false
   private cameraMode_: CameraMode = 'first'
-  private scriptedCamera: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null
+  private scriptedCamera: {
+    pos: THREE.Vector3
+    target: THREE.Vector3
+    fov?: number
+    roll?: number
+    lerpSpeed?: number
+  } | null = null
   private readonly scriptedLookCurrent = new THREE.Vector3()
   private hasScriptedLook = false
   private readonly renderer: Renderer
@@ -51,19 +57,37 @@ export class ExplorerController {
 
   setInputLocked(locked: boolean): void { this.inputLocked = locked }
 
-  setScriptedCamera(pos: THREE.Vector3, target: THREE.Vector3): void {
+  setScriptedCamera(
+    pos: THREE.Vector3,
+    target: THREE.Vector3,
+    options?: { fov?: number; roll?: number; lerpSpeed?: number },
+  ): void {
     if (!this.scriptedCamera) {
-      this.scriptedCamera = { pos: pos.clone(), target: target.clone() }
+      this.scriptedCamera = {
+        pos: pos.clone(),
+        target: target.clone(),
+        fov: options?.fov,
+        roll: options?.roll,
+        lerpSpeed: options?.lerpSpeed,
+      }
       this.hasScriptedLook = false
     } else {
       this.scriptedCamera.pos.copy(pos)
       this.scriptedCamera.target.copy(target)
+      this.scriptedCamera.fov = options?.fov
+      this.scriptedCamera.roll = options?.roll
+      this.scriptedCamera.lerpSpeed = options?.lerpSpeed
     }
   }
 
   clearScriptedCamera(): void {
     this.scriptedCamera = null
     this.hasScriptedLook = false
+    if (this.camera.fov !== 54) {
+      this.camera.fov = 54
+      this.camera.updateProjectionMatrix()
+    }
+    this.camera.rotation.z = 0
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -158,7 +182,8 @@ export class ExplorerController {
 
   private updateCamera(dt: number, context: WorldCollisionContext): void {
     if (this.scriptedCamera) {
-      const lerpAlpha = 1 - Math.exp(-4.8 * dt)
+      const speed = this.scriptedCamera.lerpSpeed ?? 5.5
+      const lerpAlpha = 1 - Math.exp(-speed * dt)
       this.camera.position.lerp(this.scriptedCamera.pos, lerpAlpha)
       if (!this.hasScriptedLook) {
         this.scriptedLookCurrent.copy(this.scriptedCamera.target)
@@ -166,7 +191,17 @@ export class ExplorerController {
       } else {
         this.scriptedLookCurrent.lerp(this.scriptedCamera.target, lerpAlpha)
       }
+      if (this.scriptedCamera.fov !== undefined) {
+        const nextFov = THREE.MathUtils.lerp(this.camera.fov, this.scriptedCamera.fov, lerpAlpha)
+        if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+          this.camera.fov = nextFov
+          this.camera.updateProjectionMatrix()
+        }
+      }
       this.camera.lookAt(this.scriptedLookCurrent)
+      if (this.scriptedCamera.roll) {
+        this.camera.rotateZ(this.scriptedCamera.roll)
+      }
       return
     }
 

@@ -6,6 +6,7 @@ import {
   KINGDOM_FINAL_OBJECT_ID,
   LAND_FINAL_OBJECT_ID,
   appendFinalObjectDeposit,
+  getAccessibleArchiveGates,
   getArchiveGates,
   getEligibleFinalObject,
   markFinaleCompleted,
@@ -54,6 +55,17 @@ describe('Archive sequence recovery and legacy migration', () => {
     const finished = markFinaleCompleted(started)!
     expect(finished.finaleCompleted).toBe(true)
     expect(markFinaleCompleted(finished)).toBeUndefined()
+  })
+
+  it('keeps previously unlocked Archive gates open for replay until the third deposit completes', () => {
+    expect(getAccessibleArchiveGates(EMPTY_ARCHIVE_SEQUENCE, false)).toEqual({ economy: false, kingdom: false, land: false })
+    expect(getAccessibleArchiveGates(EMPTY_ARCHIVE_SEQUENCE, true)).toEqual({ economy: true, kingdom: false, land: false })
+    const first = appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!
+    expect(getAccessibleArchiveGates(first, true)).toEqual({ economy: true, kingdom: true, land: false })
+    const second = appendFinalObjectDeposit(first, KINGDOM_FINAL_OBJECT_ID)!
+    expect(getAccessibleArchiveGates(second, true)).toEqual({ economy: true, kingdom: true, land: true })
+    const complete = appendFinalObjectDeposit(second, LAND_FINAL_OBJECT_ID)!
+    expect(getAccessibleArchiveGates(complete, true)).toEqual({ economy: false, kingdom: false, land: false })
   })
 
   it('does not bypass the physical Palette-piece requirement with Kingdom administrative progress', () => {

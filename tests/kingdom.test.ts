@@ -154,15 +154,31 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     expect(loadKingdomProgress(store)).toEqual({ missions: [] })
   })
 
-  it('reports completed HUD progress, opens return gateway, and emits the return request', () => {
-    const { world, controller, pressed } = createWorld({ initialMissions: [...KINGDOM_MISSION_IDS] })
+  it('keeps return gateway locked until all missions and required Kingdom collectibles are gathered, then opens cleanly', () => {
+    const { world, controller, pressed } = createWorld({
+      initialMissions: [...KINGDOM_MISSION_IDS],
+      initialState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: false },
+    })
+    expect(world.isWorldComplete()).toBe(false)
     expect(world.getHudState()).toMatchObject({ progress: 4, total: 4, missionComplete: true, missionActive: false })
-    expect(world.getHudState().map?.dynamicMarkers?.find(m => m.id === 'kingdom-return-gate')?.active).toBe(true)
+    expect(world.getHudState().map?.dynamicMarkers?.find(m => m.id === 'kingdom-return-gate')?.active).toBe(false)
+    expect(action(world, controller, pressed, 0, -27)).toBeUndefined()
+    expect(world.getHudState().nearbyGateway).toContain('مغلقة')
     expect(world.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -30)?.active).not.toBe(false)
+
+    // Collect the physical Narmer Palette piece from the royal palace chest
+    controller.player.position.set(16.5, 0, -1.0)
+    expect(world.getHudState().nearbyEvidence?.id).toBe('kingdom-palette-piece')
+    expect(world.collectEvidence('kingdom-palette-piece')).toBe(true)
+    expect(world.isWorldComplete()).toBe(true)
+    expect(world.getHudState().nearbyEvidence).toBeUndefined()
+    expect(world.getHudState().map?.dynamicMarkers?.find(m => m.id === 'kingdom-return-gate')?.active).toBe(true)
+
     world.step(0.016)
     expect(world.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -30)?.active).toBe(false)
     expect(action(world, controller, pressed, 0, -27)).toEqual({ type: 'return-to-archive' })
-    expect(action(world, controller, pressed, 0, -27)).toEqual({ type: 'return-to-archive' })
+    controller.player.position.set(0, 0, -29.8)
+    expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
   })
 })
 

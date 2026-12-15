@@ -3,10 +3,10 @@ import type { AmbienceMode } from '../../engine/audio'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import { ArchiveScene } from '../archive'
-import { ECONOMY_EVIDENCE, EconomyWorld } from './economy'
-import { KINGDOM_EVIDENCE, KingdomWorld } from './kingdom'
-import type { KingdomMissionId, KingdomProgressState, KingdomPlayerPose, KingdomProgressSnapshot } from './kingdom-types'
-import type { EconomyActivityId } from './economy-types'
+import { ECONOMY_EVIDENCE, ECONOMY_SPAWN, EconomyWorld } from './economy'
+import { KINGDOM_EVIDENCE, KINGDOM_SPAWN, KingdomWorld } from './kingdom'
+import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressState, type KingdomPlayerPose, type KingdomProgressSnapshot } from './kingdom-types'
+import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from './economy-types'
 import type { EconomyActivityState, EconomyPlayerPose, EconomyProgressSnapshot } from './economy'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LAND_CLUES, LandWorld, type LandPlayerPose } from './land'
 import type { ScaleMood } from './land/afterlife'
@@ -43,6 +43,7 @@ export type WorldManagerOptions = {
   initialKingdomPlayerPose?: KingdomPlayerPose
   onKingdomProgress?: (snapshot: KingdomProgressSnapshot) => void
   onCategoryDiscoveriesCleared?: (category: DiscoveryCategory) => void
+  canReplayWorld?: (world: 'economy' | 'kingdom' | 'land') => boolean
 }
 
 export class WorldManager {
@@ -129,30 +130,33 @@ export class WorldManager {
     if (this.archive.isEvidenceCollected(id as Parameters<ArchiveScene['isEvidenceCollected']>[0])) return true
     if ((this.options.initialLandCollected ?? []).includes(id) || (this.options.initialLandClues ?? []).includes(id)) return true
     if (this.land?.isEvidenceCollected(id)) return true
+    if (id === KINGDOM_EVIDENCE.id && this.options.initialKingdomState?.unfinishedRecordCollected) return true
     return (this.options.initialEconomyCollected ?? []).includes(id) || (this.economy?.isEvidenceCollected(id) ?? false) || (this.kingdom?.isEvidenceCollected(id) ?? false)
   }
 
   getCollectedEvidenceIds(): string[] {
     return [...new Set([
       ...this.archive.collectedIds,
-      ...(this.options.initialLandCollected ?? []),
-      ...(this.options.initialLandClues ?? []),
-      ...(this.land?.getHudState().collected ?? []),
-      ...(this.land?.getHudState().clues ?? []),
       ...(this.options.initialEconomyCollected ?? []),
       ...(this.economy?.getHudState().collected ?? []),
+      ...(this.options.initialKingdomState?.unfinishedRecordCollected ? [KINGDOM_EVIDENCE.id] : []),
       ...(this.kingdom?.getHudState().collected ?? []),
+      ...(this.options.initialLandClues ?? []),
+      ...(this.options.initialLandCollected ?? []),
+      ...(this.land?.getHudState().clues ?? []),
+      ...(this.land?.getHudState().collected ?? []),
     ])]
   }
 
   private getWorldNotebookEntries(): WorldEvidenceRecord[] {
     const ids = new Set([
-      ...(this.options.initialLandCollected ?? []), ...(this.options.initialLandClues ?? []),
-      ...(this.land?.getHudState().collected ?? []), ...(this.land?.getHudState().clues ?? []),
       ...(this.options.initialEconomyCollected ?? []), ...(this.economy?.getHudState().collected ?? []),
+      ...(this.options.initialKingdomState?.unfinishedRecordCollected ? [KINGDOM_EVIDENCE.id] : []),
       ...(this.kingdom?.getHudState().collected ?? []),
+      ...(this.options.initialLandClues ?? []), ...(this.options.initialLandCollected ?? []),
+      ...(this.land?.getHudState().clues ?? []), ...(this.land?.getHudState().collected ?? []),
     ])
-    return [LAND_EVIDENCE, ...LAND_CLUES, ...ECONOMY_EVIDENCE, KINGDOM_EVIDENCE].filter(record => ids.has(record.id))
+    return [...ECONOMY_EVIDENCE, KINGDOM_EVIDENCE, ...LAND_CLUES, LAND_EVIDENCE].filter(record => ids.has(record.id))
   }
 
   collectEvidence(id: string): boolean {
@@ -271,6 +275,76 @@ export class WorldManager {
     if (interaction.type === 'return-to-archive' && (this.activeWorld === 'land' || this.activeWorld === 'economy' || this.activeWorld === 'kingdom')) return this.returnToArchive(Boolean(interaction.immediate))
   }
 
+  private isEconomyWorldComplete(): boolean {
+    if (this.economy) return this.economy.isWorldComplete()
+    const acts = new Set(this.options.initialEconomyActivities ?? [])
+    const col = new Set(this.options.initialEconomyCollected ?? [])
+    return ECONOMY_ACTIVITY_IDS.every(id => acts.has(id)) && ECONOMY_EVIDENCE.every(item => col.has(item.id))
+  }
+
+  private isKingdomWorldComplete(): boolean {
+    if (this.kingdom) return this.kingdom.isWorldComplete()
+    const missions = new Set(this.options.initialKingdomMissions ?? [])
+    const state = this.options.initialKingdomState
+    return KINGDOM_MISSION_IDS.every(id => missions.has(id))
+      && Boolean(state?.unfinishedRecordCollected)
+      && Boolean(state?.palettePieceCollected)
+  }
+
+  private isLandWorldComplete(): boolean {
+    if (this.land) return this.land.isMissionComplete() && this.land.isEvidenceCollected(LAND_EVIDENCE_ID)
+    return Boolean(this.options.initialLandMissionComplete)
+      && Boolean(this.options.initialLandCollected?.includes(LAND_EVIDENCE_ID))
+  }
+
+  resetWorldForReplay(world: 'economy' | 'kingdom' | 'land'): boolean {
+    if (this.transitioning || this.activeWorld === world) return false
+    if (world === 'economy') {
+      this.economy?.dispose()
+      this.economy = undefined
+      this.options.initialEconomyCollected = []
+      this.options.initialEconomyActivities = []
+      this.options.initialEconomyState = undefined
+      this.options.initialEconomyPlayerPose = undefined
+      this.options.onEconomyProgress?.({
+        collected: [],
+        activities: [],
+        state: EconomyWorld.createEmptyState(),
+        playerPose: { x: ECONOMY_SPAWN.x, y: ECONOMY_SPAWN.y, z: ECONOMY_SPAWN.z, yaw: ECONOMY_SPAWN.yaw },
+      })
+      return true
+    }
+    if (world === 'kingdom') {
+      this.kingdom?.dispose()
+      this.kingdom = undefined
+      this.options.initialKingdomMissions = []
+      this.options.initialKingdomState = undefined
+      this.options.initialKingdomPlayerPose = undefined
+      this.options.onKingdomProgress?.({
+        missions: [],
+        state: KingdomWorld.createEmptyState(),
+        playerPose: { x: KINGDOM_SPAWN.x, y: 0, z: KINGDOM_SPAWN.z, yaw: KINGDOM_SPAWN.yaw },
+      })
+      return true
+    }
+    this.land?.dispose()
+    this.land = undefined
+    this.options.initialLandCollected = []
+    this.options.initialLandClues = []
+    this.options.initialJudgmentPassed = false
+    this.options.initialLandMissionComplete = false
+    this.options.initialLandPlayerPose = undefined
+    this.options.onLandProgress?.([])
+    this.options.onLandStateChange?.({
+      collected: [],
+      clues: [],
+      judgmentPassed: false,
+      missionComplete: false,
+      playerPose: undefined,
+    })
+    return true
+  }
+
   private async enterLand(): Promise<void> {
     this.transitioning = true
     this.input.unlockPointer()
@@ -281,6 +355,23 @@ export class WorldManager {
       await new Promise<void>(resolve => window.setTimeout(resolve, 450))
       this.emitTransition('fade-out', 'land')
       this.emitTransition('loading', 'land')
+      if (this.options.canReplayWorld?.('land') && this.isLandWorldComplete()) {
+        this.land?.dispose()
+        this.land = undefined
+        this.options.initialLandCollected = []
+        this.options.initialLandClues = []
+        this.options.initialJudgmentPassed = false
+        this.options.initialLandMissionComplete = false
+        this.options.initialLandPlayerPose = undefined
+        this.options.onLandProgress?.([])
+        this.options.onLandStateChange?.({
+          collected: [],
+          clues: [],
+          judgmentPassed: false,
+          missionComplete: false,
+          playerPose: undefined,
+        })
+      }
       this.land ??= new LandWorld(this.renderer, this.controller, this.input, {
         initialCollected: this.options.initialLandCollected,
         initialClues: this.options.initialLandClues,
@@ -350,6 +441,20 @@ export class WorldManager {
       await new Promise<void>(resolve => window.setTimeout(resolve, 1050))
       this.emitTransition('fade-out', 'economy')
       this.emitTransition('loading', 'economy')
+      if (this.options.canReplayWorld?.('economy') && this.isEconomyWorldComplete()) {
+        this.economy?.dispose()
+        this.economy = undefined
+        this.options.initialEconomyCollected = []
+        this.options.initialEconomyActivities = []
+        this.options.initialEconomyState = undefined
+        this.options.initialEconomyPlayerPose = undefined
+        this.options.onEconomyProgress?.({
+          collected: [],
+          activities: [],
+          state: EconomyWorld.createEmptyState(),
+          playerPose: { x: ECONOMY_SPAWN.x, y: ECONOMY_SPAWN.y, z: ECONOMY_SPAWN.z, yaw: ECONOMY_SPAWN.yaw },
+        })
+      }
       const economyAlreadyCreated = this.economy !== undefined
       this.economy ??= new EconomyWorld(this.renderer, this.controller, this.input, {
         initialCollected: this.options.initialEconomyCollected,
@@ -398,6 +503,18 @@ export class WorldManager {
       await new Promise<void>(resolve => window.setTimeout(resolve, 700))
       this.emitTransition('fade-out', 'kingdom')
       this.emitTransition('loading', 'kingdom')
+      if (this.options.canReplayWorld?.('kingdom') && this.isKingdomWorldComplete()) {
+        this.kingdom?.dispose()
+        this.kingdom = undefined
+        this.options.initialKingdomMissions = []
+        this.options.initialKingdomState = undefined
+        this.options.initialKingdomPlayerPose = undefined
+        this.options.onKingdomProgress?.({
+          missions: [],
+          state: KingdomWorld.createEmptyState(),
+          playerPose: { x: KINGDOM_SPAWN.x, y: 0, z: KINGDOM_SPAWN.z, yaw: KINGDOM_SPAWN.yaw },
+        })
+      }
       const alreadyCreated = this.kingdom !== undefined
       this.kingdom ??= new KingdomWorld(this.renderer, this.controller, this.input, {
         initialMissions: this.options.initialKingdomMissions,
