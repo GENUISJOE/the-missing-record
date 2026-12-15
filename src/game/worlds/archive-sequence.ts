@@ -18,6 +18,7 @@ export type ArchiveSequenceState = {
   deposited: FinalObjectId[]
   finaleStarted: boolean
   finaleCompleted: boolean
+  replayUnlocked: Array<'economy' | 'kingdom' | 'land'>
 }
 export type SequenceStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -35,6 +36,7 @@ export const EMPTY_ARCHIVE_SEQUENCE: ArchiveSequenceState = {
   deposited: [],
   finaleStarted: false,
   finaleCompleted: false,
+  replayUnlocked: [],
 }
 
 const OBJECT_IDS = new Set<string>(FINAL_OBJECTS.map(item => item.id))
@@ -59,7 +61,10 @@ export function normalizeArchiveSequence(value: unknown): ArchiveSequenceState {
   const allDeposited = deposited.length === FINAL_OBJECTS.length
   const finaleStarted = allDeposited && raw.finaleStarted === true
   const finaleCompleted = finaleStarted && raw.finaleCompleted === true
-  return { deposited, finaleStarted, finaleCompleted }
+  const replayUnlocked = Array.isArray(raw.replayUnlocked)
+    ? [...new Set(raw.replayUnlocked.filter((world): world is 'economy' | 'kingdom' | 'land' => world === 'economy' || world === 'kingdom' || world === 'land'))]
+    : []
+  return { deposited, finaleStarted, finaleCompleted, replayUnlocked }
 }
 
 export function loadArchiveSequence(storage: SequenceStorage): ArchiveSequenceState {
@@ -83,9 +88,9 @@ export function getArchiveGates(state: ArchiveSequenceState, archiveEvidenceComp
   const deposits = normalizeDeposits(state.deposited)
   const allFinalObjectsDeposited = deposits.length === FINAL_OBJECTS.length
   return {
-    economy: !allFinalObjectsDeposited && archiveEvidenceComplete && !deposits.includes(ECONOMY_FINAL_OBJECT_ID),
-    kingdom: !allFinalObjectsDeposited && deposits.includes(ECONOMY_FINAL_OBJECT_ID) && !deposits.includes(KINGDOM_FINAL_OBJECT_ID),
-    land: !allFinalObjectsDeposited && deposits.includes(KINGDOM_FINAL_OBJECT_ID) && !deposits.includes(LAND_FINAL_OBJECT_ID),
+    economy: !allFinalObjectsDeposited && (state.replayUnlocked.includes('economy') || (archiveEvidenceComplete && !deposits.includes(ECONOMY_FINAL_OBJECT_ID))),
+    kingdom: !allFinalObjectsDeposited && (state.replayUnlocked.includes('kingdom') || (deposits.includes(ECONOMY_FINAL_OBJECT_ID) && !deposits.includes(KINGDOM_FINAL_OBJECT_ID))),
+    land: !allFinalObjectsDeposited && (state.replayUnlocked.includes('land') || (deposits.includes(KINGDOM_FINAL_OBJECT_ID) && !deposits.includes(LAND_FINAL_OBJECT_ID))),
   }
 }
 
@@ -97,10 +102,15 @@ export function getAccessibleArchiveGates(state: ArchiveSequenceState, archiveEv
   const deposits = normalizeDeposits(state.deposited)
   const allFinalObjectsDeposited = deposits.length === FINAL_OBJECTS.length
   return {
-    economy: !allFinalObjectsDeposited && archiveEvidenceComplete,
-    kingdom: !allFinalObjectsDeposited && deposits.includes(ECONOMY_FINAL_OBJECT_ID),
-    land: !allFinalObjectsDeposited && deposits.includes(KINGDOM_FINAL_OBJECT_ID),
+    economy: !allFinalObjectsDeposited && (state.replayUnlocked.includes('economy') || archiveEvidenceComplete),
+    kingdom: !allFinalObjectsDeposited && (state.replayUnlocked.includes('kingdom') || deposits.includes(ECONOMY_FINAL_OBJECT_ID)),
+    land: !allFinalObjectsDeposited && (state.replayUnlocked.includes('land') || deposits.includes(KINGDOM_FINAL_OBJECT_ID)),
   }
+}
+
+export function unlockWorldForReplay(state: ArchiveSequenceState, world: 'economy' | 'kingdom' | 'land'): ArchiveSequenceState {
+  const normalized = normalizeArchiveSequence(state)
+  return { ...normalized, replayUnlocked: [...new Set([...normalized.replayUnlocked, world])] }
 }
 
 export function getEligibleFinalObject(
@@ -141,7 +151,17 @@ export function appendFinalObjectDeposit(
   const deposited = normalizeDeposits(state.deposited)
   const expected = FINAL_OBJECTS[deposited.length]
   if (!expected || expected.id !== id) return undefined
-  return { deposited: [...deposited, expected.id], finaleStarted: false, finaleCompleted: false }
+  const world = FINAL_OBJECTS.find(item => item.id === expected.id)!.world
+  return {
+    deposited: [...deposited, expected.id],
+    finaleStarted: false,
+    finaleCompleted: false,
+    replayUnlocked: normalizedReplayUnlocks(state).filter(item => item !== world),
+  }
+}
+
+function normalizedReplayUnlocks(state: ArchiveSequenceState): Array<'economy' | 'kingdom' | 'land'> {
+  return normalizeArchiveSequence(state).replayUnlocked
 }
 
 export function markFinaleStarted(state: ArchiveSequenceState): ArchiveSequenceState | undefined {

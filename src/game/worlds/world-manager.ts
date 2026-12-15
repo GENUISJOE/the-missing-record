@@ -194,32 +194,10 @@ export class WorldManager {
     if (this.transitioning) return false
     if (category === 'archive') {
       this.archive.clearDiscoveries?.()
-    } else if (category === 'land') {
-      this.options.initialLandCollected = []
-      this.options.initialLandClues = []
-      if (this.land) {
-        this.land.clearDiscoveries()
-      } else {
-        this.options.onLandProgress?.([])
-        this.options.onLandStateChange?.({
-          collected: [],
-          clues: [],
-          judgmentPassed: Boolean(this.options.initialJudgmentPassed),
-          missionComplete: Boolean(this.options.initialLandMissionComplete),
-          playerPose: this.options.initialLandPlayerPose,
-        })
-      }
-    } else if (category === 'economy') {
-      this.options.initialEconomyCollected = []
-      if (this.economy) {
-        this.economy.clearDiscoveries()
-      }
-    } else if (category === 'kingdom') {
-      this.options.initialKingdomState = { ...this.options.initialKingdomState, unfinishedRecordCollected: false }
-      this.kingdom?.clearDiscoveries()
+      this.options.onCategoryDiscoveriesCleared?.(category)
+      return true
     }
-    this.options.onCategoryDiscoveriesCleared?.(category)
-    return true
+    return this.resetWorldForReplay(category)
   }
 
   resetProgress(): boolean {
@@ -298,7 +276,16 @@ export class WorldManager {
   }
 
   resetWorldForReplay(world: 'economy' | 'kingdom' | 'land'): boolean {
-    if (this.transitioning || this.activeWorld === world) return false
+    if (this.transitioning) return false
+    const wasActive = this.activeWorld === world
+    if (wasActive) {
+      this.setInputLocked(true)
+      const active = world === 'economy' ? this.economy : world === 'kingdom' ? this.kingdom : this.land
+      active?.detachPlayer()
+      this.archive.attachPlayer()
+      this.activeWorld = 'archive'
+      this.controller.setPose(this.archive.getSpawn().position, this.archive.getSpawn().yaw)
+    }
     if (world === 'economy') {
       this.economy?.dispose()
       this.economy = undefined
@@ -312,9 +299,7 @@ export class WorldManager {
         state: EconomyWorld.createEmptyState(),
         playerPose: { x: ECONOMY_SPAWN.x, y: ECONOMY_SPAWN.y, z: ECONOMY_SPAWN.z, yaw: ECONOMY_SPAWN.yaw },
       })
-      return true
-    }
-    if (world === 'kingdom') {
+    } else if (world === 'kingdom') {
       this.kingdom?.dispose()
       this.kingdom = undefined
       this.options.initialKingdomMissions = []
@@ -325,23 +310,28 @@ export class WorldManager {
         state: KingdomWorld.createEmptyState(),
         playerPose: { x: KINGDOM_SPAWN.x, y: 0, z: KINGDOM_SPAWN.z, yaw: KINGDOM_SPAWN.yaw },
       })
-      return true
+    } else {
+      this.land?.dispose()
+      this.land = undefined
+      this.options.initialLandCollected = []
+      this.options.initialLandClues = []
+      this.options.initialJudgmentPassed = false
+      this.options.initialLandMissionComplete = false
+      this.options.initialLandPlayerPose = undefined
+      this.options.onLandProgress?.([])
+      this.options.onLandStateChange?.({
+        collected: [],
+        clues: [],
+        judgmentPassed: false,
+        missionComplete: false,
+        playerPose: undefined,
+      })
     }
-    this.land?.dispose()
-    this.land = undefined
-    this.options.initialLandCollected = []
-    this.options.initialLandClues = []
-    this.options.initialJudgmentPassed = false
-    this.options.initialLandMissionComplete = false
-    this.options.initialLandPlayerPose = undefined
-    this.options.onLandProgress?.([])
-    this.options.onLandStateChange?.({
-      collected: [],
-      clues: [],
-      judgmentPassed: false,
-      missionComplete: false,
-      playerPose: undefined,
-    })
+    if (world === 'economy') this.archive.setEconomyGatewayUnlocked(true)
+    else if (world === 'kingdom') this.archive.setKingdomGatewayUnlocked(true)
+    else this.archive.setLandGatewayUnlocked(true)
+    this.options.onCategoryDiscoveriesCleared?.(world)
+    if (wasActive) this.setInputLocked(false)
     return true
   }
 
