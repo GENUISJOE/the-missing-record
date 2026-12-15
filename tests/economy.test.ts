@@ -249,6 +249,25 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(controller.player.parent).toBe(world.scene)
   })
 
+  it('keeps an idle mounted rider seated while the autonomous caravan moves', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'], initialState: { donkeyCargoLoaded: true, donkeyCargoProduce: 2, caravanJourneyProgress: 0.01 } })
+    interactAt(controller, pressed, 4, 4)
+    expect(world.consumeInteraction()).toBeUndefined()
+    const localSeat = controller.player.position.clone()
+    const worldStart = controller.player.getWorldPosition(new THREE.Vector3())
+    world.step(0.5)
+    const worldAfter = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(controller.player.parent?.name).toBe('rideable grey donkey')
+    expect(controller.player.position.x).toBeCloseTo(localSeat.x)
+    expect(controller.player.position.y).toBeCloseTo(localSeat.y)
+    expect(controller.player.position.z).toBeCloseTo(localSeat.z)
+    expect(worldAfter.z).toBeLessThan(worldStart.z - 0.5)
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent).toBe(world.scene)
+    expect(controller.player.position.z).toBeCloseTo(worldAfter.z)
+  })
+
   it('keeps boat checkpoints inside the main Nile, basin, and final dock approach', () => {
     const mainNile = createWorld({ initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatJourneyProgress: 0.5 } })
     mainNile.world.step(0)

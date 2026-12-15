@@ -963,7 +963,7 @@ export class EconomyWorld implements PlayableWorld {
     this.state.caravanJourneyProgress = Math.min(1, this.state.caravanJourneyProgress + dt * 0.18)
     const t = this.state.caravanJourneyProgress
     this.donkeys.position.set(4, 0, 4 - 16 * t)
-    this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
+    if (this.mountedTransport !== 'donkeys') this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
     if (t >= 1) {
       this.state.caravanArrived = true
       this.dismountTransport(new THREE.Vector3(4, 0, -12), Math.PI)
