@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
-import type { CameraMode, EvidenceId, EvidenceRecord } from '../archive/types'
+import type { CameraMode, EvidenceRecord } from '../archive/types'
 import type { BoxCollider } from '../archive/types'
 import type { EconomyActivityId } from './economy-types'
 import type { KingdomMissionId } from './kingdom-types'
@@ -43,7 +43,7 @@ export type WorldInteraction =
   | { type: 'economy-activity'; activityId: EconomyActivityId }
   | { type: 'economy-briefing' }
   | { type: 'kingdom-dialogue'; missionId: KingdomMissionId; speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker'; stage: 'briefing' | 'progress' | 'complete' }
-  | { type: 'return-to-archive' }
+  | { type: 'return-to-archive'; immediate?: boolean }
   | { type: 'sealed-gateway'; worldId: 'economy' | 'kingdom' }
 
 export type WorldHudState = {
@@ -74,7 +74,8 @@ export type WorldHudState = {
     cameraMode: CameraMode
     progress: number
     total: number
-    evidencePins?: Array<{ id: EvidenceId; x: number; z: number; collected: boolean }>
+    evidencePins?: Array<{ id: string; x: number; z: number; collected: boolean }>
+    dynamicMarkers?: Array<{ id: string; x: number; z: number; active?: boolean }>
   }
   collected: string[]
   archiveControls: boolean

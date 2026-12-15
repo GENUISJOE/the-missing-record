@@ -6,6 +6,7 @@ import {
   ASSESSORS_OF_MAAT,
   LAND_CLUES,
   LAND_EVIDENCE_RECORD,
+  makeSlopedRampMesh,
   type AssessorIconography,
   type JudgmentFocus,
   type LandBuildContext,
@@ -745,13 +746,15 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
   const hall = new THREE.Group()
   hall.name = 'Judgment Hall'
 
-  // Raised limestone hall floor + South/North ramps
-  hall.add(makeBox(27, 0.25, 36, 0, 0.125, -208, mats.sandstoneLight))
+  // Raised limestone hall floor + South/North sloped ramps matching FloorRegions exactly
+  hall.add(makeBox(27, 0.27, 36, 0, 0.115, -208, mats.sandstoneLight))
   ctx.addFloor({ minX: -13.5, maxX: 13.5, minZ: -226, maxZ: -190, yStart: 0.25, priority: 2 })
-  hall.add(makeBox(7.2, 0.16, 2.4, 0, 0.08, -188.9, mats.sandstoneLight))
-  ctx.addFloor({ minX: -3.6, maxX: 3.6, minZ: -190.1, maxZ: -187.7, yStart: 0.25, yEnd: 0, axis: 'z', priority: 3 })
-  hall.add(makeBox(7.2, 0.16, 2.4, 0, 0.08, -227.1, mats.sandstoneLight))
-  ctx.addFloor({ minX: -3.6, maxX: 3.6, minZ: -228.4, maxZ: -225.9, yStart: 0, yEnd: 0.25, axis: 'z', priority: 3 })
+  const hallSouthRamp = { minX: -3.6, maxX: 3.6, minZ: -190.1, maxZ: -187.7, yStart: 0.25, yEnd: 0, axis: 'z' as const, priority: 4 }
+  hall.add(makeSlopedRampMesh(hallSouthRamp, mats.sandstoneLight, -0.02))
+  ctx.addFloor(hallSouthRamp)
+  const hallNorthRamp = { minX: -4.2, maxX: 4.2, minZ: -228.5, maxZ: -226.0, yStart: 0.20, yEnd: 0.25, axis: 'z' as const, priority: 4 }
+  hall.add(makeSlopedRampMesh(hallNorthRamp, mats.sandstoneLight, -0.02))
+  ctx.addFloor(hallNorthRamp)
 
   // Entrance facade z = -190 (doorway x in [-3.2, 3.2]) + Winged Sun Disk Lintel
   addWall(ctx, hall, -8.5, 4.2, -190, 10, 8.4, 1.8, mats.sandstone)
@@ -1060,7 +1063,9 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
   // Seals both outer valley flanks (x = -88..-13.5 and +13.5..+112) so Field of Reeds
   // is ONLY reachable through the Judgment Hall and its unlocked exit doors!
   // =========================================================================
-  hall.add(makeBox(8.6, 0.18, 11.5, 0, 0.06, -232.5, mats.sandstoneLight))
+  // North exit walkway flush at y = 0.20 connecting Judgment Hall north ramp (-228.5) to South Terrace (-236.0)
+  hall.add(makeBox(8.6, 0.24, 8.2, 0, 0.08, -232.3, mats.sandstoneLight))
+  ctx.addFloor({ minX: -4.3, maxX: 4.3, minZ: -236.2, maxZ: -228.4, yStart: 0.20, priority: 3 })
   addWall(ctx, group, -7.2, 3.6, -236, 7.6, 7.2, 1.8, mats.sandstone)
   addWall(ctx, group, 7.2, 3.6, -236, 7.6, 7.2, 1.8, mats.sandstone)
   // Connect Hall exit flank corners (z = -225.5..-236) at x = ±11.2 so zero side leaks exist
@@ -1133,6 +1138,9 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
 
   // Interior Contoured Islands at crisp +0.26 elevation (preserving exact test water channel at (8, -260)!)
   addIsland(0, -245, 11.5, 7.6, 0.26)        // Entry Island (z: -248.8..-241.2)
+  const reedsEntryThreshold = { minX: -4.2, maxX: 4.2, minZ: -241.5, maxZ: -239.9, yStart: 0.26, yEnd: 0.20, axis: 'z' as const, priority: 6 }
+  reeds.add(makeSlopedRampMesh(reedsEntryThreshold, mats.sandstoneLight, 0.0))
+  ctx.addFloor(reedsEntryThreshold)
   addIsland(-15, -249, 11, 9, 0.26)         // West Clue 1 Island (x: -20.5..-9.5)
   addIsland(0, -259, 10, 9, 0.26)           // Mid Central Island (x: -5..5, z: -263.5..-254.5)
   addIsland(16, -267, 10, 9, 0.26)          // East Clue 2 Island (x: 11..21, z: -271.5..-262.5)
@@ -1152,20 +1160,24 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
       reeds.add(makeBox(lenX, 0.42, 0.24, cx, deckY + 0.14, cz + lenZ * 0.5 - 0.12, mats.sandstoneDark))
       ctx.addCollider(cx, cz - lenZ * 0.5 + 0.12, lenX * 0.5, 0.16)
       ctx.addCollider(cx, cz + lenZ * 0.5 - 0.12, lenX * 0.5, 0.16)
-      // Sloped stone abutments landing flush on +0.26 island turf
-      reeds.add(makeBox(1.5, 0.2, lenZ * 0.86, cx - lenX * 0.5 - 0.65, 0.26, cz, mats.sandstone))
-      reeds.add(makeBox(1.5, 0.2, lenZ * 0.86, cx + lenX * 0.5 + 0.65, 0.26, cz, mats.sandstone))
-      ctx.addFloor({ minX: cx - lenX * 0.5 - 1.45, maxX: cx - lenX * 0.5, minZ: cz - lenZ * 0.45, maxZ: cz + lenZ * 0.45, yStart: 0.26, yEnd: deckY, axis: 'x', priority: 6 })
-      ctx.addFloor({ minX: cx + lenX * 0.5, maxX: cx + lenX * 0.5 + 1.45, minZ: cz - lenZ * 0.45, maxZ: cz + lenZ * 0.45, yStart: deckY, yEnd: 0.26, axis: 'x', priority: 6 })
+      // Sloped stone abutments landing flush between +0.26 island turf and +0.46 bridge deck
+      const westRamp = { minX: cx - lenX * 0.5 - 1.45, maxX: cx - lenX * 0.5, minZ: cz - lenZ * 0.43, maxZ: cz + lenZ * 0.43, yStart: 0.26, yEnd: deckY, axis: 'x' as const, priority: 6 }
+      const eastRamp = { minX: cx + lenX * 0.5, maxX: cx + lenX * 0.5 + 1.45, minZ: cz - lenZ * 0.43, maxZ: cz + lenZ * 0.43, yStart: deckY, yEnd: 0.26, axis: 'x' as const, priority: 6 }
+      reeds.add(makeSlopedRampMesh(westRamp, mats.sandstone, 0.14))
+      reeds.add(makeSlopedRampMesh(eastRamp, mats.sandstone, 0.14))
+      ctx.addFloor(westRamp)
+      ctx.addFloor(eastRamp)
     } else {
       reeds.add(makeBox(0.24, 0.42, lenZ, cx - lenX * 0.5 + 0.12, deckY + 0.14, cz, mats.sandstoneDark))
       reeds.add(makeBox(0.24, 0.42, lenZ, cx + lenX * 0.5 - 0.12, deckY + 0.14, cz, mats.sandstoneDark))
       ctx.addCollider(cx - lenX * 0.5 + 0.12, cz, 0.16, lenZ * 0.5)
       ctx.addCollider(cx + lenX * 0.5 - 0.12, cz, 0.16, lenZ * 0.5)
-      reeds.add(makeBox(lenX * 0.86, 0.2, 1.5, cx, 0.26, cz + lenZ * 0.5 + 0.65, mats.sandstone))
-      reeds.add(makeBox(lenX * 0.86, 0.2, 1.5, cx, 0.26, cz - lenZ * 0.5 - 0.65, mats.sandstone))
-      ctx.addFloor({ minX: cx - lenX * 0.45, maxX: cx + lenX * 0.45, minZ: cz + lenZ * 0.5, maxZ: cz + lenZ * 0.5 + 1.45, yStart: deckY, yEnd: 0.26, axis: 'z', priority: 6 })
-      ctx.addFloor({ minX: cx - lenX * 0.45, maxX: cx + lenX * 0.45, minZ: cz - lenZ * 0.5 - 1.45, maxZ: cz - lenZ * 0.5, yStart: 0.26, yEnd: deckY, axis: 'z', priority: 6 })
+      const southRamp = { minX: cx - lenX * 0.43, maxX: cx + lenX * 0.43, minZ: cz + lenZ * 0.5, maxZ: cz + lenZ * 0.5 + 1.45, yStart: deckY, yEnd: 0.26, axis: 'z' as const, priority: 6 }
+      const northRamp = { minX: cx - lenX * 0.43, maxX: cx + lenX * 0.43, minZ: cz - lenZ * 0.5 - 1.45, maxZ: cz - lenZ * 0.5, yStart: 0.26, yEnd: deckY, axis: 'z' as const, priority: 6 }
+      reeds.add(makeSlopedRampMesh(southRamp, mats.sandstone, 0.14))
+      reeds.add(makeSlopedRampMesh(northRamp, mats.sandstone, 0.14))
+      ctx.addFloor(southRamp)
+      ctx.addFloor(northRamp)
     }
   }
 

@@ -7,11 +7,25 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
 type LandSaveData = { collected: unknown }
 
+export type LandPlayerPose = { x: number; y: number; z: number; yaw: number }
+
 export type LandPersistentState = {
   collected: string[]
   clues: string[]
   judgmentPassed: boolean
   archiveRestored: boolean
+  missionComplete: boolean
+  economyUnlocked: boolean
+  playerPose?: LandPlayerPose
+}
+
+function validatePose(value: unknown): LandPlayerPose | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const pose = value as Partial<LandPlayerPose>
+  if ([pose.x, pose.y, pose.z, pose.yaw].every(v => typeof v === 'number' && Number.isFinite(v))) {
+    return { x: pose.x!, y: pose.y!, z: pose.z!, yaw: pose.yaw! }
+  }
+  return undefined
 }
 
 export function loadLandProgress(storage: StorageLike): string[] {
@@ -42,11 +56,14 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
   try {
     const raw = storage.getItem(LAND_STATE_KEY)
     if (!raw) {
+      const done = fallbackCollected.includes(LAND_EVIDENCE_ID)
       return {
         collected: fallbackCollected,
         clues: [],
         judgmentPassed: false,
         archiveRestored: false,
+        missionComplete: done,
+        economyUnlocked: done,
       }
     }
     const parsed = JSON.parse(raw) as Partial<LandPersistentState>
@@ -57,18 +74,26 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
     const clues = Array.isArray(parsed.clues)
       ? [...new Set(parsed.clues.filter((id): id is string => validClues.has(id)))]
       : []
+    const hasPapyrus = collected.includes(LAND_EVIDENCE_ID)
+    const playerPose = validatePose(parsed.playerPose)
     return {
       collected,
       clues,
       judgmentPassed: Boolean(parsed.judgmentPassed),
       archiveRestored: Boolean(parsed.archiveRestored),
+      missionComplete: Boolean(parsed.missionComplete || hasPapyrus),
+      economyUnlocked: Boolean(parsed.economyUnlocked || hasPapyrus),
+      ...(playerPose ? { playerPose } : {}),
     }
   } catch {
+    const done = fallbackCollected.includes(LAND_EVIDENCE_ID)
     return {
       collected: fallbackCollected,
       clues: [],
       judgmentPassed: false,
       archiveRestored: false,
+      missionComplete: done,
+      economyUnlocked: done,
     }
   }
 }
@@ -78,11 +103,15 @@ export function saveLandState(storage: StorageLike, state: LandPersistentState):
   saveLandProgress(storage, uniqueCollected)
   try {
     const validClues = new Set<string>(LAND_CLUE_STORAGE_IDS)
+    const playerPose = validatePose(state.playerPose)
     storage.setItem(LAND_STATE_KEY, JSON.stringify({
       collected: uniqueCollected,
       clues: [...new Set(state.clues.filter(id => validClues.has(id)))],
       judgmentPassed: Boolean(state.judgmentPassed),
       archiveRestored: Boolean(state.archiveRestored),
+      missionComplete: Boolean(state.missionComplete || uniqueCollected.includes(LAND_EVIDENCE_ID)),
+      economyUnlocked: Boolean(state.economyUnlocked || uniqueCollected.includes(LAND_EVIDENCE_ID)),
+      ...(playerPose ? { playerPose } : {}),
       savedAt: new Date().toISOString(),
     }))
   } catch {

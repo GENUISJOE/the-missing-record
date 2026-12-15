@@ -51,8 +51,8 @@ function buildPyramidShell(
 }
 
 /**
- * Adds authentic lower red Aswan granite casing courses on the exterior base of Menkaure's Pyramid
- * (4 slanted frustum courses, exterior-only).
+ * Adds cohesive lower Aswan rose-granite casing courses on the exterior base of Menkaure's Pyramid
+ * with a subtle stepped limestone transition band (exterior-only, matching the upper pyramid slope).
  */
 function buildMenkaureGraniteBaseCasing(
   cx: number,
@@ -60,16 +60,72 @@ function buildMenkaureGraniteBaseCasing(
   halfBase: number,
   pyramidHeight: number,
   casingHeight: number,
-  mat: THREE.Material,
-): THREE.Mesh {
-  const ratio = Math.max(0.05, 1 - casingHeight / pyramidHeight)
-  const topHalf = halfBase * ratio
-  const rBottom = halfBase * Math.SQRT2 + 0.08
-  const rTop = topHalf * Math.SQRT2 + 0.08
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, casingHeight, 4, 1, true), mat)
-  mesh.rotation.y = Math.PI / 4
-  mesh.position.set(cx, casingHeight * 0.5, cz)
-  return mesh
+  baseMat: THREE.Material,
+  transitionMat: THREE.Material,
+): THREE.Group {
+  const casing = new THREE.Group()
+  casing.position.set(cx, 0, cz)
+
+  const addFrustumBand = (
+    yBottom: number,
+    bandH: number,
+    mat: THREE.Material,
+    inset: number,
+    uvScaleU: number,
+    uvScaleV: number,
+  ) => {
+    const b0 = halfBase * Math.max(0.05, 1 - yBottom / pyramidHeight) + inset
+    const b1 = halfBase * Math.max(0.05, 1 - (yBottom + bandH) / pyramidHeight) + inset
+    const yTop = yBottom + bandH
+
+    // Four separate planar faces (+Z, +X, -Z, -X) so corner vertices are never shared and UVs never collapse.
+    const pos: number[] = []
+    const uv: number[] = []
+    const pushFace = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      cx0: number,
+      cz0: number,
+      dx0: number,
+      dz0: number,
+    ) => {
+      pos.push(
+        ax, yBottom, az,
+        bx, yBottom, bz,
+        cx0, yTop, cz0,
+        ax, yBottom, az,
+        cx0, yTop, cz0,
+        dx0, yTop, dz0,
+      )
+      uv.push(
+        -b0 * uvScaleU, yBottom * uvScaleV,
+        b0 * uvScaleU, yBottom * uvScaleV,
+        b1 * uvScaleU, yTop * uvScaleV,
+        -b0 * uvScaleU, yBottom * uvScaleV,
+        b1 * uvScaleU, yTop * uvScaleV,
+        -b1 * uvScaleU, yTop * uvScaleV,
+      )
+    }
+
+    pushFace(-b0, b0, b0, b0, b1, b1, -b1, b1) // +Z
+    pushFace(b0, b0, b0, -b0, b1, -b1, b1, b1) // +X
+    pushFace(b0, -b0, -b0, -b0, -b1, -b1, b1, -b1) // -Z
+    pushFace(-b0, -b0, -b0, b0, -b1, b1, -b1, -b1) // -X
+
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+    geo.computeVertexNormals()
+    casing.add(new THREE.Mesh(geo, mat))
+  }
+
+  const lowerH = casingHeight * 0.72
+  const upperH = casingHeight * 0.28
+  addFrustumBand(0, lowerH, baseMat, 0.055, 0.025, 0.238)
+  addFrustumBand(lowerH, upperH, transitionMat, 0.035, 0.083, 0.139)
+  return casing
 }
 
 function addCorridorWall(
@@ -482,11 +538,11 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   })
 
   // =========================================================================
-  // 3. PYRAMID OF MENKAURE (Center: -18, -172 | Exterior-only + red granite lower casing courses!)
+  // 3. PYRAMID OF MENKAURE (Center: -18, -172 | Exterior-only + harmonized lower Aswan granite courses)
   // =========================================================================
-  const menkaure = buildPyramidShell(-18, -172, 12, 16, mats.gizaLimestone, mats.redGranite, 0.16)
+  const menkaure = buildPyramidShell(-18, -172, 12, 16, mats.gizaLimestone)
   giza.add(menkaure)
-  giza.add(buildMenkaureGraniteBaseCasing(-18, -172, 12, 16, 4.2, mats.redGranite))
+  giza.add(buildMenkaureGraniteBaseCasing(-18, -172, 12, 16, 3.8, mats.menkaureBase, mats.sandstone))
   ctx.addCollider(-18, -172, 12.1, 12.1)
 
   ctx.addPlaque({
@@ -502,7 +558,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   // =========================================================================
   // 4. MASTABA CEMETERY (x = +54, z = -104, -120, -136)
   // =========================================================================
-  giza.add(makeBox(18, 0.1, 52, 54, 0.02, -120, mats.sandPath))
+  giza.add(makeBox(18, 0.02, 52, 54, -0.012, -120, mats.sandPath))
 
   const m1 = new THREE.Group()
   m1.name = 'Mastaba 1 Complex'
@@ -515,7 +571,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   m1.add(makeBox(0.9, 1.1, 3.2, 48.0, 3.45, -104.0, mats.sandstoneDark))
 
   // Offering Chapel Interior: Recessed Multi-Tiered False Door + Cylindrical Drum + Hetep Offering Table
-  m1.add(makeBox(11.4, 0.15, 11.4, 54, 0.04, -104, mats.sandstoneLight))
+  m1.add(makeBox(11.4, 0.04, 11.4, 54, -0.02, -104, mats.sandstoneLight))
   m1.add(makeBox(0.32, 3.1, 2.2, 55.25, 1.55, -104.0, mats.sandstoneDark))
   m1.add(makeBox(0.24, 0.28, 2.35, 55.15, 3.16, -104.0, mats.sandstoneLight)) // Cavetto top cornice
   m1.add(makeBox(0.2, 2.45, 1.5, 55.14, 1.32, -104.0, mats.sandstone))
@@ -527,7 +583,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   const stelaPanel = makeBox(0.08, 0.45, 0.78, 55.02, 2.28, -104.0, mats.gold)
   m1.add(drum, stelaPanel)
   // Hetep offering altar with libation jar & bread loaves
-  m1.add(makeBox(0.85, 0.48, 1.15, 54.45, 0.28, -104.0, mats.gizaLimestone))
+  m1.add(makeBox(0.85, 0.52, 1.15, 54.45, 0.26, -104.0, mats.gizaLimestone))
   m1.add(makeBox(0.45, 0.08, 0.65, 54.45, 0.56, -104.0, mats.casingLimestone))
   for (const lOff of [-0.14, 0, 0.14]) {
     const loaf = makeBox(0.16, 0.14, 0.08, 54.45, 0.67, -104.0 + lOff, mats.sandstoneLight)

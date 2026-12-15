@@ -1,17 +1,25 @@
-import { EVIDENCE, type CameraMode, type EvidenceId, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
+import { EVIDENCE, type CameraMode, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
 import { JUDGMENT_CHALLENGE, type JudgmentFocus } from '../game/worlds/land/types'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
+import type { KingdomMissionId } from '../game/worlds/kingdom-types'
 import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
 import { KINGDOM_EVIDENCE } from '../game/worlds/kingdom'
-import type { KingdomMissionId } from '../game/worlds/kingdom-types'
 import { LAND_EVIDENCE, LAND_CLUES } from '../game/worlds/land'
+import type { DiscoveryCategory } from '../game/worlds/world-manager'
 
 export type ArchiveMapPin = {
-  id: EvidenceId
+  id: string
   x: number
   z: number
   collected: boolean
+}
+
+export type ArchiveMapDynamicMarker = {
+  id: string
+  x: number
+  z: number
+  active?: boolean
 }
 
 export type ArchiveMapState = {
@@ -22,6 +30,7 @@ export type ArchiveMapState = {
   progress: number
   total: number
   evidencePins?: ArchiveMapPin[]
+  dynamicMarkers?: ArchiveMapDynamicMarker[]
 }
 
 export type ArchiveUiActions = {
@@ -34,11 +43,13 @@ export type ArchiveUiActions = {
   closeNotebook?(): void
   backToNotebook?(): void
   inspectCollected?(id: string): void
+  returnToArchive?(): void
+  clearCategoryDiscoveries?(category: DiscoveryCategory): void
   resetProgress?(): void
 }
 
 export type ArchiveUiState = {
-  world?: 'archive' | 'land' | 'economy' | 'kingdom'
+  world?: 'archive' | 'land' | 'economy'
   objective: string
   nearby?: Pick<WorldEvidenceRecord, 'id' | 'title'>
   nearbyStatue?: { id: string; title: string }
@@ -46,13 +57,19 @@ export type ArchiveUiState = {
   nearbyActivity?: WorldHudState['nearbyActivity']
   landPortalOpen?: boolean
   economyPortalOpen?: boolean
-  kingdomPortalOpen?: boolean
   zone?: string
   progress: number
   total: number
   map?: ArchiveMapState
   collected?: string[]
   notebookEntries?: WorldEvidenceRecord[]
+}
+
+const CATEGORY_LABELS: Record<DiscoveryCategory, string> = {
+  archive: 'قاعة الأرشيف',
+  land: 'الأرض',
+  economy: 'الاقتصاد',
+  kingdom: 'المملكة',
 }
 
 export class ArchiveUi {
@@ -67,6 +84,9 @@ export class ArchiveUi {
   private readonly inspectionBody: HTMLElement
   private readonly backToNotebookBtn: HTMLButtonElement
   private readonly notebook: HTMLElement
+  private readonly confirmModal: HTMLElement
+  private readonly confirmTitleEl: HTMLElement
+  private readonly confirmMessageEl: HTMLElement
   private readonly objectiveEl: HTMLElement
   private readonly promptEl: HTMLElement
   private readonly progressEl: HTMLElement
@@ -79,22 +99,28 @@ export class ArchiveUi {
   private readonly settingsPanel: HTMLElement
   private readonly qualityLabelEl: HTMLElement
   private readonly muteLabelEl: HTMLElement
+  private readonly mapLabelEl: HTMLElement
+  private readonly mapFootEl: HTMLElement
   private readonly mapPlayer: HTMLElement
   private readonly characterStatusEl: HTMLElement
   private inspectionOpen = false
   private notebookOpen = false
   private settingsOpen = false
+  private confirmOpen = false
+  private pendingClearCategory: DiscoveryCategory | null = null
 
   private lastObjective = ''
   private lastProgressKey = ''
   private lastMapPosKey = ''
   private lastMapYawDeg = Number.NaN
   private lastMapPinsKey = ''
+  private lastMapDynamicKey = ''
+  private lastMapWorld = ''
   private lastMode?: CameraMode
   private lastPromptKey = ''
   private lastZone = ''
   private lastCollectedKey = ''
-  private activeWorld: 'archive' | 'land' | 'economy' | 'kingdom' = 'archive'
+  private activeWorld: 'archive' | 'land' | 'economy' = 'archive'
   private economyBriefingAccept?: () => void
   private bannerTimer = 0
 
@@ -111,6 +137,9 @@ export class ArchiveUi {
     this.inspectionBody = this.inspection.querySelector('.inspection-body')!
     this.backToNotebookBtn = this.inspection.querySelector<HTMLButtonElement>('[data-action="back-to-notebook"]')!
     this.notebook = this.root.querySelector('.notebook-drawer')!
+    this.confirmModal = this.root.querySelector('.confirm-modal')!
+    this.confirmTitleEl = this.confirmModal.querySelector('.confirm-title')!
+    this.confirmMessageEl = this.confirmModal.querySelector('.confirm-message')!
     this.objectiveEl = this.root.querySelector('.objective-copy')!
     this.promptEl = this.root.querySelector('.interaction-prompt')!
     this.progressEl = this.root.querySelector('.evidence-progress-copy')!
@@ -123,11 +152,14 @@ export class ArchiveUi {
     this.settingsPanel = this.root.querySelector('.settings-panel')!
     this.qualityLabelEl = this.root.querySelector('.quality-label')!
     this.muteLabelEl = this.root.querySelector('.mute-label')!
+    this.mapLabelEl = this.root.querySelector('.map-label')!
+    this.mapFootEl = this.root.querySelector('.map-foot')!
     this.mapPlayer = this.root.querySelector('.map-player')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
     this.setInert(this.inspection, true)
     this.setInert(this.notebook, true)
     this.setInert(this.settingsPanel, true)
+    this.setInert(this.confirmModal, true)
     this.root.dataset.world = 'archive'
     this.root.addEventListener('click', event => this.onClick(event))
     this.root.addEventListener('pointerdown', event => event.stopPropagation())
@@ -140,8 +172,9 @@ export class ArchiveUi {
     }, true)
   }
 
-  get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen }
+  get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen || this.confirmOpen }
   get isSettingsOpen(): boolean { return this.settingsOpen }
+  get isConfirmOpen(): boolean { return this.confirmOpen }
 
   private setInert(el: HTMLElement, value: boolean): void {
     if ('inert' in el) (el as HTMLElement & { inert: boolean }).inert = value
@@ -192,9 +225,7 @@ export class ArchiveUi {
       ? `قرائن الأرض الموثقة <span dir="ltr">${progress} / ${total}</span>`
       : world === 'economy'
         ? `أنشطة الاقتصاد الموثقة <span dir="ltr">${progress} / ${total}</span>`
-        : world === 'kingdom'
-          ? `مهام الطبقات الاجتماعية <span dir="ltr">${progress} / ${total}</span>`
-          : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
+        : `تم استرجاع <span dir="ltr">${progress} / ${total}</span> من الأدلة`
     this.progressBar.style.transform = `scaleX(${total ? progress / total : 0})`
   }
 
@@ -211,9 +242,22 @@ export class ArchiveUi {
       ? '<span class="prompt-muted">استكشف الأرض وتتبّع القرينة التالية</span>'
       : world === 'economy'
         ? '<span class="prompt-muted">تابع أنشطة الاقتصاد بين الحقول والسوق والمخزن</span>'
-        : world === 'kingdom'
-          ? '<span class="prompt-muted">استكشف المملكة وتعلّم أدوار الطبقات الاجتماعية</span>'
         : '<span class="prompt-muted">استكشف الأرشيف · يفتح المفتاح <span dir="ltr">N</span> دفتر التحقيق</span>'
+  }
+
+  private syncMapMeta(world: 'archive' | 'land' | 'economy' | 'kingdom'): void {
+    if (this.lastMapWorld === world) return
+    this.lastMapWorld = world
+    if (world === 'land') {
+      this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرض'
+      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>المعابد · الأهرامات · القصب</span>'
+    } else if (world === 'economy') {
+      this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الاقتصاد'
+      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الحقول · السوق · النيل</span>'
+    } else {
+      this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرشيف'
+      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>وجهات مختومة</span>'
+    }
   }
 
   sync(state: ArchiveUiState): void {
@@ -222,6 +266,7 @@ export class ArchiveUi {
     this.setObjective(state.objective)
 
     const world = state.world ?? 'archive'
+    this.syncMapMeta(world)
     this.setProgress(state.progress, state.total, world)
 
     if (state.map) {
@@ -240,7 +285,7 @@ export class ArchiveUi {
       }
 
       if (state.map.evidencePins) {
-        const pinsKey = state.map.evidencePins.map(p => `${p.id}:${p.collected ? 1 : 0}`).join('|')
+        const pinsKey = `${world}|` + state.map.evidencePins.map(p => `${p.id}:${p.x.toFixed(3)},${p.z.toFixed(3)}:${p.collected ? 1 : 0}`).join('|')
         if (this.lastMapPinsKey !== pinsKey) {
           this.lastMapPinsKey = pinsKey
           for (const pin of state.map.evidencePins) {
@@ -249,6 +294,21 @@ export class ArchiveUi {
               pinEl.style.left = `${pin.x * 100}%`
               pinEl.style.top = `${pin.z * 100}%`
               pinEl.classList.toggle('is-collected', pin.collected)
+            }
+          }
+        }
+      }
+
+      if (state.map.dynamicMarkers) {
+        const dynKey = state.map.dynamicMarkers.map(m => `${m.id}:${m.x.toFixed(3)},${m.z.toFixed(3)}:${m.active ? 1 : 0}`).join('|')
+        if (this.lastMapDynamicKey !== dynKey) {
+          this.lastMapDynamicKey = dynKey
+          for (const marker of state.map.dynamicMarkers) {
+            const el = this.root.querySelector<HTMLElement>(`[data-map-dynamic="${marker.id}"]`)
+            if (el) {
+              el.style.left = `${marker.x * 100}%`
+              el.style.top = `${marker.z * 100}%`
+              el.classList.toggle('is-active', Boolean(marker.active))
             }
           }
         }
@@ -269,8 +329,8 @@ export class ArchiveUi {
         ? `st:${state.nearbyStatue.id}`
         : state.nearbyActivity
           ? `act:${state.nearbyActivity.id}:${state.nearbyActivity.label}`
-            : state.nearbyGateway
-              ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? (state.landPortalOpen !== false ? 'open' : 'opening') : state.nearbyGateway === 'الاقتصاد' ? (state.economyPortalOpen ? 'open' : 'sealed') : state.nearbyGateway === 'المملكة' ? (state.kingdomPortalOpen ? 'open' : 'sealed') : 'sealed'}`
+          : state.nearbyGateway
+            ? `gw:${state.nearbyGateway}:${archiveComplete && state.nearbyGateway === 'الأرض' ? (state.landPortalOpen !== false ? 'open' : 'opening') : state.nearbyGateway === 'الاقتصاد' ? (state.economyPortalOpen ? 'open' : 'sealed') : 'sealed'}`
             : 'idle'
     if (this.lastPromptKey !== promptKey) {
       this.lastPromptKey = promptKey
@@ -289,10 +349,8 @@ export class ArchiveUi {
             ? state.landPortalOpen !== false
               ? `<span class="prompt-portal">بوابة الأرض مفتوحة — <b>اعبر البوابة للدخول إلى الأرض</b></span>`
               : `<span class="prompt-muted">تُفتح بوابة <b>الأرض</b> وتتوهج البوابة — استعد للعبور</span>`
-              : state.nearbyGateway === 'الاقتصاد' && state.economyPortalOpen
+            : state.nearbyGateway === 'الاقتصاد' && state.economyPortalOpen
               ? `<span class="prompt-portal">بوابة الاقتصاد مفتوحة — <b>اعبر البوابة للدخول إلى الاقتصاد</b></span>`
-              : state.nearbyGateway === 'المملكة' && state.kingdomPortalOpen
-                ? `<span class="prompt-portal">بوابة المملكة مفتوحة — <b>اعبر البوابة للدخول إلى المملكة</b></span>`
               : `<span class="prompt-muted">بوابة <b>${this.escape(state.nearbyGateway)}</b> المختومة — تفتح في الفصول القادمة</span>`
       } else {
         this.promptEl.innerHTML = world === 'land'
@@ -322,6 +380,19 @@ export class ArchiveUi {
       const stateEl = row?.querySelector('.evidence-row-state')
       if (stateEl) stateEl.textContent = has ? 'مؤرشف · عرض السجل' : 'غير مكتشف'
     }
+    const archiveCount = EVIDENCE.filter(r => collected.includes(r.id)).length
+    const landItems = [LAND_EVIDENCE, ...LAND_CLUES]
+    const landCount = landItems.filter(r => collected.includes(r.id)).length
+    const economyCount = ECONOMY_EVIDENCE.filter(r => collected.includes(r.id)).length
+    const kingdomCount = collected.includes(KINGDOM_EVIDENCE.id) ? 1 : 0
+    const setCount = (category: DiscoveryCategory, count: number, total: number) => {
+      const el = this.root.querySelector<HTMLElement>(`[data-category-count="${category}"]`)
+      if (el) el.textContent = `${count} / ${total}`
+    }
+    setCount('archive', archiveCount, EVIDENCE.length)
+    setCount('land', landCount, landItems.length)
+    setCount('economy', economyCount, ECONOMY_EVIDENCE.length)
+    setCount('kingdom', kingdomCount, kingdomCount ? 1 : 0)
   }
 
   setLandNotebookEntries(entries: WorldEvidenceRecord[]): void {
@@ -351,8 +422,6 @@ export class ArchiveUi {
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
     this.inspection.classList.remove('is-judgment')
-    this.inspection.classList.remove('is-judgment')
-    this.inspection.classList.remove('is-judgment')
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
     this.inspectionPanel.dataset.mode = 'discovery'
@@ -361,8 +430,6 @@ export class ArchiveUi {
       ? 'تم الحفظ تلقائيًا في سجل الأرض'
       : world === 'economy'
         ? 'تم الحفظ تلقائيًا في سجل الاقتصاد'
-        : world === 'kingdom'
-          ? 'تم الحفظ تلقائيًا في سجل المملكة'
         : 'تم الحفظ تلقائيًا في الأرشيف'
     this.inspection.querySelector('.inspection-kicker')!.textContent = record.location
     this.inspection.querySelector('.inspection-title')!.textContent = record.title
@@ -406,33 +473,14 @@ export class ArchiveUi {
 
   showKingdomDialogue(missionId: KingdomMissionId, speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker', stage: 'briefing' | 'progress' | 'complete'): void {
     const names = { pharaoh: 'الفرعون', vizier: 'الوزير', craftsman: 'الحرفي الماهر', worker: 'العامل الصناعي' } as const
-    const classes = {
-      pharaoh: 'الطبقة الأولى: الفرعون وأسرته. تمثل هذه الطبقة قمة المجتمع والسلطة الملكية في الدرس.',
-      vizier: 'الطبقة الثانية: الوزير والحكام الإقليميون والكهنة. تشمل مسؤولياتها الإدارة المركزية وإدارة شؤون الدولة.',
-      craftsman: 'الطبقة الثالثة: موظفو الحكومة والفنانون والحرفيون المهرة. تسهم هذه الفئات في الإدارة والفنون وصناعة الأدوات والمباني.',
-      worker: 'الطبقة الرابعة: العمال الزراعيون والصناعيون والرعاة وعمال المناجم. تقوم هذه الفئات بأعمال الإنتاج والصناعة والرعي والتعدين.',
-    } as const
-    const missionText: Record<KingdomMissionId, string> = {
-      'pharaoh-governor': 'مهمتك الخيالية: تحقّق من إهمال حاكم إقليمي، اعثر على سجل إداري غير مكتمل، ثم عد إليّ. هذا السيناريو مبني على فكرة ضعف السلطة المركزية، وليس واقعة تاريخية محددة.',
-      'vizier-grain': 'مهمتك الخيالية: افحص مخازن الغلال وسجلاتها، قارن الكمية المسجلة بالمخزنة، ثم صحح السجلات وأبلغني.',
-      'craftsman-bricks': 'مهمتك الخيالية: اخلط طين النيل بالقش، اضغط ثلاث لبنات، ثم استخدمها لإصلاح جزء من البيت.',
-      'worker-textiles': 'مهمتك الخيالية: جهّز النول ومرر خيط الكتان ثلاث مرات حتى تكتمل قطعة القماش.',
-    }
-    const stageText = stage === 'briefing' ? `${classes[speaker]}\n\n${missionText[missionId]}` : stage === 'complete' ? 'أحسنت. اكتملت المهمة التعليمية، وسُجل تقدمك تلقائيًا.' : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة. هذا نشاط تعليمي خيالي مستوحى من أدوار الطبقات الاجتماعية.'
+    const classes = { pharaoh: 'الطبقة الأولى: الفرعون وأسرته.', vizier: 'الطبقة الثانية: الوزير والحكام الإقليميون والكهنة.', craftsman: 'الطبقة الثالثة: موظفو الحكومة والفنانون والحرفيون المهرة.', worker: 'الطبقة الرابعة: العمال الزراعيون والصناعيون والرعاة وعمال المناجم.' } as const
+    const titles: Record<KingdomMissionId, string> = { 'pharaoh-governor': 'الحاكم المهمل', 'vizier-grain': 'مخازن الغلال', 'craftsman-bricks': 'الطوب اللبن', 'worker-textiles': 'صناعة النسيج' }
+    const text = stage === 'briefing' ? `${classes[speaker]}\n\nتابع المهمة التعليمية الخيالية المرتبطة بدور هذه الطبقة.` : stage === 'complete' ? 'أحسنت. اكتملت المهمة التعليمية، وسُجل تقدمك تلقائيًا.' : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة.'
     if (this.settingsOpen) this.closeSettings()
-    this.inspectionOpen = true
-    this.setInert(this.inspection, false)
-    this.inspection.classList.remove('is-judgment')
-    this.inspection.classList.add('is-open')
-    this.inspection.setAttribute('aria-hidden', 'false')
-    this.inspectionPanel.dataset.mode = 'briefing'
-    this.inspectionModeBadge.textContent = stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'
-    this.inspectionSavedPill.textContent = 'يُحفظ التقدم تلقائيًا في سجل المملكة'
-    this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'
-    this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${missionId === 'pharaoh-governor' ? 'الحاكم المهمل' : missionId === 'vizier-grain' ? 'مخازن الغلال' : missionId === 'craftsman-bricks' ? 'الطوب اللبن' : 'صناعة النسيج'}`
-    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(stageText).replace(/\n/g, '<br><br>')}</p><div class="clue-card"><span>تمييز التاريخ عن اللعبة</span><p class="inspection-fiction">معلومات الطبقات مستندة إلى الدرس المدرسي، أما المهمة والأحداث المحددة فهي سيناريو تعليمي متخيّل داخل اللعبة.</p></div>`
-    this.backToNotebookBtn.hidden = true
-    this.inspectionPanel.scrollTop = 0
+    this.inspectionOpen = true; this.setInert(this.inspection, false); this.inspection.classList.add('is-open'); this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'briefing'; this.inspectionModeBadge.textContent = stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'; this.inspectionSavedPill.textContent = 'يُحفظ التقدم تلقائيًا في سجل المملكة'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'; this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${titles[missionId]}`
+    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(text).replace(/\n/g, '<br><br>')}</p>`; this.backToNotebookBtn.hidden = true; this.inspectionPanel.scrollTop = 0
   }
 
   showArchiveEntry(record: EvidenceRecord | undefined): void {
@@ -622,6 +670,26 @@ export class ArchiveUi {
     renderStage()
   }
 
+  openConfirmClearCategory(category: DiscoveryCategory): void {
+    this.pendingClearCategory = category
+    this.confirmOpen = true
+    const label = CATEGORY_LABELS[category]
+    this.confirmTitleEl.textContent = `مسح اكتشافات ${label}`
+    this.confirmMessageEl.textContent = `سيتم مسح الاكتشافات والملاحظات المسجلة ضمن فئة «${label}» فقط لتتمكن من إعادة استكشافها. ستبقى المهام المكتملة والأنشطة وحالة الحساب وبوابات العوالم والفئات الثلاث الأخرى كما هي.`
+    this.setInert(this.confirmModal, false)
+    this.confirmModal.classList.add('is-open')
+    this.confirmModal.setAttribute('aria-hidden', 'false')
+  }
+
+  closeConfirmModal(): void {
+    if (!this.confirmOpen) return
+    this.confirmOpen = false
+    this.pendingClearCategory = null
+    this.confirmModal.classList.remove('is-open')
+    this.confirmModal.setAttribute('aria-hidden', 'true')
+    this.setInert(this.confirmModal, true)
+  }
+
   showRestorationBanner(message: string): void {
     const el = this.root.querySelector<HTMLElement>('.restoration-banner')
     if (!el) return
@@ -663,6 +731,7 @@ export class ArchiveUi {
   toggleNotebook(): boolean {
     if (this.inspectionOpen) this.closeInspection()
     if (this.settingsOpen) this.closeSettings()
+    if (this.confirmOpen) this.closeConfirmModal()
     this.notebookOpen = !this.notebookOpen
     this.setInert(this.notebook, !this.notebookOpen)
     this.notebook.classList.toggle('is-open', this.notebookOpen)
@@ -672,6 +741,7 @@ export class ArchiveUi {
   }
 
   closeNotebook(): void {
+    this.closeConfirmModal()
     this.notebookOpen = false
     this.notebook.classList.remove('is-open')
     this.notebook.setAttribute('aria-hidden', 'true')
@@ -694,6 +764,7 @@ export class ArchiveUi {
     if (action === 'settings') this.toggleSettings()
     if (action === 'quality') this.actions.toggleQuality?.()
     if (action === 'mute') this.actions.toggleMute?.()
+    if (action === 'return-archive') this.actions.returnToArchive?.()
     if (action === 'close-notebook') {
       if (this.actions.closeNotebook) this.actions.closeNotebook()
       else this.actions.closeInspection()
@@ -706,6 +777,18 @@ export class ArchiveUi {
         this.actions.inspectCollected?.(id)
       }
     }
+    if (action === 'clear-category') {
+      const cat = target.dataset.category as DiscoveryCategory | undefined
+      if (cat && CATEGORY_LABELS[cat]) this.openConfirmClearCategory(cat)
+    }
+    if (action === 'cancel-clear-category') {
+      this.closeConfirmModal()
+    }
+    if (action === 'confirm-clear-category') {
+      const cat = this.pendingClearCategory
+      this.closeConfirmModal()
+      if (cat) this.actions.clearCategoryDiscoveries?.(cat)
+    }
     if (action === 'reset-progress') {
       this.actions.resetProgress?.()
     }
@@ -716,7 +799,7 @@ export class ArchiveUi {
   }
 
   syncWorld(state: WorldHudState, nearbyStatue?: StatueInfo, notebookCollected: string[] = state.collected): void {
-    const world = state.world === 'archive' ? 'archive' : state.world === 'economy' ? 'economy' : state.world === 'kingdom' ? 'kingdom' : 'land'
+    const world = state.world === 'archive' ? 'archive' : state.world === 'economy' ? 'economy' : 'land'
     if (this.activeWorld !== world) {
       this.activeWorld = world
       this.root.dataset.world = world
@@ -728,6 +811,8 @@ export class ArchiveUi {
       this.lastZone = ''
       this.lastMapPosKey = ''
       this.lastMapYawDeg = Number.NaN
+      this.lastMapPinsKey = ''
+      this.lastMapDynamicKey = ''
     }
     const identity = state.identity.split('/')[0].trim()
     this.identityEl.textContent = identity
@@ -743,7 +828,6 @@ export class ArchiveUi {
       nearbyActivity: state.nearbyActivity,
       landPortalOpen: state.landPortalOpen,
       economyPortalOpen: state.economyPortalOpen,
-      kingdomPortalOpen: state.kingdomPortalOpen,
       zone: state.zone,
       progress: state.progress,
       total: state.total,
@@ -753,32 +837,23 @@ export class ArchiveUi {
     })
   }
 
+  private renderRows(records: readonly WorldEvidenceRecord[]): string {
+    return records.map((record, idx) => `
+      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
+        <span class="evidence-row-index" dir="ltr">${String(idx + 1).padStart(2, '0')}</span>
+        <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
+        <span class="evidence-row-state">غير مكتشف</span>
+      </button>`).join('')
+  }
+
   private template(): string {
-    const evidenceRows = EVIDENCE.map(record => `
-      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
-        <span class="evidence-row-index" dir="ltr">${String(EVIDENCE.indexOf(record) + 1).padStart(2, '0')}</span>
-        <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
-        <span class="evidence-row-state">غير مكتشف</span>
-      </button>`).join('')
-    const landRows = [LAND_EVIDENCE, ...LAND_CLUES].map((record, idx) => `
-      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
-        <span class="evidence-row-index" dir="ltr">${String(idx + 1).padStart(2, '0')}</span>
-        <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
-        <span class="evidence-row-state">غير مكتشف</span>
-      </button>`).join('')
-    const economyRows = ECONOMY_EVIDENCE.map((record, idx) => `
-      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
-        <span class="evidence-row-index" dir="ltr">${String(idx + 1).padStart(2, '0')}</span>
-        <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
-        <span class="evidence-row-state">غير مكتشف</span>
-      </button>`).join('')
-    const kingdomRows = [KINGDOM_EVIDENCE].map((record, idx) => `
-      <button type="button" class="evidence-row" data-notebook-evidence="${record.id}" data-action="inspect-collected" data-evidence-id="${record.id}" aria-disabled="true">
-        <span class="evidence-row-index" dir="ltr">${String(idx + 1).padStart(2, '0')}</span>
-        <span class="evidence-row-copy"><b>${record.title}</b><small>${record.location}</small></span>
-        <span class="evidence-row-state">غير مكتشف</span>
-      </button>`).join('')
-    const mapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const evidenceRows = this.renderRows(EVIDENCE as unknown as WorldEvidenceRecord[])
+    const landRows = this.renderRows([LAND_EVIDENCE, ...LAND_CLUES])
+    const economyRows = this.renderRows(ECONOMY_EVIDENCE)
+    const kingdomRows = this.renderRows([KINGDOM_EVIDENCE])
+    const archiveMapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const landMapPins = [LAND_EVIDENCE, ...LAND_CLUES].map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const economyMapPins = ECONOMY_EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     return `
       <section class="archive-boot">
         <div class="boot-seal"><span>𓂀</span></div>
@@ -800,6 +875,7 @@ export class ArchiveUi {
         <header class="archive-header">
           <div class="brand-lockup"><span class="brand-mark">𓂀</span><div><strong>السجل المفقود</strong><small>قاعة الأرشيف / مرحلة التحقيق <span dir="ltr">01</span></small></div></div>
           <div class="header-actions">
+            <button type="button" class="hud-button return-archive-button" data-action="return-archive">العودة إلى الأرشيف</button>
             <button class="hud-button" data-action="notebook">دفتر التحقيق <span dir="ltr">N</span></button>
             <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">منظور الشخص الأول</span><span dir="ltr">C</span></button>
             <div class="settings-control">
@@ -818,16 +894,83 @@ export class ArchiveUi {
           <p class="objective-copy">ادخل الأرشيف واعثر على السجل الناقص عند المنصة المركزية.</p>
           <div class="evidence-progress"><span class="evidence-progress-copy">تم استرجاع <span dir="ltr">0 / 3</span> من الأدلة</span><i></i></div>
         </section>
-        <section class="archive-map" aria-label="خريطة الأرشيف المصغرة">
+        <section class="archive-map" aria-label="خريطة العالم المصغرة">
           <div class="map-label"><span class="status-dot"></span> خريطة الأرشيف</div>
           <div class="map-viewport" dir="ltr">
-            <span class="map-grid map-grid-a"></span><span class="map-grid map-grid-b"></span>
-            <span class="map-section map-entrance" dir="rtl">المدخل</span>
-            <span class="map-section map-hall" dir="rtl">القاعة المركزية</span>
-            <span class="map-section map-statue" dir="rtl">ساحة التماثيل</span>
-            <span class="map-section map-relief" dir="rtl">قاعة النقوش</span>
-            <span class="map-gateway map-gateway-land" dir="rtl">الأرض</span><span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span>
-            ${mapPins}
+            <div class="map-layer map-layer-archive">
+              <span class="map-grid map-grid-a"></span><span class="map-grid map-grid-b"></span>
+              <span class="map-section map-entrance" dir="rtl">المدخل</span>
+              <span class="map-section map-hall" dir="rtl">القاعة المركزية</span>
+              <span class="map-section map-statue" dir="rtl">ساحة التماثيل</span>
+              <span class="map-section map-relief" dir="rtl">قاعة النقوش</span>
+              <span class="map-gateway map-gateway-land" dir="rtl">الأرض</span><span class="map-gateway map-gateway-economy" dir="rtl">الاقتصاد</span><span class="map-gateway map-gateway-kingdom" dir="rtl">المملكة</span>
+              ${archiveMapPins}
+            </div>
+            <div class="map-layer map-layer-land">
+              <svg class="map-svg map-svg-land" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="27.4" y="1.1" width="34.7" height="22.2" class="map-water" />
+                <ellipse cx="44.2" cy="11.5" rx="7.5" ry="3.8" class="map-island" />
+                <ellipse cx="34.8" cy="16.5" rx="4.5" ry="2.5" class="map-island" />
+                <ellipse cx="53.6" cy="15.0" rx="4.5" ry="2.5" class="map-island" />
+                <rect x="50.8" y="1.7" width="5.8" height="4.0" class="map-chamber" />
+                <path d="M44.2 98.0 V23.3 M49.5 86.9 H60.0 M88.4 81.8 V63.0 L72.6 63.0 V46.0 H44.2" class="map-road" />
+                <rect x="38.9" y="77.8" width="10.5" height="9.9" class="map-structure" />
+                <rect x="60.0" y="79.3" width="28.4" height="9.4" class="map-structure" />
+                <rect x="38.5" y="28.1" width="11.4" height="8.5" class="map-temple-special" />
+                <rect x="23.6" y="56.3" width="9.6" height="5.6" class="map-pyramid" />
+                <path d="M23.6 56.3 L33.2 61.9 M33.2 56.3 L23.6 61.9" class="map-pyramid-lines" />
+                <rect x="52.3" y="49.1" width="9.0" height="5.2" class="map-pyramid" />
+                <path d="M52.3 49.1 L61.3 54.3 M61.3 49.1 L52.3 54.3" class="map-pyramid-lines" />
+                <rect x="31.4" y="41.3" width="6.6" height="3.8" class="map-pyramid" />
+                <path d="M31.4 41.3 L38.0 45.1 M38.0 41.3 L31.4 45.1" class="map-pyramid-lines" />
+                <rect x="70.5" y="60.2" width="4.2" height="2.4" class="map-structure" />
+                <rect x="70.5" y="55.1" width="4.2" height="2.4" class="map-structure" />
+                <rect x="70.5" y="50.0" width="4.2" height="2.4" class="map-structure" />
+                <rect x="41.2" y="96.5" width="6.0" height="2.6" class="map-gate" />
+              </svg>
+              <span class="map-tag" dir="rtl" style="left:44.2%;top:8.5%">حقل القصب</span>
+              <span class="map-tag" dir="rtl" style="left:44.2%;top:32.3%">قاعة الحساب</span>
+              <span class="map-tag" dir="rtl" style="left:28.4%;top:50.5%">الأهرامات</span>
+              <span class="map-tag" dir="rtl" style="left:72.6%;top:45.5%">المصاطب</span>
+              <span class="map-tag" dir="rtl" style="left:74.2%;top:84.0%">آتون</span>
+              <span class="map-tag" dir="rtl" style="left:44.2%;top:80.5%">المعبد</span>
+              <span class="map-tag" dir="rtl" style="left:44.2%;top:94.8%">بوابة العودة</span>
+              ${landMapPins}
+            </div>
+            <div class="map-layer map-layer-economy">
+              <svg class="map-svg map-svg-economy" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="76.4" y="0" width="23.6" height="100" class="map-water" />
+                <rect x="57.5" y="33.2" width="19.5" height="6.8" class="map-water" />
+                <rect x="18.5" y="38.8" width="58.0" height="2.3" class="map-canal" />
+                <rect x="18.5" y="54.2" width="58.0" height="2.3" class="map-canal" />
+                <rect x="18.5" y="68.3" width="58.0" height="2.3" class="map-canal" />
+                <path d="M50 22 V89 M22 27.7 H50 M55.6 33 V60 M48 64.6 H75" class="map-road" />
+                <rect x="28.3" y="27.5" width="12.8" height="8.0" class="map-field" />
+                <rect x="29.0" y="42.8" width="14.2" height="9.8" class="map-field" />
+                <rect x="56.8" y="41.2" width="14.2" height="10.2" class="map-field" />
+                <rect x="26.7" y="72.8" width="13.3" height="8.6" class="map-field" />
+                <rect x="15.5" y="13.5" width="13.4" height="10.8" class="map-structure" />
+                <rect x="47.5" y="27.8" width="16.2" height="6.0" class="map-structure" />
+                <rect x="56.3" y="59.8" width="9.8" height="9.2" class="map-structure" />
+                <rect x="38.5" y="60.3" width="6.9" height="6.2" class="map-structure" />
+                <rect x="72.4" y="64.8" width="5.8" height="5.8" class="map-structure" />
+                <rect x="36.2" y="76.9" width="6.7" height="6.2" class="map-house" />
+                <rect x="59.9" y="77.1" width="6.7" height="6.5" class="map-house" />
+                <rect x="19.9" y="77.1" width="6.1" height="5.8" class="map-house" />
+                <rect x="59.3" y="87.7" width="6.9" height="6.2" class="map-house" />
+                <rect x="44.8" y="71.0" width="10.4" height="2.8" class="map-gate" />
+              </svg>
+              <span class="map-tag" dir="rtl" style="left:22.2%;top:18.5%">الإدارة</span>
+              <span class="map-tag" dir="rtl" style="left:55.6%;top:25.2%">السوق</span>
+              <span class="map-tag" dir="rtl" style="left:36.1%;top:47.7%">الحقول</span>
+              <span class="map-tag" dir="rtl" style="left:61.1%;top:64.5%">المخزن</span>
+              <span class="map-tag" dir="rtl" style="left:88.0%;top:50.0%">النيل</span>
+              <span class="map-tag" dir="rtl" style="left:80.5%;top:73.8%">المرفأ</span>
+              <span class="map-tag" dir="rtl" style="left:50.0%;top:76.8%">العودة</span>
+              ${economyMapPins}
+              <i class="map-dynamic map-boat" data-map-dynamic="economy-boat" title="القارب"></i>
+              <i class="map-dynamic map-donkeys" data-map-dynamic="economy-donkeys" title="قافلة الحمير"></i>
+            </div>
             <i class="map-player" aria-label="موقع اللاعب"></i>
           </div>
           <div class="map-foot"><span>● موقعك الحالي</span><span>وجهات مختومة</span></div>
@@ -856,20 +999,47 @@ export class ArchiveUi {
       </section>
       <aside class="notebook-drawer" aria-hidden="true">
         <div class="notebook-head"><div><div class="eyebrow">دفتر التحقيق</div><h2>سجل التحقيق</h2></div><button class="overlay-close" data-action="close-notebook" aria-label="إغلاق دفتر التحقيق">×</button></div>
-        <p class="notebook-lede">تُحفظ الأدلة تلقائيًا عند فحصها؛ اختر أي دليل مؤرشف لعرض شرحه الكامل ومراجعه من الكتاب المدرسي.</p>
-        <div class="notebook-list">${evidenceRows}</div>
-        <div class="notebook-land-section">
+        <p class="notebook-lede">تُحفظ الأدلة تلقائيًا عند فحصها؛ اختر أي دليل مؤرشف لعرض شرحه الكامل ومراجعه، أو امسح اكتشافات كل فصل على حدة لإعادة الاستكشاف.</p>
+        <section class="notebook-category" data-category="archive">
+          <div class="notebook-category-head">
+            <div class="notebook-category-title"><h3>قاعة الأرشيف</h3><span class="notebook-category-count" data-category-count="archive" dir="ltr">0 / 3</span></div>
+            <button type="button" class="category-clear-button" data-action="clear-category" data-category="archive">مسح الاكتشافات</button>
+          </div>
+          <div class="notebook-list">${evidenceRows}</div>
+        </section>
+        <section class="notebook-category notebook-land-section" data-category="land">
+          <div class="notebook-category-head">
+            <div class="notebook-category-title"><h3>الأرض</h3><span class="notebook-category-count" data-category-count="land" dir="ltr">0 / 4</span></div>
+            <button type="button" class="category-clear-button" data-action="clear-category" data-category="land">مسح الاكتشافات</button>
+          </div>
           <div class="notebook-land-list">${landRows}</div>
-        </div>
-        <div class="notebook-economy-section">
-          <div class="notebook-economy-heading">أدلة الاقتصاد</div>
+        </section>
+        <section class="notebook-category notebook-economy-section" data-category="economy">
+          <div class="notebook-category-head">
+            <div class="notebook-category-title"><h3>الاقتصاد</h3><span class="notebook-category-count" data-category-count="economy" dir="ltr">0 / 5</span></div>
+            <button type="button" class="category-clear-button" data-action="clear-category" data-category="economy">مسح الاكتشافات</button>
+          </div>
           <div class="notebook-economy-list">${economyRows}</div>
+        </section>
+        <section class="notebook-category notebook-kingdom-section" data-category="kingdom">
+          <div class="notebook-category-head">
+            <div class="notebook-category-title"><h3>المملكة</h3><span class="notebook-category-count" data-category-count="kingdom" dir="ltr">0 / 0</span></div>
+            <button type="button" class="category-clear-button" data-action="clear-category" data-category="kingdom">مسح الاكتشافات</button>
+          </div>
+          <div class="notebook-kingdom-list">${kingdomRows}</div>
+        </section>
+        <div class="notebook-footer"><b>الفصل التالي</b><span>المملكة</span><small>تظل بوابة المملكة مختومة حتى الفصول القادمة.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة تعيين اللعبة بالكامل</button></div>
+      </aside>
+      <section class="confirm-modal" aria-hidden="true" role="dialog" aria-modal="true">
+        <div class="confirm-panel">
+          <div class="eyebrow">إدارة الاكتشافات</div>
+          <h3 class="confirm-title">مسح اكتشافات الفئة</h3>
+          <p class="confirm-message"></p>
+          <div class="confirm-actions">
+            <button type="button" class="collect-button confirm-accept-button" data-action="confirm-clear-category">تأكيد المسح</button>
+            <button type="button" class="quiet-button confirm-cancel-button" data-action="cancel-clear-category">إلغاء</button>
+          </div>
         </div>
-        <div class="notebook-economy-section">
-          <div class="notebook-economy-heading">أدلة المملكة</div>
-          <div class="notebook-economy-list">${kingdomRows}</div>
-        </div>
-        <div class="notebook-footer"><b>الفصل التالي</b><span>المملكة</span><small>تظل بوابة المملكة مختومة حتى اكتمال هذا التحقيق.</small><button type="button" class="quiet-button reset-progress-button" data-action="reset-progress">إعادة بدء التحقيق</button></div>
-      </aside>`
+      </section>`
   }
 }

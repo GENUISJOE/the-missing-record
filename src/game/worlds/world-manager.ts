@@ -8,7 +8,7 @@ import { KINGDOM_EVIDENCE, KingdomWorld } from './kingdom'
 import type { KingdomMissionId, KingdomProgressState, KingdomPlayerPose, KingdomProgressSnapshot } from './kingdom-types'
 import type { EconomyActivityId } from './economy-types'
 import type { EconomyActivityState, EconomyPlayerPose, EconomyProgressSnapshot } from './economy'
-import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LAND_CLUES, LandWorld } from './land'
+import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LAND_CLUES, LandWorld, type LandPlayerPose } from './land'
 import type { ScaleMood } from './land/afterlife'
 import type { JudgmentFocus } from './land/types'
 import type { ExplorerController } from './explorer-controller'
@@ -16,13 +16,16 @@ import type { WorldEvidenceRecord, WorldHudState, WorldId, WorldInteraction } fr
 
 export type TransitionPhase = 'opening' | 'fade-out' | 'loading' | 'fade-in' | 'complete' | 'error'
 type TransitionWorld = 'archive' | 'land' | 'economy' | 'kingdom'
+export type DiscoveryCategory = 'archive' | 'land' | 'economy' | 'kingdom'
 
 export type WorldManagerOptions = {
   initialLandCollected?: string[]
   initialLandClues?: string[]
   initialJudgmentPassed?: boolean
+  initialLandMissionComplete?: boolean
+  initialLandPlayerPose?: LandPlayerPose
   onLandProgress?: (collected: string[]) => void
-  onLandStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean }) => void
+  onLandStateChange?: (state: { collected: string[]; clues: string[]; judgmentPassed: boolean; missionComplete?: boolean; playerPose?: LandPlayerPose }) => void
   onArchiveRecordRestored?: () => void
   initialEconomyCollected?: string[]
   initialEconomyActivities?: EconomyActivityId[]
@@ -33,6 +36,7 @@ export type WorldManagerOptions = {
   initialKingdomState?: Partial<KingdomProgressState>
   initialKingdomPlayerPose?: KingdomPlayerPose
   onKingdomProgress?: (snapshot: KingdomProgressSnapshot) => void
+  onCategoryDiscoveriesCleared?: (category: DiscoveryCategory) => void
 }
 
 export class WorldManager {
@@ -176,6 +180,24 @@ export class WorldManager {
     this.kingdom?.refreshQualitySettings()
   }
 
+  clearCategoryDiscoveries(category: DiscoveryCategory): boolean {
+    if (this.transitioning) return false
+    if (category === 'archive') this.archive.clearDiscoveries?.()
+    else if (category === 'land') {
+      this.options.initialLandCollected = []
+      this.options.initialLandClues = []
+      this.land?.clearDiscoveries()
+      if (!this.land) this.options.onLandStateChange?.({ collected: [], clues: [], judgmentPassed: Boolean(this.options.initialJudgmentPassed), missionComplete: Boolean(this.options.initialLandMissionComplete), playerPose: this.options.initialLandPlayerPose })
+    } else if (category === 'economy') {
+      this.options.initialEconomyCollected = []
+      this.economy?.clearDiscoveries()
+    } else {
+      this.options.initialKingdomMissions = []
+    }
+    this.options.onCategoryDiscoveriesCleared?.(category)
+    return true
+  }
+
   resetProgress(): boolean {
     if (this.transitioning) return false
     this.setInputLocked(true)
@@ -196,6 +218,8 @@ export class WorldManager {
     this.options.initialLandCollected = []
     this.options.initialLandClues = []
     this.options.initialJudgmentPassed = false
+    this.options.initialLandMissionComplete = false
+    this.options.initialLandPlayerPose = undefined
     this.options.initialEconomyCollected = []
     this.options.initialEconomyActivities = []
     this.options.initialEconomyState = undefined
@@ -213,11 +237,11 @@ export class WorldManager {
   async request(interaction: WorldInteraction): Promise<void> {
     if (this.transitioning) return
     if (interaction.type === 'economy-activity') { this.completeActivity(interaction.activityId); return }
-    if (interaction.type === 'enter-world' && interaction.worldId === 'land' && this.activeWorld === 'archive' && this.archive.progressComplete) return this.enterLand()
+    if (interaction.type === 'enter-world' && interaction.worldId === 'land' && this.activeWorld === 'archive' && (this.archive.landGatewayIsOpen ?? this.archive.progressComplete)) return this.enterLand()
     if (interaction.type === 'enter-world' && interaction.worldId === 'economy' && this.activeWorld === 'archive' && (this.archive.isEconomyPortalTraversable?.() ?? this.archive.economyGatewayIsOpen)) return this.enterEconomy()
     if (interaction.type === 'enter-world' && interaction.worldId === 'kingdom' && this.activeWorld === 'archive' && (this.archive.isKingdomPortalTraversable?.() ?? this.archive.kingdomGatewayIsOpen)) return this.enterKingdom()
     if (interaction.type === 'kingdom-dialogue' && this.activeWorld === 'kingdom') return
-    if (interaction.type === 'return-to-archive' && (this.activeWorld === 'land' || this.activeWorld === 'economy' || this.activeWorld === 'kingdom')) return this.returnToArchive()
+    if (interaction.type === 'return-to-archive' && (this.activeWorld === 'land' || this.activeWorld === 'economy' || this.activeWorld === 'kingdom')) return this.returnToArchive(Boolean(interaction.immediate))
   }
 
   private async enterLand(): Promise<void> {
@@ -234,6 +258,8 @@ export class WorldManager {
         initialCollected: this.options.initialLandCollected,
         initialClues: this.options.initialLandClues,
         initialJudgmentPassed: this.options.initialJudgmentPassed,
+        initialMissionComplete: this.options.initialLandMissionComplete,
+        initialPlayerPose: this.options.initialLandPlayerPose,
         onProgress: collected => {
           this.options.initialLandCollected = collected
           this.archive.setEconomyGatewayUnlocked(collected.includes(LAND_EVIDENCE_ID))
@@ -243,6 +269,8 @@ export class WorldManager {
           this.options.initialLandCollected = state.collected
           this.options.initialLandClues = state.clues
           this.options.initialJudgmentPassed = state.judgmentPassed
+          this.options.initialLandMissionComplete = state.missionComplete
+          this.options.initialLandPlayerPose = state.playerPose
           this.archive.setEconomyGatewayUnlocked(state.collected.includes(LAND_EVIDENCE_ID))
           this.options.onLandStateChange?.(state)
         },
@@ -363,7 +391,7 @@ export class WorldManager {
     } finally { this.setInputLocked(false); this.transitioning = false }
   }
 
-  private async returnToArchive(): Promise<void> {
+  private async returnToArchive(immediate = false): Promise<void> {
     this.transitioning = true
     this.input.unlockPointer()
     this.setInputLocked(true)
@@ -373,7 +401,8 @@ export class WorldManager {
     const sourceYaw = this.controller.playerYaw
     try {
       this.emitTransition('opening', 'archive')
-      if (sourceWorld) await sourceWorld.waitForReturnGatewayOpen()
+      if (sourceWorld && !immediate) await sourceWorld.waitForReturnGatewayOpen()
+      if (source === 'land') { this.options.initialLandPlayerPose = { x: sourcePosition.x, y: sourcePosition.y, z: sourcePosition.z, yaw: sourceYaw }; this.land?.saveProgress() }
       if (source === 'economy') this.economy?.saveProgress()
       if (source === 'kingdom') this.kingdom?.saveProgress()
       this.emitTransition('fade-out', 'archive')

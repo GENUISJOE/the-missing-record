@@ -81,6 +81,7 @@ import { EXPLORER_LOCAL_FORWARD_OFFSET } from './archive/types'
 type ArchiveOptions = {
   initialCollected: EvidenceId[]
   initialRecordRestored?: boolean
+  initialLandUnlocked?: boolean
   initialEconomyUnlocked?: boolean
   initialKingdomUnlocked?: boolean
   onCharacterStatus?: (status: string) => void
@@ -133,6 +134,7 @@ export class ArchiveScene {
   private landGatewayCollider?: BoxCollider
   private landGatewayLeftDoor?: THREE.Group
   private landGatewayRightDoor?: THREE.Group
+  private landGatewayUnlocked = false
   private landGatewayOpening = false
   private landGatewayProgress = 0
   private landPortalTriggered = false
@@ -344,11 +346,12 @@ export class ArchiveScene {
     this.buildReliefGallery()
     this.buildArtifacts()
     this.buildFutureGateways()
+    this.landGatewayUnlocked = options.initialLandUnlocked === true || this.progressComplete
     this.economyGatewayUnlocked = options.initialEconomyUnlocked === true
     if (this.economyGatewayUnlocked) this.openEconomyGateway()
     this.kingdomGatewayUnlocked = options.initialKingdomUnlocked === true
     if (this.kingdomGatewayUnlocked) this.openKingdomGateway()
-    if (this.progressComplete) this.openLandGateway()
+    if (this.landGatewayUnlocked) this.openLandGateway()
     this.buildTorches()
 
     this.controller.setPose(new THREE.Vector3(0, 0, 11.2), Math.PI)
@@ -367,6 +370,7 @@ export class ArchiveScene {
   get progressCount(): number { return this.collected.size }
   get progressComplete(): boolean { return this.collected.size === EVIDENCE.length }
   get collectedIds(): EvidenceId[] { return [...this.collected] }
+  get landGatewayIsOpen(): boolean { return this.landGatewayUnlocked }
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
   get kingdomGatewayIsOpen(): boolean { return this.kingdomGatewayUnlocked }
@@ -524,6 +528,11 @@ export class ArchiveScene {
     return true
   }
 
+  clearDiscoveries(): void {
+    this.collected.clear()
+    for (const [, marker] of this.evidenceMarkers) marker.visible = true
+  }
+
   resetProgress(): void {
     this.collected.clear()
     for (const [, marker] of this.evidenceMarkers) {
@@ -594,6 +603,7 @@ export class ArchiveScene {
       nearbyGateway: this.getNearbyGateway(),
       landPortalOpen: this.isLandPortalTraversable(),
       economyPortalOpen: this.isEconomyPortalTraversable(),
+      kingdomPortalOpen: this.isKingdomPortalTraversable(),
       zone: this.getZoneLabel(),
       progress: this.progressCount,
       total: EVIDENCE.length,
@@ -632,6 +642,7 @@ export class ArchiveScene {
   }
 
   openLandGateway(): void {
+    this.landGatewayUnlocked = true
     if (!this.progressComplete || !this.landGatewayCollider || !this.landGatewayLeftDoor || !this.landGatewayRightDoor) return
     if (this.landGatewayOpening || this.landGatewayCollider.active === false) return
     this.landGatewayOpening = true
@@ -695,6 +706,7 @@ export class ArchiveScene {
   }
 
   resetLandGateway(): void {
+    this.landGatewayUnlocked = false
     this.landGatewayOpening = false
     this.landGatewayProgress = 0
     this.landPortalTriggered = false

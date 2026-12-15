@@ -11,6 +11,7 @@ export type LandMaterials = {
   gizaLimestone: THREE.MeshStandardMaterial
   casingLimestone: THREE.MeshStandardMaterial
   redGranite: THREE.MeshStandardMaterial
+  menkaureBase: THREE.MeshStandardMaterial
   blackGranite: THREE.MeshStandardMaterial
   basalt: THREE.MeshStandardMaterial
   gold: THREE.MeshStandardMaterial
@@ -160,6 +161,10 @@ export function createLandMaterials(maxAnisotropy = 4): LandMaterials {
   const graniteTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     drawCoursePattern(ctx, w, h, '#7d4b40', 'rgba(34,20,16,0.4)', 6, 3, 28)
   }, 2, 2, maxAnisotropy))
+
+  const menkaureBaseTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    drawCoursePattern(ctx, w, h, '#c79a72', 'rgba(78,52,34,0.28)', 5, 6, 18)
+  }, 6, 2, maxAnisotropy))
 
   const grassTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#537b3d'
@@ -386,6 +391,7 @@ export function createLandMaterials(maxAnisotropy = 4): LandMaterials {
     gizaLimestone: track(new THREE.MeshStandardMaterial({ map: limestoneTex, color: '#d7b682', roughness: 0.9, metalness: 0.02 })),
     casingLimestone: track(new THREE.MeshStandardMaterial({ color: '#ece0c4', roughness: 0.68, metalness: 0.02 })),
     redGranite: track(new THREE.MeshStandardMaterial({ map: graniteTex, color: '#8d5347', roughness: 0.72, metalness: 0.08 })),
+    menkaureBase: track(new THREE.MeshStandardMaterial({ map: menkaureBaseTex, color: '#e2c5a6', roughness: 0.85, metalness: 0.03 })),
     blackGranite: track(new THREE.MeshStandardMaterial({ color: '#27262a', roughness: 0.42, metalness: 0.16 })),
     basalt: track(new THREE.MeshStandardMaterial({ color: '#3b3532', roughness: 0.75, metalness: 0.08 })),
     gold: track(new THREE.MeshStandardMaterial({ color: '#e6b252', emissive: '#59360a', emissiveIntensity: 0.35, roughness: 0.32, metalness: 0.78 })),

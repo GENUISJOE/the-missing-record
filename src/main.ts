@@ -78,7 +78,7 @@ async function boot(): Promise<void> {
     try {
       return loadLandState(localStorage)
     } catch {
-      return { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
+      return { collected: [], clues: [], judgmentPassed: false, archiveRestored: false, missionComplete: false, economyUnlocked: false }
     }
   }
   let landState = readLandState()
@@ -235,7 +235,7 @@ async function boot(): Promise<void> {
   const resetProgress = () => {
     if (!scene || !ui || !worlds || !worlds.resetProgress()) return
     saveProgress([])
-    landState = { collected: [], clues: [], judgmentPassed: false, archiveRestored: false }
+    landState = { collected: [], clues: [], judgmentPassed: false, archiveRestored: false, missionComplete: false, economyUnlocked: false }
     persistLandState()
     try { saveEconomyProgress(localStorage, { collected: [], activities: [] }) } catch { /* storage may be unavailable */ }
     try { saveKingdomProgress(localStorage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(localStorage) } catch { /* storage may be unavailable */ }
@@ -270,7 +270,8 @@ async function boot(): Promise<void> {
   scene = new ArchiveScene(renderer, input, {
     initialCollected: loadProgress(),
     initialRecordRestored: landState.archiveRestored,
-    initialEconomyUnlocked: landState.collected.includes(LAND_EVIDENCE_ID),
+    initialLandUnlocked: landState.collected.length > 0 || landState.missionComplete,
+    initialEconomyUnlocked: Boolean(landState.economyUnlocked || landState.collected.includes(LAND_EVIDENCE_ID)),
     initialKingdomUnlocked: economyComplete,
     onCharacterStatus: status => ui?.setCharacterStatus(status),
     onAudioEvent: event => audio?.play(event),
@@ -296,6 +297,8 @@ async function boot(): Promise<void> {
     initialLandCollected: landState.collected,
     initialLandClues: landState.clues,
     initialJudgmentPassed: landState.judgmentPassed,
+    initialLandMissionComplete: landState.missionComplete,
+    initialLandPlayerPose: landState.playerPose,
     initialEconomyCollected: economyProgress.collected,
     initialEconomyActivities: economyProgress.activities,
     initialEconomyState: economyProgress.state,
@@ -318,6 +321,9 @@ async function boot(): Promise<void> {
         collected: next.collected,
         clues: next.clues,
         judgmentPassed: next.judgmentPassed,
+        missionComplete: next.missionComplete ?? landState.missionComplete,
+        economyUnlocked: next.missionComplete ?? landState.economyUnlocked,
+        playerPose: next.playerPose ?? landState.playerPose,
       }
       persistLandState()
     },
