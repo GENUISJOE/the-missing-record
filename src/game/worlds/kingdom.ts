@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
@@ -38,6 +39,7 @@ import {
 } from './kingdom-visuals'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressSnapshot, type KingdomProgressState } from './kingdom-types'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
+import { applyNarmerMissingSectionFracture, normalizeModelTemplate } from '../archive/statues'
 
 export { KINGDOM_BOUNDS, KINGDOM_CAMERA_BOUNDS, KINGDOM_SPAWN, projectKingdomPoint } from './kingdom-layout'
 
@@ -67,7 +69,7 @@ const DEFAULT_STATE: KingdomProgressState = {
 export const KINGDOM_PALETTE_EVIDENCE: WorldEvidenceRecord = {
   id: 'kingdom-palette-piece',
   title: 'قطعة صلاية نعرمر المادية',
-  location: 'مكتب الحاكم الإقليمي · صندوق الشواهد',
+  location: 'أمام قصر الفرعون · صندوق الشواهد',
   description: 'قطعة حجرية منفصلة محفوظة في صندوق الشواهد، وليست السجل الإداري الذي عُثر عليه في المكتب.',
   clue: 'الشاهد المادي المطلوب لإعادة بناء آلية الأرشيف.',
   fictionalNote: 'قطعة التحقيق جزء من سيناريو اللعبة؛ صلاية نعرمر الأثرية الحقيقية معروضة في الأرشيف.',
@@ -234,11 +236,12 @@ export class KingdomWorld implements PlayableWorld {
     this.scene.add(this.sunLight, this.sunLight.target)
 
     this.buildSettlement()
+    const palettePieceLoad = this.loadPalettePieceModel()
     this.buildCharacters()
     this.buildReturnGateway()
     this.applyVisualState()
 
-    this.ready = Promise.resolve().then(() => {
+    this.ready = palettePieceLoad.then(() => {
       const pose = options.initialPlayerPose
       this.controller.setPose(
         pose ? new THREE.Vector3(pose.x, pose.y, pose.z) : new THREE.Vector3(KINGDOM_SPAWN.x, 0, KINGDOM_SPAWN.z),
@@ -366,7 +369,9 @@ export class KingdomWorld implements PlayableWorld {
     return {
       world: 'kingdom',
       identity: 'المملكة / KINGDOM',
-      objective: finished ? 'اكتملت مهام الطبقات الاجتماعية. عد إلى الأرشيف.' : MISSION_LABELS[next ?? 'worker-textiles'],
+      objective: finished && !this.state.palettePieceCollected
+        ? 'بقي أن تعثر على الجزء المفقود من لوحة نارمر أمام قصر الفرعون.'
+        : finished ? 'اكتملت مهام الطبقات الاجتماعية. عد إلى الأرشيف.' : MISSION_LABELS[next ?? 'worker-textiles'],
       zone: this.zone(),
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyActivity: nearbyActivity as WorldHudState['nearbyActivity'],
@@ -761,12 +766,8 @@ export class KingdomWorld implements PlayableWorld {
     this.officeScrollProp = officeBuild.scrollProp
     this.addShadowed(officeBuild.group)
     this.palettePieceProp = new THREE.Group()
-    this.palettePieceProp.name = 'Physical Narmer Palette piece in evidence chest'
-    this.palettePieceProp.position.set(16.5, 0.82, -1.0)
-    const palettePiece = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.52), this.visualRes.mats.mudbrickRaw)
-    palettePiece.rotation.y = -0.18
-    palettePiece.castShadow = true
-    this.palettePieceProp.add(palettePiece)
+    this.palettePieceProp.name = 'Physical Narmer Palette fragment from existing model'
+    this.palettePieceProp.position.set(16.5, 0.02, -1.0)
     this.scene.add(this.palettePieceProp)
 
     // State Granary (3 domed silos around (5, -13))
@@ -945,6 +946,32 @@ export class KingdomWorld implements PlayableWorld {
     this.colliders.push({ x: 3.2, z: -30, hx: 1.25, hz: 0.95, cos: 1, sin: 0 })
     this.returnCollider = { x: 0, z: -30, hx: 4, hz: 0.55, cos: 1, sin: 0 }
     this.colliders.push(this.returnCollider)
+  }
+
+  private async loadPalettePieceModel(): Promise<void> {
+    if (typeof window === 'undefined') return
+    try {
+      const response = await fetch('/models/narmer-palette/narmer-palette.glb')
+      if (!response.ok) return
+      const buffer = await response.arrayBuffer()
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+        new GLTFLoader().parse(buffer, '', resolve, reject)
+      })
+      const fragment = normalizeModelTemplate(gltf.scene, {
+        name: 'Narmer Palette missing fragment model',
+        targetHeight: 1.35,
+        maxFootprintX: 1.2,
+        maxFootprintZ: 0.8,
+        localYawOffset: Math.PI,
+        castShadow: true,
+      })
+      applyNarmerMissingSectionFracture(fragment, 1.35)
+      fragment.rotation.y = -0.18
+      this.palettePieceProp.add(fragment)
+      this.applyVisualState()
+    } catch (error) {
+      console.warn('Could not load the Narmer Palette fragment model:', error)
+    }
   }
 
   private applyVisualState(): void {
