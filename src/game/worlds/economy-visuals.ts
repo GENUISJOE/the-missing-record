@@ -332,9 +332,12 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
       shader.fragmentShader = `uniform float uTime;\nvarying vec2 vWuv;\n${shader.fragmentShader}`.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float rip = 0.038 * sin(vWuv.x * 28.0 + uTime * 2.0) * cos(vWuv.y * 44.0 - uTime * 1.6);
-        float glisten = smoothstep(0.025, 0.038, rip) * 0.09;
-        diffuseColor.rgb += vec3(0.01 + rip * 0.4 + glisten, 0.04 + rip * 0.6 + glisten, 0.06 + rip * 0.7 + glisten);`,
+        float longRipple = sin(vWuv.x * 34.0 + uTime * 1.7 + sin(vWuv.y * 9.0)) * 0.5 + 0.5;
+        float crossRipple = cos(vWuv.y * 58.0 - uTime * 1.35 + sin(vWuv.x * 12.0)) * 0.5 + 0.5;
+        float fineRipple = sin((vWuv.x + vWuv.y) * 92.0 + uTime * 2.6) * 0.5 + 0.5;
+        float ripple = longRipple * 0.55 + crossRipple * 0.30 + fineRipple * 0.15;
+        float glisten = smoothstep(0.66, 0.94, ripple) * (0.055 + 0.025 * sin(uTime * 0.8));
+        diffuseColor.rgb += vec3(0.008 + ripple * 0.018 + glisten, 0.026 + ripple * 0.045 + glisten, 0.042 + ripple * 0.062 + glisten);`,
       )
     }
     return m

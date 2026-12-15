@@ -416,12 +416,22 @@ export class EconomyWorld implements PlayableWorld {
     if (!this.mountedTransport && donkeyAlert > 0) {
       for (const donkey of [this.donkeyLeft, this.donkeyRight]) {
         const rig = donkey.userData.rig as DonkeyAnimRig | undefined
-        if (rig) rig.headPivot.rotation.x = -0.06 * donkeyAlert + Math.sin(this.elapsed * 2.4) * 0.025
+        if (rig) {
+          const world = donkey.getWorldPosition(new THREE.Vector3())
+          const dx = this.controller.player.getWorldPosition(new THREE.Vector3()).x - world.x
+          const dz = this.controller.player.getWorldPosition(new THREE.Vector3()).z - world.z
+          rig.headPivot.rotation.x = -0.06 * donkeyAlert + Math.sin(this.elapsed * 2.4) * 0.025
+          rig.headPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, -dz), -0.55, 0.55) * donkeyAlert
+          rig.ears[0].rotation.z += 0.12 * donkeyAlert
+          rig.ears[1].rotation.z -= 0.12 * donkeyAlert
+          rig.tailPivot.rotation.z += Math.sin(this.elapsed * 4.5) * 0.08 * donkeyAlert
+          donkey.rotation.y += Math.sin(this.elapsed * 1.2) * 0.004 * donkeyAlert
+        }
       }
     }
     if (this.boatNet) {
       this.boatNet.rotation.z = Math.sin(this.elapsed * 1.7) * 0.035
-      this.boatNet.position.y = 0.58 + Math.sin(this.elapsed * 1.4) * 0.025
+      this.boatNet.position.y = 0.18 + Math.sin(this.elapsed * 1.4) * 0.025
     }
     if (this.boatWake) {
       const moving = this.state.boatCargoLoaded && !this.state.boatArrived && this.state.boatJourneyProgress > 0
@@ -430,6 +440,7 @@ export class EconomyWorld implements PlayableWorld {
       ;(this.boatWake.material as THREE.MeshBasicMaterial).opacity = moving ? 0.24 : 0
     }
 
+    const p = this.controller.player.position
     for (const entry of this.goatEntries) {
       const cycle = (this.elapsed * 0.36 + entry.phase) % (Math.PI * 2)
       const walkWeight = THREE.MathUtils.clamp(Math.sin(cycle) * 1.4, 0, 1)
@@ -447,9 +458,18 @@ export class EconomyWorld implements PlayableWorld {
         entry.group.rotation.y += delta * Math.min(1, dt * 3.5)
       }
       stepGoatRig(entry.group.userData.rig as GoatAnimRig | undefined, this.elapsed, entry.phase, grazingWeight, walkWeight)
+      const goatPlayerDistance = Math.hypot(p.x - gx, p.z - gz)
+      const goatAlert = THREE.MathUtils.clamp(1 - goatPlayerDistance / 4.2, 0, 1)
+      const goatRig = entry.group.userData.rig as GoatAnimRig | undefined
+      if (goatRig && goatAlert > 0) {
+        const awayYaw = Math.atan2(gx - p.x, gz - p.z)
+        goatRig.neckPivot.rotation.y += Math.sin(awayYaw - entry.group.rotation.y) * 0.32 * goatAlert
+        goatRig.ears[0].rotation.z += 0.18 * goatAlert
+        goatRig.ears[1].rotation.z -= 0.18 * goatAlert
+        goatRig.tailPivot.rotation.z += Math.sin(this.elapsed * 4.2) * 0.12 * goatAlert
+      }
     }
 
-    const p = this.controller.player.position
     const sdx = p.x - 12
     const sdz = p.z - 8
     const scribeDist = Math.hypot(sdx, sdz)
@@ -795,7 +815,7 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     if (this.state.boatCargoLoaded && !this.state.boatArrived && nearBoat) {
-      this.mountTransport('boat', new THREE.Vector3(0, 0.82, 0.15))
+      this.mountTransport('boat', new THREE.Vector3(0, 0.72, 0))
       this.state.boatJourneyProgress = Math.max(this.state.boatJourneyProgress, 0.01)
       this.emitProgress()
       return
@@ -825,7 +845,7 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     if (this.state.donkeyCargoLoaded && !this.state.caravanArrived && nearDonkeys) {
-      this.mountTransport('donkeys', new THREE.Vector3(0, 1.2, 0.1))
+      this.mountTransport('donkeys', new THREE.Vector3(0, 1.3, 0.04))
       this.state.caravanJourneyProgress = Math.max(this.state.caravanJourneyProgress, 0.01)
       this.emitProgress()
       return
@@ -963,7 +983,7 @@ export class EconomyWorld implements PlayableWorld {
   private mountTransport(kind: 'boat' | 'donkeys', localSeat: THREE.Vector3): void {
     if (this.mountedTransport === kind) return
     if (this.mountedTransport) this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
-    const carrier = kind === 'boat' ? this.boat : this.donkeys
+    const carrier = kind === 'boat' ? this.boatHull : this.donkeyLeft
     carrier.attach(this.controller.player)
     this.controller.player.position.copy(localSeat)
     this.controller.player.rotation.y = kind === 'boat' ? 0 : Math.PI
@@ -1745,8 +1765,10 @@ export class EconomyWorld implements PlayableWorld {
     this.donkeys.name = 'donkey caravan'
     this.donkeys.position.set(4, 0, 4)
     this.donkeyLeft = buildStylizedDonkey(this.visualRes, mats.donkeyGrey)
+    this.donkeyLeft.name = 'rideable grey donkey'
     this.donkeyLeft.position.set(-1.15, 0, 0)
     this.donkeyRight = buildStylizedDonkey(this.visualRes, mats.donkeyTan)
+    this.donkeyRight.name = 'rideable tan donkey'
     this.donkeyRight.position.set(1.15, 0, 0.35)
     this.donkeys.add(this.donkeyLeft, this.donkeyRight)
 
@@ -1931,8 +1953,20 @@ export class EconomyWorld implements PlayableWorld {
     this.boatHull.add(this.boatCargo)
     const boatNet = new THREE.Group()
     boatNet.name = 'boat-mounted fishing net'
-    boatNet.add(this.box(2.0, 0.035, 1.25, 0, 0, 0, mats.netRope))
-    boatNet.position.set(0, 0.58, 0)
+    const netTop = this.cyl(0.045, 0.045, 1.9, 8, 0, 0.62, 0, mats.netRope)
+    netTop.rotation.z = Math.PI / 2
+    boatNet.add(netTop)
+    for (const x of [-0.82, -0.41, 0, 0.41, 0.82]) {
+      const strand = this.cyl(0.018, 0.018, 0.72, 6, x, 0.28, 0, mats.netRope)
+      strand.rotation.z = (x * 0.22)
+      boatNet.add(strand)
+    }
+    for (const y of [0.42, 0.23]) {
+      const strand = this.cyl(0.015, 0.015, 1.75 - (0.62 - y) * 0.65, 6, 0, y, 0, mats.netRope)
+      strand.rotation.z = Math.PI / 2
+      boatNet.add(strand)
+    }
+    boatNet.position.set(0, 0.18, 0.38)
     this.boatNet = boatNet
     this.boatHull.add(this.boatNet)
     const wakeMaterial = new THREE.MeshBasicMaterial({ color: '#d8f1e5', transparent: true, opacity: 0, depthWrite: false })

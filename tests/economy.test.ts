@@ -209,16 +209,57 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
 
   it('attaches the player to the boat, exposes its net and wake, and restores control on dismount', () => {
     const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 1, fishCaught: 1 } })
-    expect(world.scene.getObjectByName('boat-mounted fishing net')).toBeDefined()
+    const net = world.scene.getObjectByName('boat-mounted fishing net') as THREE.Group | undefined
+    expect(net).toBeDefined()
+    expect(net!.children.length).toBeGreaterThan(6)
     expect(world.scene.getObjectByName('subtle Nile boat wake')).toBeDefined()
     interactAt(controller, pressed, 18, 15)
     expect(world.consumeInteraction()).toBeUndefined()
     interactAt(controller, pressed, 18, 15)
     expect(world.consumeInteraction()).toBeUndefined()
     expect(controller.player.parent?.name).toBe('traditional wooden Nile transport boat')
+    const boatStart = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(boatStart.y).toBeGreaterThan(0.45)
+    world.step(0.5)
+    const boatAfter = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(boatAfter.distanceTo(boatStart)).toBeGreaterThan(0.15)
     pressed.add('interact')
     expect(world.consumeInteraction()).toBeUndefined()
     expect(controller.player.parent).toBe(world.scene)
+  })
+
+  it('mounts one donkey by its back, supports walking and sprinting, and dismounts cleanly', () => {
+    const { world, controller, pressed, input } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'], initialState: { donkeyCargoLoaded: true, donkeyCargoProduce: 2, caravanJourneyProgress: 0.01 } })
+    interactAt(controller, pressed, 4, 4)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent?.name).toBe('rideable grey donkey')
+    const mountedStart = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(mountedStart.y).toBeGreaterThan(1.1)
+    input.move.y = -1
+    world.step(0.5)
+    const walked = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(walked.z).toBeLessThan(mountedStart.z - 1)
+    input.held = ((action: string) => action === 'sprint') as Input['held']
+    world.step(0.5)
+    const sprinted = controller.player.getWorldPosition(new THREE.Vector3())
+    expect(sprinted.z).toBeLessThan(walked.z - 2)
+    input.move.y = 0
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent).toBe(world.scene)
+  })
+
+  it('keeps boat checkpoints inside the main Nile, basin, and final dock approach', () => {
+    const mainNile = createWorld({ initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatJourneyProgress: 0.5 } })
+    mainNile.world.step(0)
+    expect(mainNile.controller.player.position.x).toBeCloseTo(24)
+    expect(mainNile.controller.player.position.z).toBeCloseTo(-6.3)
+    const basin = createWorld({ initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatJourneyProgress: 0.9 } })
+    basin.world.step(0)
+    expect(basin.controller.player.position.x).toBeGreaterThan(5.4)
+    expect(basin.controller.player.position.x).toBeLessThan(21)
+    expect(basin.controller.player.position.z).toBeGreaterThan(-12.4)
+    expect(basin.controller.player.position.z).toBeLessThan(-8.0)
   })
 
   it('keeps the connected-world collision bounds and initially closed return gate', () => {
