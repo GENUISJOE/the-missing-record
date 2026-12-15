@@ -870,6 +870,89 @@ export function applyNarmerMissingSectionFracture(root: THREE.Object3D, targetHe
   root.updateMatrixWorld(true)
 }
 
+/**
+ * Extracts only the broken-off side of the original Narmer mesh using the same
+ * jagged boundary as applyNarmerMissingSectionFracture. The returned root keeps
+ * the source mesh materials, UVs, normals, and irregular silhouette.
+ */
+export function extractNarmerMissingSectionFragment(root: THREE.Object3D, targetHeight: number): void {
+  root.updateMatrixWorld(true)
+  const rootInv = root.matrixWorld.clone().invert()
+  const H = Math.max(targetHeight, 0.001)
+  const tOf = (vx: number, vy: number) => (-vx * FRACTURE_SIN + vy * FRACTURE_COS) / H
+  const sOf = (vx: number, vy: number) => (vx * FRACTURE_COS + vy * FRACTURE_SIN) / H
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh || !mesh.geometry?.attributes.position) return
+    const geo = mesh.geometry
+    if (!geo.attributes.normal) geo.computeVertexNormals()
+    const posAttr = geo.attributes.position
+    const nrmAttr = geo.attributes.normal
+    const uvAttr = geo.attributes.uv
+    const idx = geo.index
+    const toRoot = new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld)
+    const toMesh = toRoot.clone().invert()
+    const normalToRoot = new THREE.Matrix3().getNormalMatrix(toRoot)
+    const normalToMesh = new THREE.Matrix3().getNormalMatrix(toMesh)
+    const pTmp = new THREE.Vector3()
+    const nTmp = new THREE.Vector3()
+    const readVtx = (vi: number): FractureVertex => {
+      pTmp.fromBufferAttribute(posAttr, vi).applyMatrix4(toRoot)
+      nTmp.fromBufferAttribute(nrmAttr, vi).applyMatrix3(normalToRoot).normalize()
+      return { x: pTmp.x, y: pTmp.y, z: pTmp.z, nx: nTmp.x, ny: nTmp.y, nz: nTmp.z, u: uvAttr?.getX(vi) ?? 0, v: uvAttr?.getY(vi) ?? 0 }
+    }
+    const triCount = (idx ? idx.count : posAttr.count) / 3
+    const kept: Array<[FractureVertex, FractureVertex, FractureVertex]> = []
+    for (let i = 0; i < triCount; i += 1) {
+      const a = idx ? idx.getX(i * 3) : i * 3
+      const b = idx ? idx.getX(i * 3 + 1) : i * 3 + 1
+      const c = idx ? idx.getX(i * 3 + 2) : i * 3 + 2
+      let rem: Array<[FractureVertex, FractureVertex, FractureVertex]> = [[readVtx(a), readVtx(b), readVtx(c)]]
+      const buckets: Array<Array<[FractureVertex, FractureVertex, FractureVertex]>> = Array.from({ length: NARMER_FRACTURE_KNOTS.length + 1 }, () => [])
+      for (let k = 0; k < NARMER_FRACTURE_KNOTS.length; k += 1) {
+        const tk = NARMER_FRACTURE_KNOTS[k][0]
+        const nextRem: Array<[FractureVertex, FractureVertex, FractureVertex]> = []
+        for (const tri of rem) {
+          const split = splitFractureTri(tri, (v) => tOf(v.x, v.y) - tk)
+          buckets[k].push(...split.neg)
+          nextRem.push(...split.pos)
+        }
+        rem = nextRem
+      }
+      buckets[NARMER_FRACTURE_KNOTS.length].push(...rem)
+      for (let k = 1; k < NARMER_FRACTURE_KNOTS.length; k += 1) {
+        const [t0, s0] = NARMER_FRACTURE_KNOTS[k - 1]
+        const [t1, s1] = NARMER_FRACTURE_KNOTS[k]
+        const slope = (s1 - s0) / (t1 - t0)
+        for (const tri of buckets[k]) {
+          kept.push(...splitFractureTri(tri, (v) => sOf(v.x, v.y) - (s0 + (tOf(v.x, v.y) - t0) * slope)).pos)
+        }
+      }
+    }
+    const outPos = new Float32Array(kept.length * 9)
+    const outNrm = new Float32Array(kept.length * 9)
+    const outUv = new Float32Array(kept.length * 6)
+    let vi = 0
+    for (const tri of kept) for (const v of tri) {
+      pTmp.set(v.x, v.y, v.z).applyMatrix4(toMesh)
+      nTmp.set(v.nx, v.ny, v.nz).applyMatrix3(normalToMesh).normalize()
+      outPos[vi * 3] = pTmp.x; outPos[vi * 3 + 1] = pTmp.y; outPos[vi * 3 + 2] = pTmp.z
+      outNrm[vi * 3] = nTmp.x; outNrm[vi * 3 + 1] = nTmp.y; outNrm[vi * 3 + 2] = nTmp.z
+      outUv[vi * 2] = v.u; outUv[vi * 2 + 1] = v.v
+      vi += 1
+    }
+    const extracted = new THREE.BufferGeometry()
+    extracted.setAttribute('position', new THREE.BufferAttribute(outPos, 3))
+    extracted.setAttribute('normal', new THREE.BufferAttribute(outNrm, 3))
+    extracted.setAttribute('uv', new THREE.BufferAttribute(outUv, 2))
+    extracted.computeBoundingBox(); extracted.computeBoundingSphere()
+    mesh.geometry = extracted
+    geo.dispose()
+  })
+  root.updateMatrixWorld(true)
+}
+
 export async function loadGalleryModels(
   galleryGroup: THREE.Group,
   maxTextureSize: 1024 | 2048,

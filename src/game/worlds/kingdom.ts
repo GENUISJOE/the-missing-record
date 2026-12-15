@@ -39,7 +39,7 @@ import {
 } from './kingdom-visuals'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressSnapshot, type KingdomProgressState } from './kingdom-types'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
-import { applyNarmerMissingSectionFracture, normalizeModelTemplate } from '../archive/statues'
+import { extractNarmerMissingSectionFragment, normalizeModelTemplate } from '../archive/statues'
 
 export { KINGDOM_BOUNDS, KINGDOM_CAMERA_BOUNDS, KINGDOM_SPAWN, projectKingdomPoint } from './kingdom-layout'
 
@@ -965,7 +965,13 @@ export class KingdomWorld implements PlayableWorld {
         localYawOffset: Math.PI,
         castShadow: true,
       })
-      applyNarmerMissingSectionFracture(fragment, 1.35)
+      extractNarmerMissingSectionFragment(fragment, 1.35)
+      fragment.updateMatrixWorld(true)
+      const fragmentBounds = new THREE.Box3().setFromObject(fragment)
+      const fragmentCenter = fragmentBounds.getCenter(new THREE.Vector3())
+      fragment.position.x -= fragmentCenter.x
+      fragment.position.y -= fragmentBounds.min.y
+      fragment.position.z -= fragmentCenter.z
       fragment.rotation.y = -0.18
       this.palettePieceProp.add(fragment)
       this.applyVisualState()
