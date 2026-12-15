@@ -106,6 +106,96 @@ export type FinaleHooks = {
   onFadeChange?: (opacity: number) => void
 }
 
+
+type GatewayShaderPalette = {
+  deep: readonly [number, number, number]
+  primary: readonly [number, number, number]
+  glow: readonly [number, number, number]
+  gold: readonly [number, number, number]
+  mote: readonly [number, number, number]
+}
+
+type GatewayPalette = {
+  accent: string
+  emissive: string
+  portalBackdrop: string
+  portalLight: string
+  shader: GatewayShaderPalette
+}
+
+type GatewayVisualParts = {
+  portalGroup?: THREE.Group
+  portalMaterial?: THREE.ShaderMaterial
+  motesMaterial?: THREE.ShaderMaterial
+  portalLight?: THREE.PointLight
+  goldAccent?: THREE.MeshStandardMaterial
+  primaryAccent?: THREE.MeshStandardMaterial
+}
+
+export const ARCHIVE_GATEWAY_COLORS = {
+  land: '#1b8a8f',
+  economy: '#174c91',
+  kingdom: '#842c3e',
+} as const
+
+const ECONOMY_GATEWAY_PALETTE: GatewayPalette = {
+  accent: ARCHIVE_GATEWAY_COLORS.economy,
+  emissive: '#397ac4',
+  portalBackdrop: '#04172d',
+  portalLight: '#5ca8f0',
+  shader: {
+    deep: [0.012, 0.035, 0.082],
+    primary: [0.045, 0.25, 0.52],
+    glow: [0.3, 0.64, 0.96],
+    gold: [0.96, 0.76, 0.32],
+    mote: [0.3, 0.62, 0.98],
+  },
+}
+
+const KINGDOM_GATEWAY_PALETTE: GatewayPalette = {
+  accent: ARCHIVE_GATEWAY_COLORS.kingdom,
+  emissive: '#b3435b',
+  portalBackdrop: '#260b15',
+  portalLight: '#d9667f',
+  shader: {
+    deep: [0.07, 0.012, 0.028],
+    primary: [0.42, 0.075, 0.16],
+    glow: [0.88, 0.27, 0.4],
+    gold: [0.96, 0.76, 0.32],
+    mote: [0.95, 0.34, 0.47],
+  },
+}
+
+export type PavingStripSegment = Readonly<{ start: number; end: number }>
+
+/**
+ * Splits one paving strip around perpendicular strip intersections.
+ * The returned segments stop at crossing-strip edges, preventing the
+ * two decorative runs from occupying the same floor area.
+ */
+export function splitPavingStripAtCrossings(
+  start: number,
+  end: number,
+  crossings: readonly number[],
+  crossingWidth: number,
+): PavingStripSegment[] {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return []
+  const halfWidth = Math.max(0, crossingWidth) * 0.5
+  const sorted = [...new Set(crossings)]
+    .filter(value => Number.isFinite(value) && value > start && value < end)
+    .sort((a, b) => a - b)
+  const segments: PavingStripSegment[] = []
+  let cursor = start
+  for (const crossing of sorted) {
+    const cutStart = Math.max(start, crossing - halfWidth)
+    const cutEnd = Math.min(end, crossing + halfWidth)
+    if (cutStart > cursor + 1e-6) segments.push({ start: cursor, end: cutStart })
+    cursor = Math.max(cursor, cutEnd)
+  }
+  if (end > cursor + 1e-6) segments.push({ start: cursor, end })
+  return segments
+}
+
 export class ArchiveScene {
   readonly scene = new THREE.Scene()
   readonly controller: ExplorerController
@@ -172,6 +262,8 @@ export class ArchiveScene {
   private landPortalMaterial?: THREE.ShaderMaterial
   private landPortalMotesMaterial?: THREE.ShaderMaterial
   private landPortalLight?: THREE.PointLight
+  private economyGatewayVisual: GatewayVisualParts = {}
+  private kingdomGatewayVisual: GatewayVisualParts = {}
   private landGateGoldAccent?: THREE.MeshStandardMaterial
   private landGateTurquoiseAccent?: THREE.MeshStandardMaterial
   private missingRecordSlot?: THREE.Mesh
@@ -875,6 +967,7 @@ export class ArchiveScene {
     if (this.economyGatewayCollider) this.economyGatewayCollider.active = true
     if (this.economyGatewayLeftDoor) this.economyGatewayLeftDoor.rotation.y = 0
     if (this.economyGatewayRightDoor) this.economyGatewayRightDoor.rotation.y = 0
+    this.applyColouredGatewayVisualProgress(0, this.economyGatewayVisual)
   }
 
   private resetKingdomGateway(): void {
@@ -884,6 +977,7 @@ export class ArchiveScene {
     if (this.kingdomGatewayCollider) this.kingdomGatewayCollider.active = true
     if (this.kingdomGatewayLeftDoor) this.kingdomGatewayLeftDoor.rotation.y = 0
     if (this.kingdomGatewayRightDoor) this.kingdomGatewayRightDoor.rotation.y = 0
+    this.applyColouredGatewayVisualProgress(0, this.kingdomGatewayVisual)
   }
 
   get isMissingRecordRestored(): boolean {
@@ -1025,6 +1119,35 @@ export class ArchiveScene {
   }
 
   private applyLandGatewayVisualProgress(progress: number): void {
+
+  private applyColouredGatewayVisualProgress(progress: number, visual: GatewayVisualParts): void {
+    const p = THREE.MathUtils.clamp(progress, 0, 1)
+    const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
+    const surge = Math.sin(p * Math.PI) * 0.95
+    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0
+
+    if (visual.portalGroup) visual.portalGroup.visible = p > 0.002
+    if (visual.portalMaterial) {
+      visual.portalMaterial.uniforms.uTime.value = this.elapsed
+      visual.portalMaterial.uniforms.uActivation.value = activation
+    }
+    if (visual.motesMaterial) {
+      visual.motesMaterial.uniforms.uTime.value = this.elapsed
+      visual.motesMaterial.uniforms.uActivation.value = activation
+    }
+    if (visual.portalLight) {
+      visual.portalLight.intensity = activation * 2.9 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : 0)
+    }
+    if (visual.goldAccent) {
+      const goldPower = THREE.MathUtils.smoothstep(p, 0.0, 0.35)
+      visual.goldAccent.emissiveIntensity = 0.05 + goldPower * 0.95 + surge * 0.85 + idlePulse * 0.45
+    }
+    if (visual.primaryAccent) {
+      const accentPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
+      visual.primaryAccent.emissiveIntensity = 0.04 + accentPower * 1.45 + surge * 1.1 + idlePulse * 0.85
+    }
+  }
+
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
     const surge = Math.sin(p * Math.PI) * 0.95
@@ -1100,6 +1223,8 @@ export class ArchiveScene {
         this.kingdomGatewayOpening = false
       }
     }
+    if (this.economyGatewayProgress > 0) this.applyColouredGatewayVisualProgress(this.economyGatewayProgress, this.economyGatewayVisual)
+    if (this.kingdomGatewayProgress > 0) this.applyColouredGatewayVisualProgress(this.kingdomGatewayProgress, this.kingdomGatewayVisual)
     if (this.landPortalTriggered && this.player.position.z > -13.2) this.landPortalTriggered = false
     if (this.economyPortalTriggered && this.player.position.z > -13.2) this.economyPortalTriggered = false
     if (this.kingdomPortalTriggered && this.player.position.z > -13.2) this.kingdomPortalTriggered = false
@@ -2167,21 +2292,29 @@ export class ArchiveScene {
       strip.receiveShadow = false
       paving.add(strip)
     }
+    const pavingLineWidth = 0.035
+    const horizontalLineZs = [-12, -8, -4, 0, 4, 8, 12]
     for (let x = -20; x <= 20; x += 4) {
-      if (x === -12) {
-        addStrip(0.035, 0.018, 5.8, -12, -0.049, -10.6)
-        addStrip(0.035, 0.018, 7.27, -12, -0.049, -2.785)
-        addStrip(0.035, 0.018, 11.26, -12, -0.049, 7.87)
-      } else {
-        addStrip(0.035, 0.018, 27, x, -0.049, 0)
+      const verticalRuns: Array<readonly [number, number]> = x === -12
+        ? [[-13.5, -7.7], [-6.42, 0.85], [2.24, 13.5]]
+        : [[-13.5, 13.5]]
+      for (const [runStart, runEnd] of verticalRuns) {
+        // At x = -12, the z = -8 horizontal course intentionally has a gap.
+        const crossings = horizontalLineZs.filter(z => !(x === -12 && z === -8))
+        const segments = splitPavingStripAtCrossings(runStart, runEnd, crossings, pavingLineWidth)
+        for (const segment of segments) {
+          const length = segment.end - segment.start
+          if (length <= 0.001) continue
+          addStrip(pavingLineWidth, 0.018, length, x, -0.047, (segment.start + segment.end) * 0.5)
+        }
       }
     }
     for (let z = -12; z <= 12; z += 4) {
       if (z === -8) {
-        addStrip(10, 0.018, 0.035, -17.5, -0.047, -8)
-        addStrip(34.54, 0.018, 0.035, 5.23, -0.047, -8)
+        addStrip(10, 0.018, pavingLineWidth, -17.5, -0.047, -8)
+        addStrip(34.54, 0.018, pavingLineWidth, 5.23, -0.047, -8)
       } else {
-        addStrip(45, 0.018, 0.035, 0, -0.047, z)
+        addStrip(45, 0.018, pavingLineWidth, 0, -0.047, z)
       }
     }
     room.add(paving)
@@ -3092,40 +3225,15 @@ export class ArchiveScene {
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
       } else if (label === 'الاقتصاد') {
-        const halfWidth = 3.125
-        const leftDoor = new THREE.Group()
-        leftDoor.name = 'ECONOMY gateway grain door left hinge'
-        leftDoor.position.set(-halfWidth, 0, -0.58)
-        leftDoor.add(this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.bronze, true, true))
-        const rightDoor = new THREE.Group()
-        rightDoor.name = 'ECONOMY gateway grain door right hinge'
-        rightDoor.position.set(halfWidth, 0, -0.58)
-        rightDoor.add(this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.bronze, true, true))
-        for (const door of [leftDoor, rightDoor]) {
-          for (const y of [1.7, 2.7, 3.7, 4.7]) door.add(this.box(2.1, 0.08, 0.08, 0, y, 0.16, this.gold, false, false))
-        }
-        const emblem = this.makeGatewayEmblem(label)
-        emblem.position.set(0, 3.4, 0.15)
-        leftDoor.add(emblem)
-        gate.add(leftDoor, rightDoor)
-        this.economyGatewayLeftDoor = leftDoor
-        this.economyGatewayRightDoor = rightDoor
+        const built = this.buildMatchingGateway(gate, label, ECONOMY_GATEWAY_PALETTE)
+        this.economyGatewayLeftDoor = built.leftDoor
+        this.economyGatewayRightDoor = built.rightDoor
+        this.economyGatewayVisual = built.visual
       } else {
-        const halfWidth = 3.125
-        const leftDoor = new THREE.Group()
-        leftDoor.name = 'KINGDOM gateway left door hinge'
-        leftDoor.position.set(-halfWidth, 0, -0.58)
-        leftDoor.add(this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.basalt, false, true))
-        const rightDoor = new THREE.Group()
-        rightDoor.name = 'KINGDOM gateway right door hinge'
-        rightDoor.position.set(halfWidth, 0, -0.58)
-        rightDoor.add(this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, false, true))
-        const emblem = this.makeGatewayEmblem(label)
-        emblem.position.set(0, 3.4, 0.15)
-        leftDoor.add(emblem)
-        gate.add(leftDoor, rightDoor)
-        this.kingdomGatewayLeftDoor = leftDoor
-        this.kingdomGatewayRightDoor = rightDoor
+        const built = this.buildMatchingGateway(gate, label, KINGDOM_GATEWAY_PALETTE)
+        this.kingdomGatewayLeftDoor = built.leftDoor
+        this.kingdomGatewayRightDoor = built.rightDoor
+        this.kingdomGatewayVisual = built.visual
       }
       this.scene.add(gate)
       if (label === 'الأرض') {
@@ -3144,6 +3252,122 @@ export class ArchiveScene {
   }
 
   private makeGatewayAccentGlyph(
+
+  private buildMatchingGateway(
+    gate: THREE.Group,
+    label: 'الاقتصاد' | 'المملكة',
+    palette: GatewayPalette,
+  ): { leftDoor: THREE.Group; rightDoor: THREE.Group; visual: GatewayVisualParts } {
+    const goldAccent = new THREE.MeshStandardMaterial({
+      color: '#d9a44c',
+      roughness: 0.36,
+      metalness: 0.78,
+      emissive: '#f5b842',
+      emissiveIntensity: 0.05,
+    })
+    const primaryAccent = new THREE.MeshStandardMaterial({
+      color: palette.accent,
+      roughness: 0.28,
+      metalness: 0.24,
+      emissive: palette.emissive,
+      emissiveIntensity: 0.04,
+    })
+    const deepAccent = new THREE.MeshStandardMaterial({
+      color: palette.portalBackdrop,
+      roughness: 0.62,
+      metalness: 0.22,
+    })
+
+    // Match the LAND sill, coloured inlay, jamb rails, and glyph plaques.
+    gate.add(this.box(3.52, 0.06, 1.55, 0, -0.02, -0.78, this.sandstoneDark, false, true))
+    gate.add(this.box(3.38, 0.025, 0.12, 0, 0.015, -0.35, primaryAccent, false, false))
+    for (const side of [-1, 1]) {
+      gate.add(this.box(0.14, 5.6, 0.06, side * 2.18, 3.15, 0.57, goldAccent, false, false))
+      gate.add(this.box(0.06, 5.4, 0.07, side * 2.18, 3.15, 0.59, primaryAccent, false, false))
+      for (let row = 0; row < 4; row += 1) {
+        const glyph = this.makeGatewayAccentGlyph(glyphs[(row * 2 + (side > 0 ? 1 : 0)) % glyphs.length], goldAccent, primaryAccent)
+        glyph.position.set(side * 2.75, 1.45 + row * 1.32, 0.59)
+        gate.add(glyph)
+      }
+    }
+
+    // Same winged solar-disc crown as LAND; the centre inlay carries this world's colour.
+    const sunRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 24), goldAccent)
+    sunRing.position.set(0, 6.95, 0.6)
+    const sunCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 20), primaryAccent)
+    sunCore.rotation.x = Math.PI / 2
+    sunCore.position.set(0, 6.95, 0.61)
+    gate.add(sunRing, sunCore)
+    for (const side of [-1, 1]) {
+      for (let w = 0; w < 3; w += 1) {
+        const wing = this.box(0.68 - w * 0.12, 0.1, 0.06, side * (0.95 + w * 0.58), 7.05 - w * 0.14, 0.59, w === 1 ? primaryAccent : goldAccent, false, false)
+        wing.rotation.z = -side * (0.14 + w * 0.06)
+        gate.add(wing)
+      }
+    }
+
+    // Same recessed passage frame and animated portal treatment as LAND.
+    gate.add(this.box(0.18, 6.45, 1.15, -1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+    gate.add(this.box(0.18, 6.45, 1.15, 1.76, 3.18, -1.12, this.sandstoneDark, false, true))
+    gate.add(this.box(3.7, 0.25, 1.15, 0, 6.42, -1.12, this.sandstoneDark, false, true))
+
+    const portalGroup = new THREE.Group()
+    portalGroup.name = label + ' gateway portal'
+    portalGroup.visible = false
+    const backdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.56, 6.45),
+      new THREE.MeshBasicMaterial({ color: palette.portalBackdrop, side: THREE.DoubleSide }),
+    )
+    backdrop.position.set(0, 3.16, -1.56)
+    portalGroup.add(backdrop)
+
+    const portalMaterial = makeLandPortalShaderMaterial(palette.shader)
+    const portalSurface = new THREE.Mesh(new THREE.PlaneGeometry(3.38, 6.28, 12, 20), portalMaterial)
+    portalSurface.name = label + ' gateway portal surface'
+    portalSurface.position.set(0, 3.12, -0.94)
+    portalGroup.add(portalSurface)
+
+    const motesMaterial = makeLandPortalMotesMaterial(palette.shader)
+    const motes = new THREE.Points(makeLandPortalMotesGeometry(28), motesMaterial)
+    motes.name = label + ' gateway portal motes'
+    motes.position.set(0, 3.12, -0.82)
+    portalGroup.add(motes)
+
+    const portalLight = new THREE.PointLight(palette.portalLight, 0, 12, 2)
+    portalLight.position.set(0, 3.1, 0.7)
+    portalLight.castShadow = false
+    portalGroup.add(portalLight)
+    gate.add(portalGroup)
+
+    const halfWidth = 3.125
+    const leftDoor = new THREE.Group()
+    leftDoor.name = label + ' gateway left door hinge'
+    leftDoor.position.set(-halfWidth, 0, -0.58)
+    const leftLeaf = this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.basalt, true, true)
+    leftLeaf.name = label + ' gateway left door leaf'
+    leftLeaf.receiveShadow = true
+    leftDoor.add(leftLeaf)
+
+    const rightDoor = new THREE.Group()
+    rightDoor.name = label + ' gateway right door hinge'
+    rightDoor.position.set(halfWidth, 0, -0.58)
+    const rightLeaf = this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, true, true)
+    rightLeaf.name = label + ' gateway right door leaf'
+    rightLeaf.receiveShadow = true
+    rightDoor.add(rightLeaf)
+
+    const emblem = this.makeGatewayEmblem(label, goldAccent, primaryAccent, deepAccent)
+    emblem.position.set(halfWidth, 3.4, 0.15)
+    leftDoor.add(emblem)
+    gate.add(leftDoor, rightDoor)
+
+    return {
+      leftDoor,
+      rightDoor,
+      visual: { portalGroup, portalMaterial, motesMaterial, portalLight, goldAccent, primaryAccent },
+    }
+  }
+
     kind: GlyphKind,
     goldMat: THREE.Material,
     accentMat: THREE.Material,
@@ -3167,6 +3391,7 @@ export class ArchiveScene {
     kind: 'الأرض' | 'الاقتصاد' | 'المملكة',
     goldAccent?: THREE.Material,
     turqAccent?: THREE.Material,
+    backdropAccent?: THREE.Material,
   ): THREE.Group {
     const emblem = new THREE.Group()
     emblem.position.set(0, 3.4, -0.43)
@@ -3174,7 +3399,7 @@ export class ArchiveScene {
     const highlightMat = turqAccent ?? this.gold
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 24), ringMat)
     emblem.add(ring)
-    const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.04, 24), this.basalt)
+    const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.04, 24), backdropAccent ?? this.basalt)
     backDisc.rotation.x = Math.PI / 2
     backDisc.position.z = -0.02
     emblem.add(backDisc)
@@ -3193,8 +3418,8 @@ export class ArchiveScene {
       }
     } else if (kind === 'الاقتصاد') {
       // Economy: balanced temple scales / grain measure
-      emblem.add(this.box(0.07, 0.72, 0.07, 0, 0.0, 0.02, this.gold, false, false))
-      emblem.add(this.box(0.76, 0.065, 0.07, 0, 0.26, 0.02, this.gold, false, false))
+      emblem.add(this.box(0.07, 0.72, 0.07, 0, 0.0, 0.02, highlightMat, false, false))
+      emblem.add(this.box(0.76, 0.065, 0.07, 0, 0.26, 0.02, highlightMat, false, false))
       for (const s of [-1, 1]) {
         emblem.add(this.box(0.035, 0.32, 0.05, s * 0.34, 0.08, 0.02, this.gold, false, false))
         emblem.add(this.box(0.24, 0.06, 0.08, s * 0.34, -0.09, 0.03, this.vesselGold, false, false))
@@ -3207,7 +3432,7 @@ export class ArchiveScene {
       cartouche.position.set(0, -0.02, 0.03)
       emblem.add(cartouche)
       emblem.add(this.box(0.38, 0.06, 0.07, 0, -0.38, 0.03, this.gold, false, false))
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16), this.vesselGold)
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16), highlightMat)
       crown.rotation.x = Math.PI / 2
       crown.position.set(0, 0.38, 0.03)
       emblem.add(crown)
@@ -4495,15 +4720,29 @@ function makeRisingEmbersMaterial(torchSeed: number): THREE.ShaderMaterial {
   })
 }
 
-function makeLandPortalShaderMaterial(): THREE.ShaderMaterial {
+function makeLandPortalShaderMaterial(palette: GatewayShaderPalette = {
+  deep: [0.02, 0.16, 0.22],
+  primary: [0.07, 0.68, 0.72],
+  glow: [0.28, 0.88, 0.96],
+  gold: [0.96, 0.76, 0.32],
+  mote: [0.28, 0.94, 0.96],
+}): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uActivation: { value: 0 },
+      uDeepColor: { value: new THREE.Vector3(...palette.deep) },
+      uPrimaryColor: { value: new THREE.Vector3(...palette.primary) },
+      uGlowColor: { value: new THREE.Vector3(...palette.glow) },
+      uGoldColor: { value: new THREE.Vector3(...palette.gold) },
     },
     vertexShader: `
       uniform float uTime;
       uniform float uActivation;
+      uniform vec3 uDeepColor;
+      uniform vec3 uPrimaryColor;
+      uniform vec3 uGlowColor;
+      uniform vec3 uGoldColor;
       varying vec2 vUv;
       void main() {
         vUv = uv;
@@ -4518,6 +4757,10 @@ function makeLandPortalShaderMaterial(): THREE.ShaderMaterial {
     fragmentShader: `
       uniform float uTime;
       uniform float uActivation;
+      uniform vec3 uDeepColor;
+      uniform vec3 uPrimaryColor;
+      uniform vec3 uGlowColor;
+      uniform vec3 uGoldColor;
       varying vec2 vUv;
 
       float hash21(vec2 p) {
@@ -4555,10 +4798,10 @@ function makeLandPortalShaderMaterial(): THREE.ShaderMaterial {
         float innerDepth = smoothstep(1.05, 0.05, r);
         float coreHorizon = smoothstep(0.62, 0.0, length(vec2(ap.x * 0.9, ap.y + 0.06)));
 
-        vec3 deepTeal = vec3(0.02, 0.16, 0.22);
-        vec3 turquoise = vec3(0.07, 0.68, 0.72);
-        vec3 azureGlow = vec3(0.28, 0.88, 0.96);
-        vec3 goldAccent = vec3(0.96, 0.76, 0.32);
+        vec3 deepTeal = uDeepColor;
+        vec3 turquoise = uPrimaryColor;
+        vec3 azureGlow = uGlowColor;
+        vec3 goldAccent = uGoldColor;
 
         vec3 col = mix(deepTeal, turquoise, smoothstep(0.2, 0.85, energy * 0.75 + innerDepth * 0.38));
         col = mix(col, azureGlow, smoothstep(0.55, 0.98, rippleWave * 0.55 + energy * 0.55) * innerDepth);
@@ -4597,16 +4840,26 @@ function makeLandPortalMotesGeometry(count: number): THREE.BufferGeometry {
   return geometry
 }
 
-function makeLandPortalMotesMaterial(): THREE.ShaderMaterial {
+function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
+  deep: [0.02, 0.16, 0.22],
+  primary: [0.07, 0.68, 0.72],
+  glow: [0.28, 0.88, 0.96],
+  gold: [0.96, 0.76, 0.32],
+  mote: [0.28, 0.94, 0.96],
+}): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uActivation: { value: 0 },
+      uPrimaryColor: { value: new THREE.Vector3(...palette.mote) },
+      uGoldColor: { value: new THREE.Vector3(...palette.gold) },
     },
     vertexShader: `
       attribute float aSeed;
       uniform float uTime;
       uniform float uActivation;
+      uniform vec3 uPrimaryColor;
+      uniform vec3 uGoldColor;
       varying float vLife;
       varying float vGold;
       void main() {
@@ -4627,6 +4880,8 @@ function makeLandPortalMotesMaterial(): THREE.ShaderMaterial {
     `,
     fragmentShader: `
       uniform float uActivation;
+      uniform vec3 uPrimaryColor;
+      uniform vec3 uGoldColor;
       varying float vLife;
       varying float vGold;
       void main() {
@@ -4635,7 +4890,7 @@ function makeLandPortalMotesMaterial(): THREE.ShaderMaterial {
         if (d > 1.0) discard;
         float radial = pow(1.0 - d, 2.0);
         float fade = smoothstep(0.0, 0.18, vLife) * smoothstep(1.0, 0.62, vLife);
-        vec3 col = mix(vec3(0.28, 0.94, 0.96), vec3(0.98, 0.80, 0.36), vGold);
+        vec3 col = mix(uPrimaryColor, uGoldColor, vGold);
         gl_FragColor = vec4(col, radial * fade * uActivation * 0.85);
       }
     `,
