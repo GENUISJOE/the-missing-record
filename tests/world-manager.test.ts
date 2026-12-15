@@ -73,6 +73,7 @@ function createFixture(options: {
     },
     clearDiscoveries: () => { collectedArchive.clear() },
     resetProgress: () => { collectedArchive.clear(); landUnlocked = false },
+    setLandGatewayUnlocked: (unlocked: boolean) => { landUnlocked = unlocked },
     setEconomyGatewayUnlocked: (unlocked: boolean) => { economyUnlocked = unlocked },
     setKingdomGatewayUnlocked: (unlocked: boolean) => { kingdomUnlocked = unlocked },
     setInputLocked: (locked: boolean) => { inputLocked = locked },
@@ -277,19 +278,20 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.manager.getHudState()).toMatchObject({ progress: 0, total: 4 })
   })
 
-  it('clears the Kingdom record without erasing completed missions or unrelated mission state', async () => {
+  it('clears the full Kingdom world on notebook reset and opens only its gateway', async () => {
     const fixture = createFixture({
+      initialEconomyCollected: ['economy-broken-seal'],
       initialKingdomMissions: ['pharaoh-governor'],
       initialKingdomState: { officeInspected: true, unfinishedRecordCollected: true, grainBinsChecked: 2 },
     })
-    await enterKingdom(fixture)
-
-    expect(fixture.manager.isEvidenceCollected('kingdom-unfinished-record')).toBe(true)
     expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
+    expect((fixture.archive as unknown as { kingdomGatewayIsOpen: boolean }).kingdomGatewayIsOpen).toBe(true)
+    expect((fixture.archive as unknown as { economyGatewayIsOpen: boolean }).economyGatewayIsOpen).toBe(false)
     expect(fixture.manager.isEvidenceCollected('kingdom-unfinished-record')).toBe(false)
-    expect(fixture.manager.getHudState()).toMatchObject({ progress: 1, total: 4, kingdomMissions: ['pharaoh-governor'] })
-    const kingdom = (fixture.manager as unknown as { kingdom: { getActivityState(): KingdomProgressState } }).kingdom
-    expect(kingdom.getActivityState()).toMatchObject({ officeInspected: true, unfinishedRecordCollected: false, grainBinsChecked: 2 })
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(true)
+
+    await enterKingdom(fixture)
+    expect(fixture.manager.getHudState()).toMatchObject({ progress: 0, total: 4, collected: [] })
   })
 
   it('invalidates cached LAND progress and returns to Archive when explicitly restarted in LAND', async () => {
@@ -449,39 +451,31 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.controller.playerYaw).toBeCloseTo(2.1, 2)
   })
 
-  it('clears discoveries per category independently without resetting activities, judgment, or world unlocks', async () => {
+  it('resets each notebook world independently and opens only its matching gateway', async () => {
     const fixture = createFixture({
       initialLandCollected: [LAND_EVIDENCE_ID],
       initialEconomyCollected: ['economy-broken-seal'],
       initialEconomyActivities: ['scribe-briefing', 'irrigation'],
+      initialKingdomMissions: ['pharaoh-governor'],
     })
-    for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
-    ;(fixture.archive as unknown as { setEconomyGatewayUnlocked: (unlocked: boolean) => void }).setEconomyGatewayUnlocked(true)
-
-    expect(fixture.manager.clearCategoryDiscoveries('archive')).toBe(true)
-    expect(fixture.archive.collectedIds).toEqual([])
-    expect(fixture.archive.landGatewayIsOpen).toBe(true)
     expect(fixture.manager.getCollectedEvidenceIds()).toEqual(['economy-broken-seal', LAND_EVIDENCE_ID])
 
-    await enterLand(fixture)
-    const land = (fixture.manager as unknown as { land: LandWorld }).land
-    land.applyJudgmentResult(true)
+    expect(fixture.manager.clearCategoryDiscoveries('economy')).toBe(true)
+    expect((fixture.archive as unknown as { economyGatewayIsOpen: boolean }).economyGatewayIsOpen).toBe(true)
+    expect((fixture.archive as unknown as { kingdomGatewayIsOpen: boolean }).kingdomGatewayIsOpen).toBe(false)
+    expect((fixture.archive as unknown as { landGatewayIsOpen: boolean }).landGatewayIsOpen).toBe(false)
+    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(false)
+    expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+
+    expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
+    expect((fixture.archive as unknown as { kingdomGatewayIsOpen: boolean }).kingdomGatewayIsOpen).toBe(true)
+    expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+
     expect(fixture.manager.clearCategoryDiscoveries('land')).toBe(true)
     expect(fixture.manager.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(false)
-    expect(land.getHudState().judgmentPassed).toBe(true)
-    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(true)
-
-    const landExit = fixture.manager.request({ type: 'return-to-archive', immediate: true })
-    await vi.advanceTimersByTimeAsync(100)
-    await landExit
-
-    await enterEconomy(fixture)
-    expect(fixture.manager.clearCategoryDiscoveries('economy')).toBe(true)
-    expect(fixture.manager.isEvidenceCollected('economy-broken-seal')).toBe(false)
-    const economy = (fixture.manager as unknown as { economy: { isActivityComplete(id: EconomyActivityId): boolean } }).economy
-    expect(economy.isActivityComplete('scribe-briefing')).toBe(true)
-    expect(economy.isActivityComplete('irrigation')).toBe(true)
-    expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
+    expect((fixture.archive as unknown as { landGatewayIsOpen: boolean }).landGatewayIsOpen).toBe(true)
+    expect((fixture.archive as unknown as { economyGatewayIsOpen: boolean }).economyGatewayIsOpen).toBe(true)
+    expect((fixture.archive as unknown as { kingdomGatewayIsOpen: boolean }).kingdomGatewayIsOpen).toBe(true)
   })
 
   it('includes saved Kingdom administrative evidence in progression order on reload before entering Kingdom', () => {

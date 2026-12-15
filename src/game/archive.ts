@@ -346,7 +346,7 @@ export class ArchiveScene {
     this.playerShadow = this.controller.playerShadow
     this.camera = this.controller.camera
     this.options = options
-    this.sequenceState = options.initialSequenceState ?? { deposited: [], finaleStarted: false, finaleCompleted: false }
+    this.sequenceState = options.initialSequenceState ?? { deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] }
     for (const id of options.initialCollected) this.collected.add(id)
 
     const bump = makeNoiseTexture(128, 0.52)
@@ -532,10 +532,12 @@ export class ArchiveScene {
   get economyGatewayIsOpen(): boolean { return this.economyGatewayUnlocked }
   isEconomyPortalTraversable(): boolean { return this.economyGatewayUnlocked && this.economyGatewayCollider?.active === false && this.economyGatewayProgress >= 1 }
   get kingdomGatewayIsOpen(): boolean { return this.kingdomGatewayUnlocked }
-  get archiveSequenceState(): ArchiveSequenceState { return { ...this.sequenceState, deposited: [...this.sequenceState.deposited] } }
+  get archiveSequenceState(): ArchiveSequenceState {
+    return { ...this.sequenceState, deposited: [...this.sequenceState.deposited], replayUnlocked: [...this.sequenceState.replayUnlocked] }
+  }
 
   setArchiveSequenceState(state: ArchiveSequenceState): void {
-    this.sequenceState = { ...state, deposited: [...state.deposited] }
+    this.sequenceState = { ...state, deposited: [...state.deposited], replayUnlocked: [...state.replayUnlocked] }
     this.applyMechanismState()
   }
 
@@ -830,7 +832,7 @@ export class ArchiveScene {
     this.resetFinaleState()
     for (const flight of this.depositFlights) flight.mesh.removeFromParent()
     this.depositFlights.length = 0
-    this.sequenceState = { deposited: [], finaleStarted: false, finaleCompleted: false }
+    this.sequenceState = { deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] }
     this.availableDeposit = undefined
     this.applyMechanismState()
     this.collected.clear()

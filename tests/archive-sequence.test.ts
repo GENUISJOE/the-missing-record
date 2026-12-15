@@ -13,6 +13,7 @@ import {
   markFinaleStarted,
   normalizeArchiveSequence,
   normalizeDeposits,
+  unlockWorldForReplay,
 } from '../src/game/worlds/archive-sequence'
 
 const completeReadiness = {
@@ -77,6 +78,17 @@ describe('Archive sequence recovery and legacy migration', () => {
 
   it('unlocks ECONOMY after Archive evidence, but never LAND directly', () => {
     expect(getArchiveGates(EMPTY_ARCHIVE_SEQUENCE, true)).toEqual({ economy: true, kingdom: false, land: false })
+  })
+
+  it('persists a category replay unlock without changing deposits and clears it after redeposit', () => {
+    const replay = unlockWorldForReplay(EMPTY_ARCHIVE_SEQUENCE, 'kingdom')
+    expect(replay).toMatchObject({ deposited: [], replayUnlocked: ['kingdom'] })
+    expect(getAccessibleArchiveGates(replay, false)).toEqual({ economy: false, kingdom: true, land: false })
+
+    const first = appendFinalObjectDeposit(replay, ECONOMY_FINAL_OBJECT_ID)!
+    expect(first.replayUnlocked).toEqual(['kingdom'])
+    const second = appendFinalObjectDeposit(first, KINGDOM_FINAL_OBJECT_ID)!
+    expect(second.replayUnlocked).toEqual([])
   })
 
 })

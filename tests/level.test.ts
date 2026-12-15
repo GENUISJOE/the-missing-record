@@ -870,7 +870,7 @@ describe('ArchiveScene solid environment collisions', () => {
     // Complete reset restores Archive Hub & clears finale state cleanly
     scene.resetProgress()
     expect(scene.scene.getObjectByName('Anubis supernatural jackal-headed deity')).toBeUndefined()
-    expect(scene.archiveSequenceState).toEqual({ deposited: [], finaleStarted: false, finaleCompleted: false })
+    expect(scene.archiveSequenceState).toEqual({ deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] })
     expect(scene.camera.fov).toBe(54)
     expect(scene.collectedIds).toHaveLength(0)
   })
@@ -2008,4 +2008,3 @@ describe('Central Hall GLB statue & Narmer Palette geometry integration', () => 
     expect(combinedAngle(new THREE.Vector3(1, 0, 0), horemheb).x).toBeCloseTo(-1, 5)
   })
 })
-

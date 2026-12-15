@@ -24,6 +24,7 @@ import {
   markFinaleCompleted,
   markFinaleStarted,
   saveArchiveSequence,
+  unlockWorldForReplay,
   type ArchiveSequenceState,
 } from './game/worlds/archive-sequence'
 
@@ -287,7 +288,7 @@ async function boot(): Promise<void> {
     try { activeAnubisSource?.stop() } catch { /* already stopped */ }
     activeAnubisSource = undefined
     if (!worlds.resetProgress()) return false
-    archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false }
+    archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] }
     saveSequence()
     archiveSave = { collected: [], landUnlocked: false }
     saveArchiveData([], false)
@@ -438,7 +439,7 @@ async function boot(): Promise<void> {
         clues: next.clues,
         judgmentPassed: next.judgmentPassed,
         missionComplete: next.missionComplete,
-        economyUnlocked: Boolean(landState.economyUnlocked || next.missionComplete || next.collected.includes(LAND_EVIDENCE_ID)),
+        economyUnlocked: Boolean(next.missionComplete || next.collected.includes(LAND_EVIDENCE_ID)),
         playerPose: next.playerPose,
       }
       persistLandState()
@@ -460,6 +461,11 @@ async function boot(): Promise<void> {
       } else if (category === 'kingdom') {
         kingdomProgress = { ...kingdomProgress, state: { ...kingdomProgress.state, unfinishedRecordCollected: false } }
         try { saveKingdomProgress(localStorage, kingdomProgress) } catch { /* blocked storage must not interrupt gameplay */ }
+      }
+      if (category !== 'archive') {
+        archiveSequence = unlockWorldForReplay(archiveSequence, category)
+        saveSequence()
+        syncArchiveSequence()
       }
     },
     onArchiveRecordRestored: () => {
