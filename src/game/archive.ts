@@ -1118,8 +1118,6 @@ export class ArchiveScene {
     next.reset().fadeIn(0.16).play()
   }
 
-  private applyLandGatewayVisualProgress(progress: number): void {
-
   private applyColouredGatewayVisualProgress(progress: number, visual: GatewayVisualParts): void {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
@@ -1146,8 +1144,7 @@ export class ArchiveScene {
       const accentPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
       visual.primaryAccent.emissiveIntensity = 0.04 + accentPower * 1.45 + surge * 1.1 + idlePulse * 0.85
     }
-  }
-
+  }  private applyLandGatewayVisualProgress(progress: number): void {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
     const surge = Math.sin(p * Math.PI) * 0.95
@@ -3251,8 +3248,6 @@ export class ArchiveScene {
     }
   }
 
-  private makeGatewayAccentGlyph(
-
   private buildMatchingGateway(
     gate: THREE.Group,
     label: 'الاقتصاد' | 'المملكة',
@@ -3366,8 +3361,7 @@ export class ArchiveScene {
       rightDoor,
       visual: { portalGroup, portalMaterial, motesMaterial, portalLight, goldAccent, primaryAccent },
     }
-  }
-
+  }  private makeGatewayAccentGlyph(
     kind: GlyphKind,
     goldMat: THREE.Material,
     accentMat: THREE.Material,
