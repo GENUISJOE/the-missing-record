@@ -9,10 +9,12 @@ import {
   getAccessibleArchiveGates,
   getArchiveGates,
   getEligibleFinalObject,
+  loadArchiveSequence,
   markFinaleCompleted,
   markFinaleStarted,
   normalizeArchiveSequence,
   normalizeDeposits,
+  saveArchiveSequence,
   unlockWorldForReplay,
 } from '../src/game/worlds/archive-sequence'
 
@@ -89,6 +91,46 @@ describe('Archive sequence recovery and legacy migration', () => {
     expect(first.replayUnlocked).toEqual(['kingdom'])
     const second = appendFinalObjectDeposit(first, KINGDOM_FINAL_OBJECT_ID)!
     expect(second.replayUnlocked).toEqual([])
+  })
+
+  it('opens only explicitly replay-unlocked gates after all final objects and the finale are complete', () => {
+    const deposited = appendFinalObjectDeposit(
+      appendFinalObjectDeposit(
+        appendFinalObjectDeposit(EMPTY_ARCHIVE_SEQUENCE, ECONOMY_FINAL_OBJECT_ID)!,
+        KINGDOM_FINAL_OBJECT_ID,
+      )!,
+      LAND_FINAL_OBJECT_ID,
+    )!
+    const complete = markFinaleCompleted(markFinaleStarted(deposited)!)!
+
+    const economyReplay = unlockWorldForReplay(complete, 'economy')
+    expect(getArchiveGates(economyReplay, false)).toEqual({ economy: true, kingdom: false, land: false })
+    expect(getAccessibleArchiveGates(economyReplay, false)).toEqual({ economy: true, kingdom: false, land: false })
+
+    const kingdomReplay = unlockWorldForReplay(complete, 'kingdom')
+    expect(getArchiveGates(kingdomReplay, false)).toEqual({ economy: false, kingdom: true, land: false })
+    const landReplay = unlockWorldForReplay(complete, 'land')
+    expect(getAccessibleArchiveGates(landReplay, false)).toEqual({ economy: false, kingdom: false, land: true })
+    expect(getArchiveGates(complete, true)).toEqual({ economy: false, kingdom: false, land: false })
+
+    const bothReplay = unlockWorldForReplay(economyReplay, 'kingdom')
+    expect(getArchiveGates(bothReplay, false)).toEqual({ economy: true, kingdom: true, land: false })
+    expect(getAccessibleArchiveGates(bothReplay, false)).toEqual({ economy: true, kingdom: true, land: false })
+    expect(bothReplay.deposited).toEqual(FINAL_OBJECTS.map(object => object.id))
+    expect(bothReplay.finaleCompleted).toBe(true)
+  })
+
+  it('preserves replay unlocks through Archive sequence saving and reloading', () => {
+    const storage = new Map<string, string>()
+    const adapter = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+    }
+    const state = unlockWorldForReplay(unlockWorldForReplay(EMPTY_ARCHIVE_SEQUENCE, 'economy'), 'land')
+    saveArchiveSequence(adapter, state)
+    const restored = loadArchiveSequence(adapter)
+    expect(restored).toEqual(state)
+    expect(getAccessibleArchiveGates(restored, false)).toEqual({ economy: true, kingdom: false, land: true })
   })
 
 })

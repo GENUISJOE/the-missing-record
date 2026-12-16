@@ -88,9 +88,9 @@ export function getArchiveGates(state: ArchiveSequenceState, archiveEvidenceComp
   const deposits = normalizeDeposits(state.deposited)
   const allFinalObjectsDeposited = deposits.length === FINAL_OBJECTS.length
   return {
-    economy: !allFinalObjectsDeposited && (state.replayUnlocked.includes('economy') || (archiveEvidenceComplete && !deposits.includes(ECONOMY_FINAL_OBJECT_ID))),
-    kingdom: !allFinalObjectsDeposited && (state.replayUnlocked.includes('kingdom') || (deposits.includes(ECONOMY_FINAL_OBJECT_ID) && !deposits.includes(KINGDOM_FINAL_OBJECT_ID))),
-    land: !allFinalObjectsDeposited && (state.replayUnlocked.includes('land') || (deposits.includes(KINGDOM_FINAL_OBJECT_ID) && !deposits.includes(LAND_FINAL_OBJECT_ID))),
+    economy: state.replayUnlocked.includes('economy') || (!allFinalObjectsDeposited && archiveEvidenceComplete && !deposits.includes(ECONOMY_FINAL_OBJECT_ID)),
+    kingdom: state.replayUnlocked.includes('kingdom') || (!allFinalObjectsDeposited && deposits.includes(ECONOMY_FINAL_OBJECT_ID) && !deposits.includes(KINGDOM_FINAL_OBJECT_ID)),
+    land: state.replayUnlocked.includes('land') || (!allFinalObjectsDeposited && deposits.includes(KINGDOM_FINAL_OBJECT_ID) && !deposits.includes(LAND_FINAL_OBJECT_ID)),
   }
 }
 
@@ -102,9 +102,9 @@ export function getAccessibleArchiveGates(state: ArchiveSequenceState, archiveEv
   const deposits = normalizeDeposits(state.deposited)
   const allFinalObjectsDeposited = deposits.length === FINAL_OBJECTS.length
   return {
-    economy: !allFinalObjectsDeposited && (state.replayUnlocked.includes('economy') || archiveEvidenceComplete),
-    kingdom: !allFinalObjectsDeposited && (state.replayUnlocked.includes('kingdom') || deposits.includes(ECONOMY_FINAL_OBJECT_ID)),
-    land: !allFinalObjectsDeposited && (state.replayUnlocked.includes('land') || deposits.includes(KINGDOM_FINAL_OBJECT_ID)),
+    economy: state.replayUnlocked.includes('economy') || (!allFinalObjectsDeposited && archiveEvidenceComplete),
+    kingdom: state.replayUnlocked.includes('kingdom') || (!allFinalObjectsDeposited && deposits.includes(ECONOMY_FINAL_OBJECT_ID)),
+    land: state.replayUnlocked.includes('land') || (!allFinalObjectsDeposited && deposits.includes(KINGDOM_FINAL_OBJECT_ID)),
   }
 }
 
