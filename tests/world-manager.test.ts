@@ -10,7 +10,18 @@ import { ECONOMY_EVIDENCE, type EconomyActivityState } from '../src/game/worlds/
 import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from '../src/game/worlds/economy-types'
 import { KINGDOM_EVIDENCE, KINGDOM_PALETTE_EVIDENCE } from '../src/game/worlds/kingdom'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressState } from '../src/game/worlds/kingdom-types'
-import { WorldManager } from '../src/game/worlds/world-manager'
+import {
+  EMPTY_ARCHIVE_SEQUENCE,
+  FINAL_OBJECTS,
+  appendFinalObjectDeposit,
+  getAccessibleArchiveGates,
+  loadArchiveSequence,
+  markFinaleCompleted,
+  markFinaleStarted,
+  saveArchiveSequence,
+  unlockWorldForReplay,
+} from '../src/game/worlds/archive-sequence'
+import { WorldManager, type DiscoveryCategory } from '../src/game/worlds/world-manager'
 
 function createFixture(options: {
   detachThrows?: boolean
@@ -24,6 +35,7 @@ function createFixture(options: {
   initialKingdomMissions?: KingdomMissionId[]
   initialKingdomState?: Partial<KingdomProgressState>
   canReplayWorld?: (world: 'economy' | 'kingdom' | 'land') => boolean
+  onCategoryDiscoveriesCleared?: (category: DiscoveryCategory) => void
 } = {}) {
   vi.useFakeTimers()
   vi.stubGlobal('window', { setTimeout: globalThis.setTimeout })
@@ -104,6 +116,7 @@ function createFixture(options: {
     initialKingdomMissions: options.initialKingdomMissions,
     initialKingdomState: options.initialKingdomState,
     canReplayWorld: options.canReplayWorld,
+    onCategoryDiscoveriesCleared: options.onCategoryDiscoveriesCleared,
   })
   return { manager, controller, renderer, archive, archiveStep, archiveAnimationUpdate, input, pressed, phases, get inputLocked() { return inputLocked } }
 }
@@ -589,5 +602,52 @@ describe('WorldManager transition lifecycle', () => {
     await enterLand(fixture)
     expect(fixture.manager.getHudState()).toMatchObject({ world: 'land', progress: 0, total: 1, collected: [] })
     expect(fixture.archive.collectedIds).toEqual(EVIDENCE.map(item => item.id))
+  })
+
+  it('persists post-finale notebook replay resets through WorldManager into only the matching Archive gates', () => {
+    const storage = new Map<string, string>()
+    const adapter = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+    }
+    let sequence = FINAL_OBJECTS.reduce(
+      (state, object) => appendFinalObjectDeposit(state, object.id)!,
+      EMPTY_ARCHIVE_SEQUENCE,
+    )
+    sequence = markFinaleCompleted(markFinaleStarted(sequence)!)!
+    let fixture: ReturnType<typeof createFixture>
+    const syncReplayGate = () => {
+      const gates = getAccessibleArchiveGates(sequence, false)
+      fixture.archive.setEconomyGatewayUnlocked(gates.economy)
+      fixture.archive.setKingdomGatewayUnlocked(gates.kingdom)
+      fixture.archive.setLandGatewayUnlocked(gates.land)
+    }
+    fixture = createFixture({
+      onCategoryDiscoveriesCleared: category => {
+        if (category === 'archive') return
+        sequence = unlockWorldForReplay(sequence, category)
+        saveArchiveSequence(adapter, sequence)
+        syncReplayGate()
+      },
+    })
+
+    syncReplayGate()
+    expect(fixture.manager.clearCategoryDiscoveries('economy')).toBe(true)
+    expect(fixture.archive).toMatchObject({ economyGatewayIsOpen: true, kingdomGatewayIsOpen: false, landGatewayIsOpen: false })
+    const afterEconomyReload = loadArchiveSequence(adapter)
+    expect(afterEconomyReload.replayUnlocked).toEqual(['economy'])
+    expect(afterEconomyReload.deposited).toEqual(FINAL_OBJECTS.map(object => object.id))
+    expect(afterEconomyReload.finaleCompleted).toBe(true)
+
+    expect(fixture.manager.clearCategoryDiscoveries('kingdom')).toBe(true)
+    expect(fixture.archive).toMatchObject({ economyGatewayIsOpen: true, kingdomGatewayIsOpen: true, landGatewayIsOpen: false })
+    expect(loadArchiveSequence(adapter).replayUnlocked).toEqual(['economy', 'kingdom'])
+
+    expect(fixture.manager.clearCategoryDiscoveries('land')).toBe(true)
+    expect(fixture.archive).toMatchObject({ economyGatewayIsOpen: true, kingdomGatewayIsOpen: true, landGatewayIsOpen: true })
+    const afterLandReload = loadArchiveSequence(adapter)
+    expect(afterLandReload.replayUnlocked).toEqual(['economy', 'kingdom', 'land'])
+    expect(afterLandReload.deposited).toEqual(FINAL_OBJECTS.map(object => object.id))
+    expect(afterLandReload.finaleCompleted).toBe(true)
   })
 })
