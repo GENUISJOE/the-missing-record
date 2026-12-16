@@ -273,25 +273,53 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.getHudState().objective).toBe('اتجه إلى بوابة الأرض.')
   })
 
+  it('shows all three dormant portal surfaces through the north wall while locked', () => {
+    const { scene, player, walkSteps } = createTestScene()
+    scene.scene.updateMatrixWorld(true)
+    scene.step(1 / 60)
+
+    const portals = [
+      { name: 'الاقتصاد gateway portal', x: -15.3 },
+      { name: 'المملكة gateway portal', x: 0 },
+      { name: 'LAND gateway portal', x: 15.3 },
+    ]
+    const room = scene.scene.getObjectByName('Monumental sandstone archive chamber')!
+    for (const portal of portals) {
+      const group = scene.scene.getObjectByName(portal.name) as THREE.Group
+      const surface = scene.scene.getObjectByName(`${portal.name} surface`) as THREE.Mesh
+      const material = surface.material as THREE.ShaderMaterial
+      expect(group.visible).toBe(true)
+      expect(surface.visible).toBe(true)
+      expect(material.uniforms.uActivation.value).toBeGreaterThan(0)
+
+      const ray = new THREE.Raycaster(new THREE.Vector3(portal.x, 2.5, -12), new THREE.Vector3(0, 0, -1))
+      expect(ray.intersectObject(room, true)).toHaveLength(0)
+
+      player.position.set(portal.x, 0, -11.5)
+      walkSteps(0, 1, 60)
+      expect(player.position.z).toBe(-12.6)
+    }
+  })
+
   it('carves a genuine opening behind the LAND gate, activates the portal, and transitions only when walking through the open doorway', () => {
     const { scene, player, walkSteps, press } = createTestScene([], { initialLandUnlocked: true })
     scene.scene.updateMatrixWorld(true)
 
-    // Portal starts hidden while sealed (< 3/3); north wall is open ONLY inside LAND doorway [13.6, 17.0]
+    // Portal surfaces are visible immediately; the unlocked LAND portal starts with subdued activation.
     const portal = scene.scene.getObjectByName('LAND gateway portal') as THREE.Group
     const portalSurface = scene.scene.getObjectByName('LAND gateway portal surface') as THREE.Mesh
     const portalMat = portalSurface.material as THREE.ShaderMaterial
     expect(portal).toBeDefined()
-    expect(portal.visible).toBe(false)
-    expect(portalMat.uniforms.uActivation.value).toBe(0)
+    expect(portal.visible).toBe(true)
+    expect(portalMat.uniforms.uActivation.value).toBeGreaterThan(0)
 
     const room = scene.scene.getObjectByName('Monumental sandstone archive chamber')!
     const economyRay = new THREE.Raycaster(new THREE.Vector3(-15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     const kingdomRay = new THREE.Raycaster(new THREE.Vector3(0, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     const doorwayRay = new THREE.Raycaster(new THREE.Vector3(15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     expect(doorwayRay.intersectObject(room, true)).toHaveLength(0)
-    expect(economyRay.intersectObject(room, true).length).toBeGreaterThan(0)
-    expect(kingdomRay.intersectObject(room, true).length).toBeGreaterThan(0)
+    expect(economyRay.intersectObject(room, true)).toHaveLength(0)
+    expect(kingdomRay.intersectObject(room, true)).toHaveLength(0)
 
     // At 2/3, gate remains sealed and pressing E near LAND does not enter LAND or allow passing -12.6
     for (const record of EVIDENCE.slice(0, 2)) scene.collectEvidence(record.id)
@@ -327,7 +355,7 @@ describe('ArchiveScene solid environment collisions', () => {
     player.position.set(15.3, 0, -10.9)
     expect(scene.consumeWorldInteraction()).toBeUndefined()
 
-    // Economy & Kingdom gates and the rest of the north wall remain impassable even while LAND is open
+    // Locked Economy and Kingdom gates, plus the rest of the north wall, remain impassable even while LAND is open.
     for (const testX of [-15.3, 0, -19.5]) {
       player.position.set(testX, 0, -11.5)
       walkSteps(0, 1, 60)
