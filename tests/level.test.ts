@@ -277,21 +277,29 @@ describe('ArchiveScene solid environment collisions', () => {
     const { scene, player, walkSteps, press } = createTestScene([], { initialLandUnlocked: true })
     scene.scene.updateMatrixWorld(true)
 
-    // Portal starts hidden while sealed (< 3/3); north wall is open ONLY inside LAND doorway [13.6, 17.0]
+    // All three portals remain visible inside carved north-wall openings (subdued when sealed, bright when unlocked).
     const portal = scene.scene.getObjectByName('LAND gateway portal') as THREE.Group
+    const economyPortal = scene.scene.getObjectByName('الاقتصاد gateway portal') as THREE.Group
+    const kingdomPortal = scene.scene.getObjectByName('المملكة gateway portal') as THREE.Group
     const portalSurface = scene.scene.getObjectByName('LAND gateway portal surface') as THREE.Mesh
     const portalMat = portalSurface.material as THREE.ShaderMaterial
     expect(portal).toBeDefined()
-    expect(portal.visible).toBe(false)
+    expect(economyPortal).toBeDefined()
+    expect(kingdomPortal).toBeDefined()
+    expect(portal.visible).toBe(true)
+    expect(economyPortal.visible).toBe(true)
+    expect(kingdomPortal.visible).toBe(true)
     expect(portalMat.uniforms.uActivation.value).toBe(0)
 
     const room = scene.scene.getObjectByName('Monumental sandstone archive chamber')!
     const economyRay = new THREE.Raycaster(new THREE.Vector3(-15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     const kingdomRay = new THREE.Raycaster(new THREE.Vector3(0, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     const doorwayRay = new THREE.Raycaster(new THREE.Vector3(15.3, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
+    const pierRay = new THREE.Raycaster(new THREE.Vector3(7.65, 2.5, -12.0), new THREE.Vector3(0, 0, -1))
     expect(doorwayRay.intersectObject(room, true)).toHaveLength(0)
-    expect(economyRay.intersectObject(room, true).length).toBeGreaterThan(0)
-    expect(kingdomRay.intersectObject(room, true).length).toBeGreaterThan(0)
+    expect(economyRay.intersectObject(room, true)).toHaveLength(0)
+    expect(kingdomRay.intersectObject(room, true)).toHaveLength(0)
+    expect(pierRay.intersectObject(room, true).length).toBeGreaterThan(0)
 
     // At 2/3, gate remains sealed and pressing E near LAND does not enter LAND or allow passing -12.6
     for (const record of EVIDENCE.slice(0, 2)) scene.collectEvidence(record.id)
@@ -372,6 +380,26 @@ describe('ArchiveScene solid environment collisions', () => {
     player.position.set(0, 0, -12.5)
     walkSteps(0, 1, 35)
     expect(scene.consumeWorldInteraction()).toEqual({ type: 'enter-world', worldId: 'kingdom' })
+  })
+
+  it('tracks Archive Hub nextTarget across initial clues, mechanism deposit, and unlocked world gateways', () => {
+    const { scene } = createTestScene([], { initialLandUnlocked: true })
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'evidence', label: 'السجل الناقص' })
+
+    scene.collectEvidence('record-fragment')
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'evidence', label: 'صلاية نعرمر' })
+
+    scene.collectEvidence('stone-palette-fragment')
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'evidence', label: 'جدار الخرطوش' })
+
+    scene.collectEvidence('missing-cartouche')
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة الأرض' })
+
+    scene.setEconomyGatewayUnlocked(true)
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة الاقتصاد' })
+
+    scene.setAvailableDeposit('economy-missing-register')
+    expect(scene.getMapState().nextTarget).toMatchObject({ kind: 'mechanism', label: 'أودِع القرينة بالآلية' })
   })
 
   it('leaves interaction available to the existing statue-inspection path', () => {
@@ -852,14 +880,19 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(headPivot.rotation.x).toBeGreaterThan(0.15) // looking down toward player
     expect(jawPivot.rotation.x).toBeGreaterThan(0.02)
 
-    // Step through full 5.6s speech without cutoff -> arm raise -> snap (t ~ 9.4s)
-    for (let i = 0; i < 122; i += 1) scene.step(0.05) // t = 9.45s
+    // Step through full 5.6s speech -> smooth pre-snap switch to 3rd-person (t = 8.4s)
+    for (let i = 0; i < 101; i += 1) scene.step(0.05) // t = 8.40s
+    expect(scene.controller.cameraMode).toBe('third')
+    expect(scene.playerVisual.visible).toBe(true)
+
+    // Arm raise -> finger snap (t ~ 9.45s)
+    for (let i = 0; i < 21; i += 1) scene.step(0.05) // t = 9.45s
     expect(events).toEqual(['speech', 'snap'])
     expect(subtitles[subtitles.length - 1]).toBeNull()
     const rightShoulder = scene.scene.getObjectByName('Anubis right shoulder') as THREE.Group
     expect(rightShoulder.rotation.x).toBeLessThan(-1.2) // arm raised forward toward player
 
-    // Step through POV vanish, Anubis disappearance, and black fade -> complete
+    // Step through 3rd-person explorer dust disintegration, Anubis disappearance, and black fade -> complete
     for (let i = 0; i < 102; i += 1) scene.step(0.05) // t = 14.55s
     expect(anubis.visible).toBe(false)
     expect(events).toEqual(['speech', 'snap', 'complete'])
@@ -873,6 +906,74 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.archiveSequenceState).toEqual({ deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] })
     expect(scene.camera.fov).toBe(54)
     expect(scene.collectedIds).toHaveLength(0)
+  })
+
+  it('routes Anubis finale audio through stone-chamber reverb/delay and schedules stoppable hall tremor', async () => {
+    const connectedConvolver = { buffer: null as unknown, connect: () => {} }
+    const connectedDelay = { delayTime: { value: 0 }, connect: () => {} }
+    let convolverCreated = 0
+    let delayCreated = 0
+    let oscStarted = 0
+
+    class MockGain {
+      gain = { value: 1, setValueAtTime: () => {}, setTargetAtTime: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, cancelScheduledValues: () => {} }
+      connect(dest: unknown) { return dest }
+    }
+    class MockFilter {
+      type = 'lowpass'
+      frequency = { value: 1000, setTargetAtTime: () => {} }
+      Q = { value: 1, setTargetAtTime: () => {} }
+      connect(dest: unknown) { return dest }
+    }
+    class MockAudioContext {
+      state = 'running'
+      sampleRate = 44100
+      currentTime = 0
+      destination = {}
+      createGain() { return new MockGain() }
+      createBiquadFilter() { return new MockFilter() }
+      createBuffer(_ch: number, len: number) {
+        return { getChannelData: () => new Float32Array(len) }
+      }
+      createBufferSource() {
+        return { buffer: null, loop: false, connect: (d: unknown) => d, start: () => {}, stop: () => {} }
+      }
+      createConvolver() {
+        convolverCreated += 1
+        return connectedConvolver
+      }
+      createDelay() {
+        delayCreated += 1
+        return connectedDelay
+      }
+      createOscillator() {
+        return {
+          type: 'sine',
+          frequency: { value: 40, setValueAtTime: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+          detune: { value: 0 },
+          connect: (d: unknown) => d,
+          start: () => { oscStarted += 1 },
+          stop: () => {},
+        }
+      }
+    }
+
+    const prevCtx = (globalThis as { AudioContext?: unknown }).AudioContext
+    ;(globalThis as { AudioContext: unknown }).AudioContext = MockAudioContext
+    try {
+      const { Audio } = await import('../src/engine/audio')
+      const audio = new Audio()
+      const fakeBuffer = { getChannelData: () => new Float32Array(1024), sampleRate: 44100 } as unknown as AudioBuffer
+      audio.playBuffer(fakeBuffer, 'sfx', false, { chamberEcho: true })
+      expect(convolverCreated).toBe(1)
+      expect(delayCreated).toBe(1)
+      expect(connectedConvolver.buffer).toBeTruthy()
+      audio.playStoneTremor(12)
+      expect(oscStarted).toBeGreaterThanOrEqual(2)
+      audio.stopStoneTremor()
+    } finally {
+      ;(globalThis as { AudioContext?: unknown }).AudioContext = prevCtx
+    }
   })
 })
 

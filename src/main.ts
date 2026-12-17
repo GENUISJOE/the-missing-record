@@ -174,6 +174,9 @@ async function boot(): Promise<void> {
     const activeWorld = worlds.activeWorldId
     const collectedNow = worlds.collectEvidence(record.id)
     if (collectedNow) {
+      if ((record.id as string) === 'economy-missing-register') {
+        void worlds.request({ type: 'economy-activity', activityId: 'hidden-chamber' })
+      }
       if (activeWorld === 'archive') {
         saveArchiveData(scene.collectedIds, false)
         syncArchiveSequence()
@@ -192,8 +195,25 @@ async function boot(): Promise<void> {
     } else {
       audio?.play('ui')
     }
-    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
+      ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
+    if (collectedNow && (record.id as string) === 'land-seal-fragment') {
+      pendingFollowupHandover = () => {
+        input.unlockPointer()
+        worlds?.setInputLocked(true)
+        audio?.play('win')
+        ui?.showHandoverModal({
+          kicker: 'حقل القصب (يارو) · إتمام البحث',
+          title: 'تسليم البردية المفقودة',
+          badge: 'توثيق القرينة النهائية',
+          pill: 'بوابة العودة مفتوحة للعبور',
+          description: 'تثبتت البردية المفقودة أمام شواهد حقل القصب وقاعة الحساب، وأُعيدت أمانتها إليك كاملة لتحملها خارج عالم الأرض.',
+          nextStep: 'اسلك طريق العودة المباشر جنوبًا، ثم اعبر بوابة العودة إلى قاعة الأرشيف وأودع البردية في الآلية المركزية.',
+        })
+      }
+    }
   }
+
+  let pendingFollowupHandover: (() => void) | undefined
 
   const openStatueInfo = (statue: StatueInfo) => {
     if (!ui || !scene) return
@@ -228,6 +248,12 @@ async function boot(): Promise<void> {
     ui?.closeExpandedMap()
     worlds?.setJudgmentFocus(null)
     worlds?.setJudgmentScaleMood('idle')
+    if (pendingFollowupHandover) {
+      const followup = pendingFollowupHandover
+      pendingFollowupHandover = undefined
+      followup()
+      return
+    }
     if (worlds) worlds.setInputLocked(false)
     else scene?.setInputLocked(false)
   }
@@ -287,6 +313,7 @@ async function boot(): Promise<void> {
     if (!scene || !ui || !worlds) return false
     try { activeAnubisSource?.stop() } catch { /* already stopped */ }
     activeAnubisSource = undefined
+    audio?.stopStoneTremor()
     if (!worlds.resetProgress()) return false
     archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] }
     saveSequence()
@@ -508,16 +535,18 @@ async function boot(): Promise<void> {
           if (started) { archiveSequence = started; saveSequence(); syncArchiveSequence() }
           input.unlockPointer()
           ui?.setFinaleMode(true)
+          audio?.playStoneTremor(12.2)
           scene?.startAnubisFinale(() => {
             // The recovered production WAV is the only speech source; never substitute English.
             const loadPromise = preloadedBuffer ?? audio?.load(ANUBIS_AUDIO_URL)
             void loadPromise?.then(buffer => {
               scene?.setAnubisSpeechEnvelope(computeAudioEnvelope(buffer))
-              activeAnubisSource = audio?.playBuffer(buffer, 'sfx')
+              activeAnubisSource = audio?.playBuffer(buffer, 'sfx', false, { chamberEcho: true })
             }).catch(() => {
               console.warn(`Missing Arabic Anubis recording for line ${ANUBIS_LINE}: ${ANUBIS_AUDIO_URL}`)
             })
           }, () => {
+            audio?.stopStoneTremor()
             const completed = markFinaleCompleted(archiveSequence)
             if (completed) { archiveSequence = completed; saveSequence(); syncArchiveSequence() }
             ui?.showGameOver()
@@ -550,17 +579,49 @@ async function boot(): Promise<void> {
     } else if (interaction.type === 'economy-briefing') {
       ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
     } else if (interaction.type === 'kingdom-dialogue') {
-      input.unlockPointer()
-      worlds?.setInputLocked(true)
-      ui?.showKingdomDialogue(interaction.missionId, interaction.speaker, interaction.stage)
+      if (interaction.stage === 'progress') {
+        audio?.play('pickup')
+        ui?.showRestorationBanner(interaction.statusText ?? 'أُنجزت خطوة من المهمة — تابع الهدف الظاهر أعلى الشاشة.')
+      } else if (interaction.statusText === 'royal-handover') {
+        input.unlockPointer()
+        worlds?.setInputLocked(true)
+        audio?.play('win')
+        ui?.showHandoverModal({
+          kicker: 'القصر الملكي · الفرعون',
+          title: 'تحقق الفرعون من قطعة صلاية نعرمر',
+          badge: 'تسليم ملكي موثق',
+          pill: 'بوابة العودة مفتوحة للعبور',
+          description: 'تفحّص الفرعون القطعة المنحوتة من صلاية نعرمر، وتحقّق من نقوشها الملكية، ثم أعادها إليك لتكتمل بها الصلاية غير المكتملة في قاعة الأرشيف.',
+          nextStep: 'اتجه إلى بوابة العودة شمالًا واعبرها نحو قاعة الأرشيف، ثم أودع القطعة في الآلية المركزية.',
+        })
+      } else {
+        input.unlockPointer()
+        worlds?.setInputLocked(true)
+        ui?.showKingdomDialogue(interaction.missionId, interaction.speaker, interaction.stage)
+      }
     } else if (interaction.type === 'enter-world' || interaction.type === 'return-to-archive' || interaction.type === 'economy-activity') {
       if (interaction.type === 'economy-activity') {
+        if (interaction.activityId === 'scribe-confirm') {
+          void worlds?.request(interaction).then(() => {
+            input.unlockPointer()
+            worlds?.setInputLocked(true)
+            audio?.play('win')
+            ui?.showHandoverModal({
+              kicker: 'مقر الكاتب · القرية',
+              title: 'اعتماد وتسليم سجل الزراعة المفقود',
+              badge: 'تسليم الكاتب',
+              pill: 'افتُتحت بوابة العودة إلى الأرشيف',
+              description: 'عاين الكاتب سجل الزراعة المفقود وقارنه بأختام المخزن، ثم اعتمد صحته وسلّمه إليك رسميًا لتحمله إلى قاعة الأرشيف.',
+              nextStep: 'توجّه نحو بوابة العودة واعبرها إلى قاعة الأرشيف، ثم أودع سجل الزراعة في الآلية المركزية لفتح بوابة المملكة.',
+            })
+          })
+          return
+        }
         const messages: Partial<Record<typeof interaction.activityId, string>> = {
           'market-trade': 'تم وزن الحبوب وتبادل السمك وتسجيل نتيجة السوق.',
           'state-role': 'يوضح سجل الإدارة دور الدولة في تنظيم الري والإنتاج والنقل والتبادل.',
           'record-comparison': 'قورنت دفاتر السوق والدولة وحدد فرق الكمية المرتبط بالنقل.',
           'hidden-chamber': 'فُتحت الحجرة الخفية واكتُشف طريق سجل الزراعة المفقود.',
-          'scribe-confirm': 'أكّد الكاتب استعادة سجل الزراعة؛ افتُتحت بوابة العودة إلى الأرشيف.',
         }
         const message = messages[interaction.activityId]
         if (message) ui?.showRestorationBanner(message)

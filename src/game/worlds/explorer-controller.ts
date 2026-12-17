@@ -16,11 +16,16 @@ export class ExplorerController {
   private readonly tempMove = new THREE.Vector3()
   private readonly tempTarget = new THREE.Vector3()
   private readonly tempCamera = new THREE.Vector3()
+  private readonly tempWorldPos = new THREE.Vector3()
   private yaw = Math.PI
   private pitch = -0.06
   private verticalVelocity = 0
   private grounded = true
   private inputLocked = false
+  private mountedMode = false
+  private lookLimits: { minYaw: number; maxYaw: number; minPitch: number; maxPitch: number } | null = null
+  private readonly cameraShake = new THREE.Vector3()
+  private cameraRoll = 0
   private cameraMode_: CameraMode = 'first'
   private scriptedCamera: {
     pos: THREE.Vector3
@@ -51,11 +56,20 @@ export class ExplorerController {
   get cameraModeLabel(): string { return this.cameraMode_ === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث' }
   get playerYaw(): number { return this.yaw }
   setYaw(yaw: number): void { this.yaw = yaw; this.player.rotation.y = yaw - EXPLORER_LOCAL_FORWARD_OFFSET }
+  setPitch(pitch: number): void { this.pitch = THREE.MathUtils.clamp(pitch, -0.78, 0.78) }
   get groundedState(): boolean { return this.grounded }
   get moving(): boolean { return Boolean(this.player.userData.moving) }
   get sprinting(): boolean { return Boolean(this.player.userData.sprinting) }
 
   setInputLocked(locked: boolean): void { this.inputLocked = locked }
+  setMountedMode(mounted: boolean): void { this.mountedMode = mounted }
+  setLookOnlyMode(limits: { minYaw: number; maxYaw: number; minPitch: number; maxPitch: number } | null): void {
+    this.lookLimits = limits
+  }
+  setCameraTremor(x: number, y: number, z: number, roll = 0): void {
+    this.cameraShake.set(x, y, z)
+    this.cameraRoll = roll
+  }
 
   setScriptedCamera(
     pos: THREE.Vector3,
@@ -83,6 +97,9 @@ export class ExplorerController {
   clearScriptedCamera(): void {
     this.scriptedCamera = null
     this.hasScriptedLook = false
+    this.lookLimits = null
+    this.cameraShake.set(0, 0, 0)
+    this.cameraRoll = 0
     if (this.camera.fov !== 54) {
       this.camera.fov = 54
       this.camera.updateProjectionMatrix()
@@ -101,9 +118,10 @@ export class ExplorerController {
     return this.cameraMode_
   }
 
-  setPose(position: THREE.Vector3, yaw: number): void {
+  setPose(position: THREE.Vector3, yaw: number, pitch = -0.06): void {
     this.player.position.copy(position)
     this.yaw = yaw
+    this.pitch = THREE.MathUtils.clamp(pitch, -0.78, 0.78)
     this.player.rotation.y = yaw - EXPLORER_LOCAL_FORWARD_OFFSET
     this.verticalVelocity = 0
     this.grounded = true
@@ -126,7 +144,12 @@ export class ExplorerController {
     if (!this.inputLocked) {
       this.yaw -= look.x
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y, -0.78, 0.68)
-      this.movePlayer(dt, context, onAudioEvent)
+      if (!this.mountedMode) {
+        this.movePlayer(dt, context, onAudioEvent)
+      }
+    } else if (this.lookLimits) {
+      this.yaw = THREE.MathUtils.clamp(this.yaw - look.x * 0.65, this.lookLimits.minYaw, this.lookLimits.maxYaw)
+      this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * 0.65, this.lookLimits.minPitch, this.lookLimits.maxPitch)
     }
     this.updateCamera(dt, context)
   }
@@ -206,25 +229,34 @@ export class ExplorerController {
     }
 
     const bounds: CameraBounds = context.cameraBounds
+    const anchor = this.mountedMode
+      ? this.player.getWorldPosition(this.tempWorldPos)
+      : this.player.position
     const forward = this.tempForward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
     if (this.cameraMode_ === 'first') {
-      this.tempCamera.set(this.player.position.x, this.player.position.y + 1.58, this.player.position.z)
+      this.tempCamera.set(
+        anchor.x + this.cameraShake.x,
+        anchor.y + 1.58 + this.cameraShake.y,
+        anchor.z + this.cameraShake.z,
+      )
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.0001, dt))
       this.tempTarget.copy(this.camera.position).addScaledVector(forward, 7)
     } else {
-      this.tempTarget.set(this.player.position.x, this.player.position.y + 1.28, this.player.position.z)
+      this.tempTarget.set(anchor.x, anchor.y + 1.28, anchor.z)
       this.tempTarget.addScaledVector(forward, 1.1)
-      const armX = -Math.sin(this.yaw) * 3.8
-      const armZ = -Math.cos(this.yaw) * 3.8
-      const t = computeCameraArmFraction(this.player.position.x, this.player.position.z, armX, armZ, context.colliders, 0.22, bounds, this.player.position.y)
-      const outdoorMinY = this.player.position.y >= -0.35 ? 0.55 : (bounds.minY ?? -8)
+      const armDistance = this.mountedMode ? 4.4 : 3.8
+      const armX = -Math.sin(this.yaw) * armDistance
+      const armZ = -Math.cos(this.yaw) * armDistance
+      const t = computeCameraArmFraction(anchor.x, anchor.z, armX, armZ, context.colliders, 0.22, bounds, anchor.y)
+      const outdoorMinY = anchor.y >= -0.35 ? 0.55 : (bounds.minY ?? -8)
       this.tempCamera.set(
-        this.player.position.x + armX * t,
-        THREE.MathUtils.clamp(this.player.position.y + 1.78 + (1 - t) * 0.22, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0),
-        this.player.position.z + armZ * t,
+        anchor.x + armX * t + this.cameraShake.x,
+        THREE.MathUtils.clamp(anchor.y + 1.78 + (1 - t) * 0.22, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0) + this.cameraShake.y,
+        anchor.z + armZ * t + this.cameraShake.z,
       )
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.001, dt))
     }
     this.camera.lookAt(this.tempTarget)
+    if (this.cameraRoll) this.camera.rotateZ(this.cameraRoll)
   }
 }

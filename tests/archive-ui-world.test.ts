@@ -495,6 +495,74 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.archive-shell')!.classList.contains('is-live')).toBe(false)
     expect(root.querySelector('.archive-intro')!.classList.contains('is-active')).toBe(true)
   })
+
+  it('renders the pulsing nextTarget map beacon with edge classes and opens the handover confirmation modal', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+
+    ui.syncWorld({
+      world: 'economy',
+      identity: 'الاقتصاد / ECONOMY',
+      objective: 'سلّم السجل للكاتب.',
+      progress: 11,
+      total: 12,
+      collected: ['economy-missing-register'],
+      map: {
+        x: 0.5,
+        z: 0.5,
+        yaw: 0,
+        cameraMode: 'first',
+        progress: 11,
+        total: 12,
+        nextTarget: { x: 0.18, z: 0.14, label: 'بوابة العودة للأرشيف', kind: 'gate' },
+      },
+      archiveControls: false,
+    })
+
+    const nextEl = root.querySelector('.map-next-target')
+    const nextLabel = nextEl.querySelector('.map-next-label')
+    expect(nextEl.hidden).toBe(false)
+    expect(nextEl.style.left).toBe('18.00%')
+    expect(nextEl.style.top).toBe('14.00%')
+    expect(nextEl.dataset.kind).toBe('gate')
+    expect(nextEl.classList.contains('is-edge-left')).toBe(true)
+    expect(nextEl.classList.contains('is-edge-top')).toBe(true)
+    expect(nextEl.classList.contains('is-edge-right')).toBe(false)
+    expect(nextLabel.textContent).toBe('بوابة العودة للأرشيف')
+
+    ui.syncWorld({
+      world: 'archive',
+      identity: 'قاعة الأرشيف / ARCHIVE HALL',
+      objective: 'اقترب من البوابة.',
+      progress: 3,
+      total: 3,
+      collected: ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'],
+      map: {
+        x: 0.5,
+        z: 0.5,
+        yaw: 0,
+        cameraMode: 'first',
+        progress: 3,
+        total: 3,
+      },
+      archiveControls: true,
+    })
+    expect(nextEl.hidden).toBe(true)
+
+    ui.showHandoverModal({
+      kicker: 'المملكة — التسليم الملكي',
+      title: 'تسليم قطعة صلاية نعرمر',
+      badge: 'تسليم رسمي',
+      pill: 'مكتمل · بوابة الأرشيف مفتوحة',
+      description: 'تسلّم الفرعون القطعة بنجاح.',
+      nextStep: 'توجه شمالًا عبر بوابة العودة لإيداعها في آلية الأرشيف.',
+    })
+    expect(ui.isBlockingInput).toBe(true)
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-mode-badge').textContent).toBe('تسليم رسمي')
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-title').textContent).toBe('تسليم قطعة صلاية نعرمر')
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-body').innerHTML).toContain('توجه شمالًا عبر بوابة العودة')
+  })
 })
+
 
 

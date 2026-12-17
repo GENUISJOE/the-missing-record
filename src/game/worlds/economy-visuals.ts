@@ -26,6 +26,7 @@ export type EconomyVisualResources = {
     wicker: THREE.MeshStandardMaterial
     soilMoist: THREE.MeshStandardMaterial
     soilDry: THREE.MeshStandardMaterial
+    valleyMeadow: THREE.MeshStandardMaterial
     waterNile: THREE.MeshStandardMaterial
     waterCanal: THREE.MeshStandardMaterial
     waterDryBed: THREE.MeshStandardMaterial
@@ -242,6 +243,17 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     }
   }, 3, 3, maxAnisotropy))
 
+  const valleyTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#5c7e3b'
+    ctx.fillRect(0, 0, w, h)
+    for (let i = 0; i < 650; i += 1) {
+      const gx = (i * 83) % w
+      const gy = (i * 137) % h
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(136,174,78,0.28)' : i % 3 === 1 ? 'rgba(66,98,42,0.3)' : 'rgba(182,172,102,0.16)'
+      ctx.fillRect(gx, gy, (i % 5) + 2, 2)
+    }
+  }, 10, 14, maxAnisotropy))
+
   const awningTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     const stripes = 6
     const sw = w / stripes
@@ -358,6 +370,7 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     wicker: trackMat(new THREE.MeshStandardMaterial({ map: thatchTex, color: '#ad7d42', roughness: 0.9, metalness: 0 })),
     soilMoist: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#5c3c24', roughness: 0.96, metalness: 0 })),
     soilDry: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#8a5d3b', roughness: 0.95, metalness: 0 })),
+    valleyMeadow: trackMat(new THREE.MeshStandardMaterial({ map: valleyTex, color: '#789b52', roughness: 0.92, metalness: 0 })),
     waterNile: makeWaterMat('#185e78', 0.028, 0.88),
     waterCanal: makeWaterMat('#227996', 0.015, 0.86),
     waterDryBed: trackMat(new THREE.MeshStandardMaterial({ color: '#7b583a', roughness: 0.96, metalness: 0 })),

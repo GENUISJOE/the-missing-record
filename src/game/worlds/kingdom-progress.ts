@@ -7,7 +7,7 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 export type KingdomProgress = { missions?: KingdomMissionId[]; state?: Partial<KingdomProgressState>; playerPose?: KingdomPlayerPose }
 
 const BOOLEAN_KEYS = [
-  'pharaohBriefed', 'officeInspected', 'unfinishedRecordCollected', 'palettePieceCollected', 'pharaohReported',
+  'pharaohBriefed', 'officeInspected', 'unfinishedRecordCollected', 'palettePieceCollected', 'pharaohPaletteHandover', 'pharaohReported',
   'grainStoreVisited', 'grainRecordInspected', 'grainRecordsCorrected', 'vizierReported',
   'craftsmanBriefed', 'brickMixPrepared', 'buildingRepaired', 'craftsmanReported',
   'workerBriefed', 'loomPrepared', 'clothCompleted', 'workerReported',
