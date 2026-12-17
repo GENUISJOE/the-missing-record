@@ -1,4 +1,5 @@
-import { JUDGMENT_CHALLENGE, type JudgmentAnswer, type JudgmentAnswers } from './land/types'
+import { LAND_JUDGMENT_ANSWER_KEYS } from './land/judgment-answer-keys'
+import type { JudgmentAnswer, JudgmentAnswers } from './land/types'
 
 export const LAND_SAVE_KEY = 'missing-record.land.progress.v1'
 export const LAND_STATE_KEY = 'missing-record.land.state.v2'
@@ -26,13 +27,14 @@ function validateJudgmentAnswers(value: unknown): JudgmentAnswers {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const source = value as Record<string, unknown>
   const result: JudgmentAnswers = {}
-  for (const stage of JUDGMENT_CHALLENGE.stages) {
-    const raw = source[stage.id]
+  for (const [stageId, optionCorrectness] of Object.entries(LAND_JUDGMENT_ANSWER_KEYS)) {
+    const raw = source[stageId]
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
     const answer = raw as Partial<JudgmentAnswer>
-    const option = stage.options?.find(candidate => candidate.id === answer.optionId)
-    if (option && typeof answer.correct === 'boolean' && answer.correct === option.correct) {
-      result[stage.id] = { optionId: option.id, correct: option.correct }
+    if (typeof answer.optionId !== 'string') continue
+    const expected = (optionCorrectness as Record<string, boolean>)[answer.optionId]
+    if (typeof expected === 'boolean' && typeof answer.correct === 'boolean' && answer.correct === expected) {
+      result[stageId] = { optionId: answer.optionId, correct: expected }
     }
   }
   return result
