@@ -15,6 +15,14 @@ import {
 import { GOD_STATUE_PLACEMENTS } from '../src/game/worlds/land/god-statues'
 import { JUDGMENT_CHALLENGE } from '../src/game/worlds/land/types'
 
+function answerAllJudgmentStages(land: LandWorld): boolean {
+  for (const stage of JUDGMENT_CHALLENGE.stages.filter(item => (item.options?.length ?? 0) > 0)) {
+    const correct = stage.options?.find(option => option.correct)
+    if (!correct || !land.recordJudgmentAnswer(stage.id, correct.id)) return false
+  }
+  return land.completeJudgment()
+}
+
 function createLandHarness() {
   const pressed = new Set<string>()
   const input = {
@@ -287,7 +295,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(land.consumeInteraction()).toEqual({ type: 'judgment' })
 
     // Pass Judgment -> doors open & collider clears
-    land.applyJudgmentResult(true)
+    expect(answerAllJudgmentStages(land)).toBe(true)
     expect(doorCollider.active).toBe(false)
     expect(land.getHudState().judgmentPassed).toBe(true)
 
@@ -301,6 +309,41 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(rampY).toBeLessThan(0.26)
     expect(getY(0, -268.5, 0.45)).toBeCloseTo(0.46, 2) // Central stone bridge
 
+    land.dispose()
+  })
+
+
+  it('records each judgment decision once, continues after a wrong answer, and keeps the Field of Reeds gate closed', () => {
+    const { land } = createLandHarness()
+    const questions = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+    const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+    const first = questions[0]
+    const wrong = first.options!.find(option => !option.correct)!
+    const right = first.options!.find(option => option.correct)!
+
+    expect(land.recordJudgmentAnswer(questions[1].id, questions[1].options!.find(option => option.correct)!.id)).toBeUndefined()
+    expect(land.recordJudgmentAnswer(first.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
+    expect(land.recordJudgmentAnswer(first.id, right.id)).toBeUndefined()
+
+    for (const stage of questions.slice(1)) {
+      const correct = stage.options!.find(option => option.correct)!
+      expect(land.recordJudgmentAnswer(stage.id, correct.id)).toEqual({ optionId: correct.id, correct: true })
+    }
+
+    expect(Object.keys(land.getJudgmentAnswers())).toHaveLength(questions.length)
+    expect(land.completeJudgment()).toBe(false)
+    expect(land.getHudState().judgmentPassed).toBe(false)
+    expect(door.active).toBe(true)
+    land.dispose()
+  })
+
+  it('opens Field of Reeds only after all four one-time decisions are correct', () => {
+    const { land } = createLandHarness()
+    const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+    expect(answerAllJudgmentStages(land)).toBe(true)
+    expect(land.getHudState().judgmentPassed).toBe(true)
+    expect(door.active).toBe(false)
+    expect(land.completeJudgment()).toBe(true)
     land.dispose()
   })
 
@@ -465,7 +508,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(mapInitial!.z).toBeCloseTo(0.33, 2)
     expect(mapInitial!.evidencePins?.map(p => p.id)).toEqual([...LAND_CLUE_IDS, LAND_EVIDENCE_ID])
 
-    land.applyJudgmentResult(true)
+    expect(answerAllJudgmentStages(land)).toBe(true)
     land.collectEvidence(LAND_CLUE_IDS[0])
     land.collectEvidence(LAND_EVIDENCE_ID)
     expect(land.getHudState().map?.evidencePins?.find(p => p.id === LAND_EVIDENCE_ID)?.collected).toBe(true)
@@ -483,7 +526,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
 
   it('detects and collects the LAND missing papyrus anywhere inside the concealed chamber while rejecting exterior pickup', () => {
     const { land, controller, pressed } = createLandHarness()
-    land.applyJudgmentResult(true)
+    expect(answerAllJudgmentStages(land)).toBe(true)
 
     // Standing outside south wall (z = -301) must NOT collect through the stone wall
     controller.player.position.set(18, 0.26, -301.2)
@@ -502,7 +545,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
 
   it('dispatches the final search only in range, respects input locks, and updates the next objective once', () => {
     const { land, controller, pressed, stateUpdates } = createLandHarness()
-    land.applyJudgmentResult(true)
+    expect(answerAllJudgmentStages(land)).toBe(true)
     for (const clue of LAND_CLUES) land.collectEvidence(clue.id)
 
     controller.player.position.set(18, 0.26, -301.2)
@@ -529,7 +572,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     const { land, controller } = createLandHarness()
     expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'ميزان ماعت · قاعة الحساب' })
 
-    land.applyJudgmentResult(true)
+    expect(answerAllJudgmentStages(land)).toBe(true)
     expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'الدليل 1 · حقل القصب' })
 
     land.collectEvidence(LAND_CLUE_IDS[0])

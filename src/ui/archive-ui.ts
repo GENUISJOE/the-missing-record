@@ -1,6 +1,6 @@
 import { EVIDENCE, type CameraMode, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
-import { JUDGMENT_CHALLENGE, type JudgmentFocus } from '../game/worlds/land/types'
+import { JUDGMENT_CHALLENGE, type JudgmentAnswer, type JudgmentAnswers, type JudgmentFocus } from '../game/worlds/land/types'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
 import { KINGDOM_EVIDENCE } from '../game/worlds/kingdom'
@@ -727,7 +727,9 @@ export class ArchiveUi {
   }
 
   showJudgmentModal(
-    onPass: () => void,
+    initialAnswers: JudgmentAnswers,
+    onAnswer: (stageId: string, optionId: string) => JudgmentAnswer | undefined,
+    onComplete: () => boolean,
     onStageVisual?: (mood: 'idle' | 'tilted' | 'weighing' | 'balanced', focus?: JudgmentFocus) => void,
   ): void {
     if (this.settingsOpen) this.closeSettings()
@@ -742,8 +744,17 @@ export class ArchiveUi {
     this.backToNotebookBtn.hidden = true
 
     const stages = JUDGMENT_CHALLENGE.stages
-    let stageIndex = 0
-    let unlocked = false
+    const answerStages = stages.filter(stage => (stage.options?.length ?? 0) > 0)
+    let answers: JudgmentAnswers = Object.fromEntries(
+      Object.entries(initialAnswers).map(([id, answer]) => [id, { ...answer }]),
+    )
+    const firstUnansweredIndex = () => {
+      const index = stages.findIndex(stage => (stage.options?.length ?? 0) > 0 && !answers[stage.id])
+      return index >= 0 ? index : stages.length - 1
+    }
+    let stageIndex = firstUnansweredIndex()
+    const hasPassed = () => answerStages.length > 0
+      && answerStages.every(stage => answers[stage.id]?.correct === true)
 
     const renderStage = () => {
       const stage = stages[stageIndex]
@@ -757,8 +768,10 @@ export class ArchiveUi {
       this.inspectionSavedPill.textContent = stage.stepLabel
 
       const stagePills = stages.map((_st, idx) => {
-        const cls = idx < stageIndex ? 'is-done' : idx === stageIndex ? 'is-active' : ''
-        return `<span class="judgment-stage-pill ${cls}">${idx + 1}</span>`
+        const answer = answers[_st.id]
+        const cls = answer ? 'is-done' : idx === stageIndex ? 'is-active' : ''
+        const state = answer ? (answer.correct ? 'تمت الإجابة الصحيحة' : 'تمت الإجابة الخاطئة') : 'لم تتم الإجابة'
+        return `<span class="judgment-stage-pill ${cls}" aria-label="${state}" title="${state}">${idx + 1}</span>`
       }).join('')
 
       const options = stage.options ?? []
@@ -768,29 +781,37 @@ export class ArchiveUi {
         </button>`).join('')
 
       const initialScaleClass = initialMood === 'balanced' ? 'is-balanced' : ''
-      const isFinalStage = stage.id === 'verdict-unlock' || options.length === 0
-
-      if (isFinalStage && !unlocked) {
-        unlocked = true
-        onPass()
-      }
+      const isFinalStage = options.length === 0
+      const passed = isFinalStage && hasPassed()
+      const prompt = isFinalStage && !passed
+        ? 'اكتملت الإجابات الأربع، لكن لم تتحقق شروط اجتياز المحاكمة. بقيت الإجابات المسجلة كما هي، وتظل بوابة حقل القصب مغلقة.'
+        : stage.prompt
+      const historicalNote = isFinalStage && !passed
+        ? 'اكتملت مراحل الحساب، لكن نتيجة الإجابات لا تثبت براءة المتوفى؛ لذلك لا تُفتح البوابة.'
+        : stage.historicalNote
+      const feedback = isFinalStage
+        ? passed
+          ? 'اكتمل الحساب بإجابات صحيحة في جميع المراحل الأربع — تنزاح الآن البوابات البرونزية المؤدية إلى حقل القصب.'
+          : 'لم يثبت الحكم ببراءة المتوفى؛ لن تُفتح بوابة حقل القصب.'
+        : ''
+      const finalButtonLabel = passed ? stage.nextButtonLabel : 'إغلاق المحاكمة'
 
       this.inspectionBody.innerHTML = `
         <div class="judgment-stage-bar">
           <div class="judgment-stage-pills">${stagePills}</div>
           <span class="judgment-stage-title">${this.escape(stage.title)}</span>
         </div>
-        <p class="judgment-historical-note">${this.escape(stage.historicalNote)}</p>
-        <p class="inspection-description">${this.escape(stage.prompt)}</p>
+        <p class="judgment-historical-note">${this.escape(historicalNote)}</p>
+        <p class="inspection-description">${this.escape(prompt)}</p>
         <div class="judgment-scale-visual ${initialScaleClass}">
           <div class="judgment-pan"><span>القلب</span><b>⚖</b></div>
           <div class="judgment-beam"></div>
           <div class="judgment-pan"><span>ريشة ماعت</span><b>🪶</b></div>
         </div>
         ${options.length > 0 ? `<div class="judgment-options">${optionsHtml}</div>` : ''}
-        <div class="judgment-feedback" role="status">${isFinalStage ? 'اكتمل الحساب بثبوت براءة المتوفى — تنزاح الآن البوابات البرونزية المؤدية إلى حقل القصب.' : ''}</div>
+        <div class="judgment-feedback" role="status">${this.escape(feedback)}</div>
         <div class="judgment-next-wrap" ${isFinalStage ? '' : 'hidden'}>
-          <button type="button" class="collect-button judgment-next-btn">${this.escape(stage.nextButtonLabel)}</button>
+          <button type="button" class="collect-button judgment-next-btn">${this.escape(finalButtonLabel)}</button>
         </div>
         <p class="judgment-disclaimer">${this.escape(JUDGMENT_CHALLENGE.reconstructionNote)}</p>`
       this.inspectionPanel.scrollTop = 0
@@ -803,40 +824,41 @@ export class ArchiveUi {
 
       if (isFinalStage && nextBtn) {
         nextBtn.onclick = () => {
+          if (passed && !onComplete()) {
+            if (feedbackEl) feedbackEl.textContent = 'تعذّر تثبيت نتيجة المحاكمة؛ بقيت البوابة مغلقة.'
+            return
+          }
           this.actions.closeInspection()
         }
       }
 
       buttons.forEach(btn => {
         btn.addEventListener('click', () => {
-          const chosen = options.find(o => o.id === btn.dataset.judgmentOption)
+          if (answers[stage.id]) return
+          const chosen = options.find(option => option.id === btn.dataset.judgmentOption)
           if (!chosen) return
-          buttons.forEach(b => b.classList.remove('is-correct', 'is-wrong'))
-          if (chosen.correct) {
-            btn.classList.add('is-correct')
+          const recorded = onAnswer(stage.id, chosen.id)
+          if (!recorded) return
+          answers = { ...answers, [stage.id]: { ...recorded } }
+          buttons.forEach(button => { button.disabled = true })
+          btn.classList.add(recorded.correct ? 'is-correct' : 'is-wrong')
+          if (recorded.correct) {
             scaleEl?.classList.remove('is-tilted')
             scaleEl?.classList.add('is-balanced')
             onStageVisual?.(stage.id === 'anubis-weighing' || stageIndex >= 2 ? 'balanced' : initialMood, stage.focus)
-            if (feedbackEl) feedbackEl.textContent = chosen.feedback
-            if (nextWrap && nextBtn) {
-              nextWrap.hidden = false
-              nextBtn.textContent = stage.nextButtonLabel
-              nextBtn.onclick = () => {
-                if (stageIndex < stages.length - 1) {
-                  stageIndex += 1
-                  renderStage()
-                } else {
-                  this.actions.closeInspection()
-                }
-              }
-            }
           } else {
-            btn.classList.add('is-wrong')
             scaleEl?.classList.remove('is-balanced')
             scaleEl?.classList.add('is-tilted')
             onStageVisual?.('tilted', stage.focus)
-            if (nextWrap) nextWrap.hidden = true
-            if (feedbackEl) feedbackEl.textContent = chosen.feedback
+          }
+          if (feedbackEl) feedbackEl.textContent = chosen.feedback
+          if (nextWrap && nextBtn) {
+            nextWrap.hidden = false
+            nextBtn.textContent = stage.nextButtonLabel
+            nextBtn.onclick = () => {
+              stageIndex = firstUnansweredIndex()
+              renderStage()
+            }
           }
         })
       })
