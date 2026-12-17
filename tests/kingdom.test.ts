@@ -180,5 +180,95 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     controller.player.position.set(0, 0, -29.8)
     expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
   })
-})
 
+  it('mounts Arabic plaques on key buildings only, animates Narmer pedestal pickup, emits non-blocking statusText, and adds detail colliders', () => {
+    const { world, controller, pressed } = createWorld({
+      initialMissions: ['pharaoh-governor'],
+      initialState: { officeInspected: true, unfinishedRecordCollected: true, grainStoreVisited: true },
+    })
+
+    const signNames: string[] = []
+    world.scene.traverse(obj => {
+      if (obj.name.startsWith('ArabicSign:')) signNames.push(obj.name)
+    })
+    expect(signNames).toHaveLength(5)
+    expect(signNames).toEqual(
+      expect.arrayContaining([
+        'ArabicSign:القصر الملكي',
+        'ArabicSign:مكتب الحاكم الإقليمي',
+        'ArabicSign:مخزن الغلال',
+        'ArabicSign:ورشة الطوب اللبن',
+        'ArabicSign:دار النسيج',
+      ]),
+    )
+
+    // Non-blocking progress response emits Arabic statusText & live counter
+    const progressResult = action(world, controller, pressed, 5, -13)
+    expect(progressResult).toMatchObject({ type: 'kingdom-dialogue', stage: 'progress' })
+    expect((progressResult as { statusText?: string }).statusText).toBeTruthy()
+
+    // Palace guardian plinth & courtyard pool colliders block contact while pedestal prompt sits clearly in front of the palace
+    const colliders = world.getCollisionContext().colliders
+    const blocksPoint = (px: number, pz: number) =>
+      colliders.some(c => {
+        if (c.active === false) return false
+        const dx = px - c.x
+        const dz = pz - c.z
+        const localX = dx * c.cos - dz * c.sin
+        const localZ = dx * c.sin + dz * c.cos
+        return Math.abs(localX) < c.hx && Math.abs(localZ) < c.hz
+      })
+    expect(blocksPoint(16.5, -1.0)).toBe(true) // Narmer pedestal plinth
+    expect(blocksPoint(24.5 - 8.3, -1 + 4.1)).toBe(true) // Royal Palace north guardian plinth
+    expect(blocksPoint(-19.5, 21)).toBe(true) // Wealthy estate courtyard pool
+
+    // Collecting Narmer Palette piece smoothly animates the 3D prop toward the player before hiding
+    controller.player.position.set(14.5, 0, -1.0)
+    const prop = world.scene.getObjectByName('Physical Narmer Palette fragment from existing model')!
+    expect(prop).toBeDefined()
+    expect(prop.visible).toBe(true)
+    const startX = prop.position.x
+    expect(world.collectEvidence('kingdom-palette-piece')).toBe(true)
+    expect(prop.visible).toBe(true)
+    for (let i = 0; i < 5; i += 1) world.step(0.05)
+    expect(prop.position.x).toBeLessThan(startX)
+    for (let i = 0; i < 12; i += 1) world.step(0.05)
+    expect(prop.visible).toBe(false)
+  })
+
+  it('tracks active nextTarget across Kingdom missions, Pharaoh royal handover, and Return Gate', () => {
+    const start = createWorld()
+    expect(start.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'الفرعون' })
+
+    const briefed = createWorld({ initialState: { pharaohBriefed: true } })
+    expect(briefed.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'مكتب الحاكم الإقليمي' })
+
+    const vizierStage = createWorld({ initialMissions: ['pharaoh-governor'] })
+    expect(vizierStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'الوزير' })
+
+    const grainStage = createWorld({ initialMissions: ['pharaoh-governor'], initialState: { grainStoreVisited: true } })
+    expect(grainStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'مخزن الغلال' })
+
+    const craftsmanStage = createWorld({ initialMissions: ['pharaoh-governor', 'vizier-grain'], initialState: { craftsmanBriefed: true } })
+    expect(craftsmanStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'ورشة الطوب اللبن' })
+
+    const workerStage = createWorld({ initialMissions: ['pharaoh-governor', 'vizier-grain', 'craftsman-bricks'], initialState: { workerBriefed: true } })
+    expect(workerStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'دار النسيج' })
+
+    const paletteStage = createWorld({
+      initialMissions: [...KINGDOM_MISSION_IDS],
+      initialState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: false },
+    })
+    expect(paletteStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'قطعة صلاية نعرمر' })
+
+    const handoverStage = createWorld({
+      initialMissions: [...KINGDOM_MISSION_IDS],
+      initialState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: true, pharaohPaletteHandover: false },
+    })
+    expect(handoverStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'سلّم الصلاية للفرعون' })
+
+    const res = action(handoverStage.world, handoverStage.controller, handoverStage.pressed, 18, 13)
+    expect(res).toMatchObject({ type: 'kingdom-dialogue', speaker: 'pharaoh', stage: 'complete', statusText: 'royal-handover' })
+    expect(handoverStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+  })
+})

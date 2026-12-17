@@ -722,6 +722,10 @@ button {
   stroke-width: 0.45;
 }
 
+.map-svg .map-valley {
+  fill: rgba(78, 128, 66, 0.22);
+}
+
 .map-svg .map-field {
   fill: rgba(173, 146, 72, 0.35);
   stroke: rgba(220, 188, 108, 0.45);
@@ -920,17 +924,17 @@ button {
 .map-pin {
   position: absolute;
   z-index: 2;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
+  opacity: 0.42;
   border: 1px solid #88b8d8;
-  background: rgba(56, 108, 148, 0.9);
+  background: rgba(56, 108, 148, 0.72);
   transform: translate(-50%, -50%) rotate(45deg);
-  box-shadow: 0 0 6px rgba(105, 166, 206, 0.7);
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
 .map-pin.is-collected {
-  opacity: 0.28;
+  opacity: 0.18;
   border-color: var(--sand-dim);
   background: transparent;
   box-shadow: none;
@@ -941,8 +945,9 @@ button {
   z-index: 2;
   width: 7px;
   height: 7px;
+  opacity: 0.36;
   transform: translate(-50%, -50%);
-  transition: left 0.14s linear, top 0.14s linear;
+  transition: left 0.14s linear, top 0.14s linear, opacity 0.2s ease;
 }
 
 .map-boat {
@@ -958,18 +963,19 @@ button {
 }
 
 .map-npc {
-  width: 8px;
-  height: 8px;
-  border: 1px solid #ffe4a8;
-  background: rgba(196, 122, 44, 0.92);
+  width: 7px;
+  height: 7px;
+  border: 1px solid rgba(255, 228, 168, 0.55);
+  background: rgba(196, 122, 44, 0.58);
   transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .map-npc.is-active {
+  opacity: 0.95;
   border-color: #fff6da;
   background: #f1b64c;
   box-shadow: 0 0 10px rgba(247, 208, 112, 0.98);
-  transform: translate(-50%, -50%) rotate(45deg) scale(1.28);
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.25);
 }
 
 .map-npc-label {
@@ -980,14 +986,15 @@ button {
 }
 
 .map-station {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 2px;
-  border: 1px solid #88d8d0;
-  background: rgba(46, 132, 128, 0.88);
+  border: 1px solid rgba(136, 216, 208, 0.55);
+  background: rgba(46, 132, 128, 0.55);
 }
 
 .map-station.is-active {
+  opacity: 0.95;
   border-color: #aefaf2;
   background: #4cd4c6;
   box-shadow: 0 0 9px rgba(118, 239, 232, 0.95);
@@ -998,26 +1005,104 @@ button {
   height: 7px;
   border-radius: 1px;
   border: 1px solid #76efe8;
-  background: rgba(54, 165, 160, 0.55);
+  background: rgba(54, 165, 160, 0.45);
 }
 
 .map-station-gate.is-active {
+  opacity: 1;
   background: rgba(94, 233, 226, 0.95);
   box-shadow: 0 0 10px rgba(94, 233, 226, 0.98);
 }
 
 .map-dynamic.is-active {
+  opacity: 0.96;
   box-shadow: 0 0 8px rgba(246, 212, 132, 0.95);
-  transform: translate(-50%, -50%) scale(1.2);
+  transform: translate(-50%, -50%) scale(1.18);
 }
 
 .map-npc.is-active {
-  transform: translate(-50%, -50%) rotate(45deg) scale(1.28);
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.25);
+}
+
+@keyframes mapNextPulse {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.92);
+    box-shadow: 0 0 0 2px rgba(255, 221, 120, 0.38), 0 0 12px rgba(255, 214, 98, 0.95);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.16);
+    box-shadow: 0 0 0 6px rgba(255, 221, 120, 0.14), 0 0 18px rgba(255, 214, 98, 1);
+  }
+}
+
+.map-next-target {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition: left 0.22s ease, top 0.22s ease;
+}
+
+.map-next-pulse {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #fff7dc;
+  background: #f5b93b;
+  animation: mapNextPulse 1.5s ease-in-out infinite;
+}
+
+.map-next-target[data-kind='gate'] .map-next-pulse,
+.map-next-target[data-kind='mechanism'] .map-next-pulse {
+  background: #42ddd0;
+  border-color: #e4fffc;
+}
+
+.map-next-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 224, 138, 0.85);
+  background: rgba(18, 14, 9, 0.94);
+  color: #ffeab3;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+.map-next-target[data-kind='gate'] .map-next-label,
+.map-next-target[data-kind='mechanism'] .map-next-label {
+  border-color: rgba(94, 233, 226, 0.9);
+  color: #cffffb;
+}
+
+.map-next-target.is-edge-left .map-next-label {
+  left: -4px;
+  transform: translateX(0);
+}
+
+.map-next-target.is-edge-right .map-next-label {
+  left: auto;
+  right: -4px;
+  transform: translateX(0);
+}
+
+.map-next-target.is-edge-top .map-next-label {
+  bottom: auto;
+  top: calc(100% + 9px);
 }
 
 .map-player {
   position: absolute;
-  z-index: 3;
+  z-index: 6;
   width: 10px;
   height: 10px;
   border: 2px solid #fff0cd;

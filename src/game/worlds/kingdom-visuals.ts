@@ -368,6 +368,51 @@ function pushCollider(colliders: BoxCollider[], x: number, z: number, hx: number
   return c
 }
 
+export function buildArabicSignPlaque(
+  res: KingdomVisualResources,
+  text: string,
+  width = 3.2,
+  height = 0.72,
+  variant: 'stone' | 'wood' = 'stone',
+): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  g.name = `ArabicSign:${text}`
+  const faceTex = makeCanvasTexture(512, 128, (ctx, w, h) => {
+    ctx.fillStyle = variant === 'stone' ? '#1c3b57' : '#3a2414'
+    ctx.fillRect(0, 0, w, h)
+    if (typeof ctx.strokeRect === 'function') {
+      ctx.strokeStyle = '#d9a441'
+      ctx.lineWidth = 8
+      ctx.strokeRect(8, 8, w - 16, h - 16)
+      ctx.lineWidth = 2
+      ctx.strokeStyle = variant === 'stone' ? '#2bc8bc' : '#b88336'
+      ctx.strokeRect(18, 18, w - 36, h - 36)
+    }
+    if (typeof ctx.fillText === 'function') {
+      ctx.fillStyle = '#f8e6ba'
+      ctx.font = 'bold 46px "Noto Sans Arabic", "Cairo", Tahoma, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, w * 0.5, h * 0.54)
+    }
+  }, 1, 1, 4)
+  res.textures.push(faceTex)
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: faceTex,
+    roughness: 0.45,
+    metalness: 0.14,
+  })
+  res.materials.push(faceMat)
+  const frameMat = variant === 'stone' ? mats.limestoneTrim : mats.woodDark
+  g.add(
+    box(width + 0.18, height + 0.16, 0.12, 0, 0, -0.02, frameMat),
+    box(width, height, 0.08, 0, 0, 0.04, faceMat),
+    box(width + 0.24, 0.07, 0.16, 0, height * 0.5 + 0.08, 0, mats.gold),
+  )
+  return g
+}
+
 export function buildAmphora(mat: THREE.Material, scale = 1): THREE.Mesh {
   const pts = [
     new THREE.Vector2(0, 0),
@@ -642,6 +687,16 @@ export function buildWealthyEstate(
   g.add(faceG)
 
   pushCollider(colliders, x, z, w * 0.5 + 0.2, d * 0.5 + 0.2)
+  // Garden basin & flanking palm colliders on front apron
+  const signDirZ = doorSide === 'n' ? -1 : doorSide === 's' ? 1 : 0
+  const signDirX = doorSide === 'e' ? 1 : doorSide === 'w' ? -1 : 0
+  if (signDirZ !== 0) {
+    pushCollider(colliders, x, z + signDirZ * (fz + 2.32), 1.6, 0.72)
+    pushCollider(colliders, x - w * 0.34, z + signDirZ * (fz + 2.15), 0.32, 0.32)
+    pushCollider(colliders, x + w * 0.34, z + signDirZ * (fz + 2.15), 0.32, 0.32)
+  } else if (signDirX !== 0) {
+    pushCollider(colliders, x + signDirX * (fz + 2.32), z, 0.72, 1.6)
+  }
   return g
 }
 
@@ -713,10 +768,18 @@ export function buildRoyalPalace(
     g.children[g.children.length - 1].position.set(-8.75, 1.55, sz)
   }
 
-  // Colliders cover enclosed palace core & pylons while keeping western plaza clear
+  // Grand royal sign plaque mounted above the portico architrave facing West (-X)
+  const palaceSign = buildArabicSignPlaque(res, 'القصر الملكي', 3.9, 0.84, 'stone')
+  palaceSign.rotation.y = -Math.PI * 0.5
+  palaceSign.position.set(-7.62, 6.42, 0)
+  g.add(palaceSign)
+
+  // Colliders cover palace core, pylons, guardian plinths, and portico columns while keeping western plaza clear
   pushCollider(colliders, x + 1.8, z, 6.2, 6.8)
   pushCollider(colliders, x - 4.3, z - 4.2, 1.4, 2.0)
   pushCollider(colliders, x - 4.3, z + 4.2, 1.4, 2.0)
+  for (const sz of [-4.1, 4.1]) pushCollider(colliders, x - 8.3, z + sz, 1.15, 0.62)
+  for (const cz of [-3.4, -1.4, 1.4, 3.4]) pushCollider(colliders, x - 7.1, z + cz, 0.34, 0.34)
   return g
 }
 
@@ -766,6 +829,10 @@ export function buildGovernorOffice(
     box(0.55, 0.28, 0.36, 0.45, 0.14, 0, mats.wood),
   )
   g.add(scrollProp)
+
+  const officeSign = buildArabicSignPlaque(res, 'مكتب الحاكم الإقليمي', 3.4, 0.72, 'stone')
+  officeSign.position.set(0.2, 3.02, 2.52)
+  g.add(officeSign)
 
   // Colliders only on rear building, east wing, west columns, and desk (leaving (-18, -12) & west passage clear)
   pushCollider(colliders, x + 0.2, z - 3.1, 2.8, 1.4)
@@ -839,6 +906,12 @@ export function buildStateGranary(
   const ledgerScroll = box(0.75, 0.05, 0.5, 3.5, 1.06, 0.2, mats.scroll)
   g.add(ledgerScroll)
 
+  // Entrance lintel beam & carved Arabic sign above South gate piers
+  g.add(box(5.6, 0.55, 0.72, 0, 2.95, 3.7, mats.limestoneTrim))
+  const granarySign = buildArabicSignPlaque(res, 'مخزن الغلال', 3.2, 0.7, 'stone')
+  granarySign.position.set(0, 3.05, 4.1)
+  g.add(granarySign)
+
   pushCollider(colliders, x, z - 5.8, 6.1, 0.35)
   pushCollider(colliders, x - 5.8, z - 1.0, 0.35, 4.9)
   pushCollider(colliders, x + 5.8, z - 1.0, 0.35, 4.9)
@@ -903,13 +976,24 @@ export function buildBrickWorkshop(
     bricks.push(b)
   }
 
-  // Timber shade canopy posts on west & east corners (center (-13, 2) stays open!)
+  // Timber shade canopy posts & artisan tool bench + brick stamping beam
   for (const px of [-3.4, 3.4]) {
-    g.add(cyl(0.08, 0.09, 2.8, 7, px, 1.4, -2.2, mats.woodDark))
+    g.add(cyl(0.08, 0.09, 2.95, 7, px, 1.48, -2.2, mats.woodDark))
+    pushCollider(colliders, x + px, z - 2.2, 0.18, 0.18)
   }
+  g.add(
+    box(7.0, 0.16, 0.22, 0, 2.92, -2.2, mats.wood),
+    // Craftsman's water jar, plaster float & wooden brick stamp table
+    buildAmphora(mats.terracotta, 0.88),
+  )
+  g.children[g.children.length - 1].position.set(-1.35, 0.06, -1.9)
+  const workshopSign = buildArabicSignPlaque(res, 'ورشة الطوب اللبن', 3.1, 0.66, 'wood')
+  workshopSign.position.set(0, 3.25, -2.1)
+  g.add(workshopSign)
 
   pushCollider(colliders, x, z - 2.9, 3.4, 0.38)
   pushCollider(colliders, x - 2.6, z, 0.95, 0.95)
+  pushCollider(colliders, x - 2.7, z + 1.65, 0.5, 0.4)
   pushCollider(colliders, x + 2.2, z - 1.0, 0.8, 0.5)
   return { group: g, clayMix, bricks, wallDamaged, wallRepaired }
 }
@@ -938,11 +1022,15 @@ export function buildWeavingHall(
   // Timber pergola canopy covering the weaving yard cleanly
   for (const px of [-4.2, -2.0, 0.5]) {
     g.add(cyl(0.08, 0.09, 3.1, 7, px, 1.55, 2.8, mats.woodDark))
+    pushCollider(colliders, x + px, z + 2.8, 0.18, 0.18)
   }
   for (let b = -4; b <= 1; b += 1) {
     g.add(box(0.14, 0.14, 6.8, b * 1.0 - 0.6, 3.15, -0.5, mats.wood))
   }
   g.add(box(6.2, 0.08, 6.2, -2.0, 3.25, -0.5, mats.thatch))
+  const weavingSign = buildArabicSignPlaque(res, 'دار النسيج', 2.8, 0.64, 'wood')
+  weavingSign.position.set(-1.85, 3.55, 2.66)
+  g.add(weavingSign)
 
   // Horizontal Egyptian ground loom placed slightly west/north of (-22, -13) so (-22,-13) stays open
   const loomX = -1.8
@@ -973,7 +1061,13 @@ export function buildWeavingHall(
     clothStrips.push(strip)
   }
 
-  // Flax baskets & dyed linen bolts resting against west wall
+  // Industrial weaving hall props: indigo dye vat basin, yarn spinning stand, flax sheaves & dyed linen bolts
+  g.add(
+    box(1.1, 0.52, 1.1, -3.7, 0.28, 1.55, mats.limestone),
+    box(0.84, 0.12, 0.84, -3.7, 0.52, 1.55, mats.lapis),
+    cyl(0.03, 0.04, 1.1, 6, -3.6, 0.62, -2.55, mats.woodDark),
+    cyl(0.16, 0.16, 0.24, 10, -3.6, 0.92, -2.55, mats.linenRoyal),
+  )
   const basketA = buildWickerBasket(mats.wicker, mats.linenFine, 0.4, 0.34)
   basketA.position.set(-3.7, 0.08, -1.2)
   const basketB = buildWickerBasket(mats.wicker, mats.lapis, 0.36, 0.3)
@@ -983,6 +1077,7 @@ export function buildWeavingHall(
   pushCollider(colliders, x - 5.2, z - 0.5, 0.9, 4.2)
   pushCollider(colliders, x - 2.2, z - 4.1, 3.4, 0.7)
   pushCollider(colliders, x + loomX, z + loomZ, 1.35, 0.95)
+  pushCollider(colliders, x - 3.7, z + 1.55, 0.58, 0.58)
   return { group: g, warpThreads, clothStrips }
 }
 
@@ -1016,12 +1111,15 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
     )
   }
 
-  // Lower garment by class
+  // Lower garment & class station props aligned with Grade 10 social hierarchy
   if (role === 'vizier') {
-    // Authentic high-waisted long white vizier robe
+    // High-waisted long white pleated vizier robe + chest suspenders + limestone dais
     root.add(
-      cyl(0.22, 0.25, 0.95, 12, 0, 0.78, 0, mats.linenFine),
-      cyl(0.225, 0.225, 0.07, 12, 0, 1.24, 0, mats.gold),
+      cyl(0.68, 0.74, 0.12, 14, 0, 0.06, 0, mats.limestoneTrim),
+      cyl(0.22, 0.26, 0.98, 12, 0, 0.78, 0, mats.linenRoyal),
+      cyl(0.225, 0.225, 0.08, 12, 0, 1.25, 0, mats.gold),
+      box(0.07, 0.42, 0.05, -0.09, 1.42, 0.17, mats.linenRoyal),
+      box(0.07, 0.42, 0.05, 0.09, 1.42, 0.17, mats.linenRoyal),
     )
   } else if (role === 'pharaoh') {
     root.add(
@@ -1031,15 +1129,21 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
       box(0.1, 0.44, 0.06, 0, 0.76, 0.24, mats.lapis),
     )
   } else if (role === 'craftsman') {
+    // Skilled craftsman: pleated white kilt + leather apron + bronze chisel & carpenter square at waist
     root.add(
-      cyl(0.19, 0.23, 0.52, 12, 0, 0.76, 0, mats.linenRaw),
+      cyl(0.19, 0.23, 0.54, 12, 0, 0.76, 0, mats.linenFine),
       box(0.26, 0.48, 0.05, 0, 0.75, 0.2, mats.wood),
-      cyl(0.2, 0.2, 0.07, 12, 0, 1.02, 0, mats.woodDark),
+      cyl(0.2, 0.2, 0.08, 12, 0, 1.02, 0, mats.woodDark),
+      // Tucked bronze chisel & plumb triangle on belt
+      cyl(0.016, 0.02, 0.24, 6, -0.17, 0.92, 0.12, mats.bronze),
+      box(0.09, 0.14, 0.04, 0.17, 0.94, 0.12, mats.terracotta),
     )
   } else {
+    // Industrial worker: simple raw-linen work wrap + straw work sash + flax skein at belt
     root.add(
-      cyl(0.18, 0.21, 0.46, 12, 0, 0.73, 0, mats.linenRaw),
-      cyl(0.19, 0.19, 0.06, 12, 0, 0.96, 0, mats.wicker),
+      cyl(0.18, 0.21, 0.44, 12, 0, 0.72, 0, mats.linenRaw),
+      cyl(0.19, 0.19, 0.07, 12, 0, 0.95, 0, mats.strawDry),
+      cyl(0.045, 0.055, 0.22, 6, -0.18, 0.85, 0.08, mats.linenRaw),
     )
   }
 
@@ -1054,6 +1158,20 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
       cyl(0.22, 0.25, 0.1, 14, 0, 0.48, 0, mats.lapis),
       cyl(0.2, 0.22, 0.05, 14, 0, 0.52, 0, mats.gold),
     )
+    if (role === 'vizier') {
+      // Gold vizier badge of office suspended at chest
+      torsoPivot.add(cyl(0.045, 0.045, 0.03, 10, 0, 0.36, 0.2, mats.gold))
+    }
+  } else if (role === 'craftsman') {
+    // Craftsman bronze necklace & cross-chest leather tool strap
+    const strap = box(0.07, 0.56, 0.4, 0, 0.28, 0, mats.woodDark)
+    strap.rotation.z = 0.55
+    torsoPivot.add(strap)
+  } else {
+    // Industrial worker woven linen shoulder band
+    const band = box(0.055, 0.52, 0.38, 0, 0.28, 0, mats.wicker)
+    band.rotation.z = -0.5
+    torsoPivot.add(band)
   }
 
   // Head pivot + class headdress / wig
@@ -1078,14 +1196,18 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
     }
     headPivot.add(nemesTop, nemesBand, uraeus, beard)
   } else if (role === 'vizier') {
+    // Cleanly shaven official / short vizier cap + lapis-gold brow band
     const skull = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.hairDark)
     skull.position.set(0, 0.13, -0.01)
-    headPivot.add(skull)
+    const vBand = new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.014, 6, 16), mats.gold)
+    vBand.rotation.x = Math.PI / 2
+    vBand.position.set(0, 0.17, 0)
+    headPivot.add(skull, vBand)
   } else {
     const wig = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), mats.hairDark)
     wig.position.set(0, 0.13, -0.01)
     headPivot.add(wig)
-    const fillet = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 6, 14), role === 'craftsman' ? mats.terracotta : mats.thatch)
+    const fillet = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 6, 14), role === 'craftsman' ? mats.terracotta : mats.strawDry)
     fillet.rotation.x = Math.PI / 2
     fillet.position.set(0, 0.17, 0)
     headPivot.add(fillet)
@@ -1115,21 +1237,27 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
     )
     rightArmPivot.children[rightArmPivot.children.length - 1].position.set(-0.04, 0.24, 0.28)
   } else if (role === 'vizier') {
-    // Administrative scroll in right hand
-    const scroll = cyl(0.035, 0.035, 0.34, 8, -0.04, -0.25, 0.28, mats.scroll)
+    // Tall Vizier staff of administrative office in left hand + sealed papyrus register in right hand
+    leftArmPivot.add(
+      cyl(0.022, 0.02, 1.38, 8, 0.04, -0.25, 0.2, mats.woodDark),
+      cyl(0.035, 0.024, 0.16, 8, 0.04, 0.46, 0.2, mats.gold),
+    )
+    const scroll = cyl(0.038, 0.038, 0.38, 8, -0.04, -0.25, 0.28, mats.scroll)
     scroll.rotation.z = Math.PI / 2
     rightArmPivot.add(scroll)
   } else if (role === 'craftsman') {
-    // Wooden brick trowel / mallet
+    // Wooden brick mallet in right hand + stone mason trowel in left hand
+    leftArmPivot.add(box(0.09, 0.18, 0.03, 0.04, -0.35, 0.2, mats.bronze))
     rightArmPivot.add(
       cyl(0.022, 0.022, 0.34, 6, -0.04, -0.24, 0.28, mats.woodDark),
-      box(0.11, 0.18, 0.1, -0.04, -0.08, 0.28, mats.wood),
+      box(0.12, 0.19, 0.11, -0.04, -0.07, 0.28, mats.wood),
     )
   } else {
-    // Linen spindle & thread bundle
+    // Industrial worker: weaving shuttle + flax yarn spool
+    leftArmPivot.add(box(0.06, 0.05, 0.34, 0.03, -0.36, 0.22, mats.wood))
     rightArmPivot.add(
       cyl(0.014, 0.018, 0.38, 6, -0.04, -0.22, 0.28, mats.wood),
-      new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), mats.linenRoyal),
+      new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), mats.linenRoyal),
     )
     rightArmPivot.children[rightArmPivot.children.length - 1].position.set(-0.04, -0.12, 0.28)
   }
@@ -1161,11 +1289,26 @@ export function stepKingdomNpcRig(
   const clampedYaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(desiredYaw), Math.cos(desiredYaw)), -0.78, 0.78)
   const idleScan = Math.sin(elapsed * 0.65 + phase) * 0.16
   rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleScan, clampedYaw, rig.attentiveBlend)
-  rig.headPivot.rotation.x = Math.sin(elapsed * 1.2 + phase) * 0.04
+  rig.headPivot.rotation.x = rig.role === 'vizier'
+    ? THREE.MathUtils.lerp(0.18, 0.02, rig.attentiveBlend) + Math.sin(elapsed * 1.2 + phase) * 0.03
+    : Math.sin(elapsed * 1.2 + phase) * 0.04
 
-  // Subtle greeting/gesture raise on right arm when approached
-  rig.rightArmPivot.rotation.x = -0.28 * rig.attentiveBlend + Math.sin(elapsed * 1.6 + phase) * 0.04
-  rig.leftArmPivot.rotation.x = Math.sin(elapsed * 1.4 + phase) * 0.03
+  // Class-distinct subtle animations: Vizier reads register, Craftsman tamps mallet, Worker pulls weaving shuttle
+  if (rig.role === 'craftsman') {
+    const tamp = Math.sin(elapsed * 3.4) * 0.18 * (1 - rig.attentiveBlend * 0.7)
+    rig.rightArmPivot.rotation.x = -0.34 * rig.attentiveBlend + tamp
+    rig.leftArmPivot.rotation.x = -0.1 * (1 - rig.attentiveBlend)
+  } else if (rig.role === 'worker') {
+    const shuttle = Math.sin(elapsed * 2.8) * 0.22 * (1 - rig.attentiveBlend * 0.7)
+    rig.rightArmPivot.rotation.x = -0.28 * rig.attentiveBlend + shuttle
+    rig.leftArmPivot.rotation.x = -shuttle * 0.75
+  } else if (rig.role === 'vizier') {
+    rig.rightArmPivot.rotation.x = -0.36 + Math.sin(elapsed * 1.4) * 0.03
+    rig.leftArmPivot.rotation.x = 0.02
+  } else {
+    rig.rightArmPivot.rotation.x = -0.28 * rig.attentiveBlend + Math.sin(elapsed * 1.6 + phase) * 0.04
+    rig.leftArmPivot.rotation.x = Math.sin(elapsed * 1.4 + phase) * 0.03
+  }
 }
 
 export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Scene): void {

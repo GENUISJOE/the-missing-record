@@ -618,7 +618,17 @@ export class LandWorld {
   private getNearbyPapyrus(): WorldEvidenceRecord | undefined {
     const pos = this.controller.player.position
     if (this.collected.has(LAND_EVIDENCE_ID)) return undefined
-    if (Math.hypot(pos.x - LAND_EVIDENCE_RECORD.position.x, pos.z - LAND_EVIDENCE_RECORD.position.z) <= 3.1 && Math.abs(pos.y - 0.2) < 1.8) {
+    const inConcealedChamber =
+      pos.x >= 13.4
+      && pos.x <= 22.6
+      && pos.z <= -302.6
+      && pos.z >= -314.6
+      && Math.abs(pos.y - 0.26) < 1.8
+    const radius = inConcealedChamber ? 5.6 : 3.1
+    if (
+      Math.hypot(pos.x - LAND_EVIDENCE_RECORD.position.x, pos.z - LAND_EVIDENCE_RECORD.position.z) <= radius
+      && Math.abs(pos.y - 0.2) < 1.8
+    ) {
       return LAND_EVIDENCE_RECORD
     }
     return undefined
@@ -679,6 +689,7 @@ export class LandWorld {
     const spanZ = LAND_BOUNDS.maxZ - LAND_BOUNDS.minZ
     const normX = (wx: number) => THREE.MathUtils.clamp((wx - LAND_BOUNDS.minX) / spanX, 0.03, 0.97)
     const normZ = (wz: number) => THREE.MathUtils.clamp((wz - LAND_BOUNDS.minZ) / spanZ, 0.03, 0.97)
+    const nextTarget = this.getNextMapTarget(normX, normZ)
     return {
       x: THREE.MathUtils.clamp((pos.x - LAND_BOUNDS.minX) / spanX, 0, 1),
       z: THREE.MathUtils.clamp((pos.z - LAND_BOUNDS.minZ) / spanZ, 0, 1),
@@ -700,7 +711,41 @@ export class LandWorld {
           collected: this.collected.has(LAND_EVIDENCE_ID),
         },
       ],
+      nextTarget,
     }
+  }
+
+  private getNextMapTarget(
+    normX: (wx: number) => number,
+    normZ: (wz: number) => number,
+  ): NonNullable<WorldHudState['map']>['nextTarget'] {
+    const pos = this.controller.player.position
+    if (!this.judgmentPassed) {
+      return { x: normX(0), z: normZ(-208), label: 'ميزان ماعت · قاعة الحساب', kind: 'station' }
+    }
+    if (!this.collected.has(LAND_EVIDENCE_ID)) {
+      const nextClue = LAND_CLUES.find(clue => !this.cluesFound.has(clue.id))
+      if (nextClue) {
+        const idx = LAND_CLUES.indexOf(nextClue) + 1
+        return {
+          x: normX(nextClue.position.x),
+          z: normZ(nextClue.position.z),
+          label: `الدليل ${idx} · حقل القصب`,
+          kind: 'evidence',
+        }
+      }
+      return {
+        x: normX(LAND_EVIDENCE_RECORD.position.x),
+        z: normZ(LAND_EVIDENCE_RECORD.position.z),
+        label: 'مخبأ البردية المفقودة',
+        kind: 'evidence',
+      }
+    }
+    if (pos.z < -230) {
+      const rp = this.afterlife.getReturnRoutePosition()
+      return { x: normX(rp.x), z: normZ(rp.z), label: 'طريق العودة المباشر', kind: 'gate' }
+    }
+    return { x: normX(this.returnPortalPos.x), z: normZ(this.returnPortalPos.z), label: 'بوابة العودة للأرشيف', kind: 'gate' }
   }
 
   getHudState(): WorldHudState {

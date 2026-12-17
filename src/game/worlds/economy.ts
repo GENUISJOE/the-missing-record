@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
+import { resolveCircleBoxCollisions } from '../archive/collision'
 import type { BoxCollider } from '../archive/types'
 import { ExplorerController } from './explorer-controller'
 import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from './economy-types'
@@ -101,7 +102,7 @@ const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Ve
   'state-role': { label: 'استمع إلى شرح المشرف عند خريطة الزراعة', position: new THREE.Vector3(-20, 0, -16), prerequisite: 'market-trade' },
   'record-comparison': { label: 'قارن سجل التجارة القديم بسجل الدولة', position: new THREE.Vector3(-20, 0, -23), prerequisite: 'state-role' },
   'hidden-chamber': { label: 'فعّل آلية الأرضية واستخرج سجل الزراعة المفقود', position: new THREE.Vector3(8, 0, 8), prerequisite: 'record-comparison' },
-  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(8, 0, 8), prerequisite: 'hidden-chamber' },
+  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(12, 0, 8), prerequisite: 'hidden-chamber' },
 }
 
 function evidence(id: string, title: string, location: string, description: string, clue: string, position: THREE.Vector3): WorldEvidenceRecord {
@@ -199,7 +200,6 @@ export class EconomyWorld implements PlayableWorld {
   private disposed = false
   private returnCompletion?: () => void
   private mountedTransport: 'boat' | 'donkeys' | null = null
-  private mountedCameraTarget = new THREE.Vector3()
 
   constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: EconomyWorldOptions = {}) {
     this.renderer = renderer
@@ -333,6 +333,7 @@ export class EconomyWorld implements PlayableWorld {
     this.controller.attachTo(this.scene)
   }
   detachPlayer(): void {
+    this.controller.setMountedMode(false)
     this.controller.detach()
   }
   waitForReturnGatewayOpen(): Promise<void> {
@@ -401,11 +402,30 @@ export class EconomyWorld implements PlayableWorld {
     this.elapsed += dt
     this.visualRes.waterUniforms.uTime.value = this.elapsed
     this.stepMountedTransport(dt)
+    const boatJustFinished = this.stepBoatJourney(dt)
+    const caravanJustFinished = this.stepCaravanJourney(dt)
     this.controller.step(dt, this.getCollisionContext())
+    if (!this.mountedTransport && !boatJustFinished && this.state.boatCargoLoaded && !this.state.boatArrived && this.state.boatJourneyProgress > 0) {
+      this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
+    }
+    if (!this.mountedTransport && !caravanJustFinished && this.state.donkeyCargoLoaded && !this.state.caravanArrived && this.state.caravanJourneyProgress > 0) {
+      this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
+    }
+    const pos = this.controller.player.position
+    if (
+      this.state.chamberOpen
+      && !this.state.chamberEntered
+      && pos.y <= -2.2
+      && pos.x > 5
+      && pos.x < 11
+      && pos.z > 5
+      && pos.z < 12
+    ) {
+      this.state.chamberEntered = true
+      this.applyVisualState()
+      this.emitProgress()
+    }
     this.skyDome.position.set(this.controller.player.position.x, 0, this.controller.player.position.z)
-    this.stepBoatJourney(dt)
-    this.stepCaravanJourney(dt)
-    this.updateMountedCamera()
     this.boatHull.position.y = Math.sin(this.elapsed * 1.8) * 0.04
     this.boatHull.rotation.z = Math.sin(this.elapsed * 1.2) * 0.015
 
@@ -569,8 +589,68 @@ export class EconomyWorld implements PlayableWorld {
           { id: 'economy-boat', x: boatMap.x, z: boatMap.z, active: this.state.boatCargoLoaded || this.state.boatArrived },
           { id: 'economy-donkeys', x: donkeyMap.x, z: donkeyMap.z, active: this.state.donkeyCargoLoaded || this.state.caravanArrived },
         ],
+        nextTarget: this.getNextMapTarget(next, finished),
       },
     }
+  }
+
+  private getNextMapTarget(
+    next: EconomyActivityId | undefined,
+    finished: boolean,
+  ): NonNullable<WorldHudState['map']>['nextTarget'] {
+    const project = (wx: number, wz: number) => projectEconomyPoint(wx, wz)
+    if (finished) {
+      return { ...project(0, 13), label: 'بوابة العودة للأرشيف', kind: 'gate' }
+    }
+    const pendingEvidence = ECONOMY_EVIDENCE.find(
+      record => !this.collected.has(record.id) && this.isEvidenceAvailable(record.id),
+    )
+    if (!next) {
+      if (pendingEvidence) {
+        return { ...project(pendingEvidence.position.x, pendingEvidence.position.z), label: pendingEvidence.title, kind: 'evidence' }
+      }
+      return { ...project(0, 13), label: 'بوابة العودة للأرشيف', kind: 'gate' }
+    }
+    if (next === 'scribe-briefing') return { ...project(12, 8), label: 'الكاتب (بدء التحقيق)', kind: 'npc' }
+    if (next === 'irrigation') {
+      return !this.state.irrigationGatesOpen
+        ? { ...project(-18, 6), label: 'فتح بوابة القناة', kind: 'station' }
+        : { ...project(-12, 2), label: 'إصلاح القناة', kind: 'station' }
+    }
+    if (next === 'sowing') {
+      const id = PLOT_IDS.find(plot => !this.state.plantedPlots.includes(plot))
+      const pt = id ? this.plantedPlotPositions.get(id)! : stationInfo.sowing.position
+      return { ...project(pt.x, pt.z), label: 'حقول البذر', kind: 'station' }
+    }
+    if (next === 'harvest') {
+      const id = HARVEST_IDS.find(section => !this.state.harvestedSections.includes(section))
+      const pt = id ? this.harvestPositions.get(id)! : stationInfo.harvest.position
+      return { ...project(pt.x, pt.z), label: 'حصاد القمح', kind: 'station' }
+    }
+    if (next === 'fishing') return { ...project(19, 10), label: 'مصيد النيل', kind: 'station' }
+    if (next === 'boat-transport') {
+      if (!this.state.boatCargoLoaded) return { ...project(18, 15), label: 'تحميل القارب', kind: 'station' }
+      if (!this.state.boatArrived) return { ...project(this.boat.position.x, this.boat.position.z), label: 'رحلة القارب', kind: 'station' }
+      return { ...project(14.5, -10.2), label: 'تفريغ المرفأ الشرقي', kind: 'station' }
+    }
+    if (next === 'donkey-transport') {
+      if (!this.state.donkeyCargoLoaded) return { ...project(4, 4), label: 'تحميل قافلة الحمير', kind: 'station' }
+      if (!this.state.caravanArrived) return { ...project(this.donkeys.position.x, this.donkeys.position.z), label: 'مسار القافلة', kind: 'station' }
+      return { ...project(4, -12), label: 'تفريغ بالسوق', kind: 'station' }
+    }
+    if (next === 'market-trade') return { ...project(1.5, -12.2), label: 'السوق والميزان', kind: 'station' }
+    if (next === 'state-role') return { ...project(-18, -14), label: 'مبنى الإدارة', kind: 'station' }
+    if (next === 'record-comparison') {
+      if (!this.state.oldRecordViewed) return { ...project(-22.5, -18), label: 'سجل السوق القديم', kind: 'station' }
+      if (!this.state.stateRecordViewed) return { ...project(-17.5, -18), label: 'سجل الدولة', kind: 'station' }
+      return { ...project(-20, -23), label: 'مطابقة السجلين', kind: 'station' }
+    }
+    if (next === 'hidden-chamber') {
+      if (!this.state.mechanismActivated) return { ...project(8, 4.5), label: 'آلية الأرضية', kind: 'station' }
+      if (!this.state.chamberEntered) return { ...project(8, 6.2), label: 'مدخل الحجرة الخفية', kind: 'station' }
+      return { ...project(8, 8), label: 'سجل الزراعة المفقود', kind: 'evidence' }
+    }
+    return { ...project(12, 8), label: 'سلّم السجل للكاتب', kind: 'npc' }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
@@ -585,9 +665,9 @@ export class EconomyWorld implements PlayableWorld {
     if (
       this.returnOpen
       && this.returnGatewayCollider.active === false
-      && Math.abs(p.x) <= 1.85
-      && p.z >= 12.4
-      && p.z <= 13.45
+      && Math.abs(p.x) <= 1.9
+      && p.z >= 12.25
+      && p.z <= 13.65
     ) {
       return { type: 'return-to-archive' }
     }
@@ -695,7 +775,7 @@ export class EconomyWorld implements PlayableWorld {
     if (id === 'hidden-chamber') return Math.hypot(p.x - 8, p.z - 8) < 6 || Math.hypot(p.x - 8, p.z - 4.5) < 6
     if (id === 'irrigation') return Math.hypot(p.x + 18, p.z - 6) < 4.5 || Math.hypot(p.x + 12, p.z - 2) < 4.5
     if (id === 'fishing') return this.isNearFishing()
-    if (id === 'boat-transport') return Math.hypot(p.x - 18, p.z - 15) < 4.5 || Math.hypot(p.x - 4, p.z + 12) < 4.5
+    if (id === 'boat-transport') return Math.hypot(p.x - 18, p.z - 15) < 4.5 || Math.hypot(p.x - 14.5, p.z + 10.2) < 4.8 || Math.hypot(p.x - 4, p.z + 12) < 4.5
     if (id === 'donkey-transport') return Math.hypot(p.x - 4, p.z - 4) < 4.5 || Math.hypot(p.x - 4, p.z + 12) < 4.5
     return Math.hypot(p.x - stationInfo[id].position.x, p.z - stationInfo[id].position.z) < 4.5
   }
@@ -727,7 +807,9 @@ export class EconomyWorld implements PlayableWorld {
         ? 'اكتشف آلية الأرضية قرب المخزن'
         : !this.state.chamberEntered
           ? 'انزل عبر الدرج إلى الحجرة'
-          : 'ابحث عن سجل الزراعة داخل الحجرة'
+          : !this.state.missingRecordCollected
+            ? 'ابحث عن سجل الزراعة داخل الحجرة'
+            : 'تأكيد العثور على سجل الزراعة المفقود'
     if (id === 'scribe-confirm') return 'سلّم سجل الزراعة إلى الكاتب'
     if (id === 'boat-transport') {
       if (!this.state.boatCargoLoaded) return 'حمّل الحبوب والسمك على القارب'
@@ -796,7 +878,7 @@ export class EconomyWorld implements PlayableWorld {
   private handleBoatInteraction(): void {
     const p = this.controller.player.position
     const nearBoat = Math.hypot(p.x - 18, p.z - 15) < 4.5
-    const nearMarket = Math.hypot(p.x - 4, p.z + 12) < 4.5
+    const nearUnloadDock = Math.hypot(p.x - 14.5, p.z + 10.2) < 4.8 || Math.hypot(p.x - 4, p.z + 12) < 4.5
     if (
       !this.state.boatUnloaded &&
       !this.state.boatCargoLoaded &&
@@ -820,7 +902,7 @@ export class EconomyWorld implements PlayableWorld {
       this.emitProgress()
       return
     }
-    if (this.state.boatArrived && !this.state.boatUnloaded && nearMarket) {
+    if (this.state.boatArrived && !this.state.boatUnloaded && nearUnloadDock) {
       this.state.boatUnloaded = true
       this.state.boatCargoLoaded = false
       this.state.marketGrain += this.state.boatCargoProduce
@@ -937,12 +1019,12 @@ export class EconomyWorld implements PlayableWorld {
       this.emitProgress()
     }
   }
-  private stepBoatJourney(dt: number): void {
-    if (!this.state.boatCargoLoaded || this.state.boatArrived || this.state.boatJourneyProgress <= 0) return
+  private stepBoatJourney(dt: number): boolean {
+    if (!this.state.boatCargoLoaded || this.state.boatArrived || this.state.boatJourneyProgress <= 0) return false
     this.state.boatJourneyProgress = Math.min(1, this.state.boatJourneyProgress + dt * 0.22)
     const t = this.state.boatJourneyProgress
-    // The route stays on the actual river and basin: harbour approach -> main Nile -> basin mouth -> unloading dock.
-    const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [4.5, -12.0]]
+    // Route stays strictly on the Nile river and eastern harbor basin quay, well east of the donkey road.
+    const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [16.8, -10.2]]
     const scaled = t * (route.length - 1)
     const segment = Math.min(route.length - 2, Math.floor(scaled))
     const localT = Math.min(1, scaled - segment)
@@ -953,30 +1035,37 @@ export class EconomyWorld implements PlayableWorld {
     if (this.mountedTransport !== 'boat') this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
     if (t >= 1) {
       this.state.boatArrived = true
-      this.dismountTransport(new THREE.Vector3(4, 0, -12), Math.PI)
+      this.dismountTransport(new THREE.Vector3(14.5, 0, -10.2), Math.PI * 0.5)
+      this.emitProgress()
+      return true
     }
     this.emitProgress()
+    return false
   }
-  private stepCaravanJourney(dt: number): void {
-    if (!this.state.donkeyCargoLoaded || this.state.caravanArrived || this.state.caravanJourneyProgress <= 0) return
-    if (this.mountedTransport === 'donkeys' && Math.hypot(this.input.move.x, this.input.move.y) >= 0.02) return
+  private stepCaravanJourney(dt: number): boolean {
+    if (!this.state.donkeyCargoLoaded || this.state.caravanArrived || this.state.caravanJourneyProgress <= 0) return false
+    if (this.mountedTransport === 'donkeys' && Math.hypot(this.input.move.x, this.input.move.y) >= 0.02) return false
     this.state.caravanJourneyProgress = Math.min(1, this.state.caravanJourneyProgress + dt * 0.18)
     const t = this.state.caravanJourneyProgress
     this.donkeys.position.set(4, 0, 4 - 16 * t)
     if (this.mountedTransport !== 'donkeys') this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
     if (t >= 1) {
       this.state.caravanArrived = true
-      this.dismountTransport(new THREE.Vector3(4, 0, -12), Math.PI)
+      this.dismountTransport(new THREE.Vector3(5.6, 0, -11.2), Math.PI * 0.5)
+      this.emitProgress()
+      return true
     }
     this.emitProgress()
+    return false
   }
   private stepMountedTransport(dt: number): void {
     if (this.mountedTransport !== 'donkeys') return
     const move = this.input.move
     if (Math.hypot(move.x, move.y) < 0.02) return
     const speed = this.input.held('sprint') ? 5.2 : 2.8
-    this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + move.x * speed * dt, -28, 28)
+    this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + move.x * speed * dt, -28, 17.8)
     this.donkeys.position.z = THREE.MathUtils.clamp(this.donkeys.position.z + move.y * speed * dt, -27, 20)
+    resolveCircleBoxCollisions(this.donkeys.position, 0.92, this.colliders, ECONOMY_BOUNDS, 0)
     this.donkeys.rotation.y = Math.atan2(move.x, move.y)
   }
 
@@ -988,23 +1077,15 @@ export class EconomyWorld implements PlayableWorld {
     this.controller.player.position.copy(localSeat)
     this.controller.player.rotation.y = kind === 'boat' ? 0 : Math.PI
     this.mountedTransport = kind
-    this.controller.setInputLocked(true)
+    this.controller.setMountedMode(true)
   }
 
   private dismountTransport(position: THREE.Vector3, yaw: number): void {
     if (!this.mountedTransport) return
     this.scene.attach(this.controller.player)
+    this.controller.setMountedMode(false)
     this.controller.setPose(position, yaw)
     this.mountedTransport = null
-    this.controller.setInputLocked(false)
-  }
-
-  private updateMountedCamera(): void {
-    if (!this.mountedTransport) return
-    const worldPosition = this.controller.player.getWorldPosition(new THREE.Vector3())
-    this.controller.camera.position.lerp(worldPosition.clone().add(new THREE.Vector3(0, 1.58, 0)), 0.35)
-    this.mountedCameraTarget.set(0, 1.45, -6).applyMatrix4(this.controller.player.matrixWorld)
-    this.controller.camera.lookAt(this.mountedCameraTarget)
   }
 
   private applyVisualState(): void {
@@ -1039,10 +1120,19 @@ export class EconomyWorld implements PlayableWorld {
     if (chamberMarker) {
       chamberMarker.position.set(8, this.state.chamberOpen ? -2.92 : 0.06, this.state.chamberOpen ? 8 : 4.5)
     }
-    if (this.state.boatArrived) this.boat.position.set(4, 0, -12)
-    else if (this.state.boatCargoLoaded && this.state.boatJourneyProgress > 0) {
+    if (this.state.boatArrived) {
+      this.boat.position.set(16.8, 0, -10.2)
+      this.boat.rotation.y = -Math.PI * 0.5
+    } else if (this.state.boatCargoLoaded && this.state.boatJourneyProgress > 0) {
       const t = this.state.boatJourneyProgress
-      this.boat.position.set(18 - 14 * t, 0, 15 - 27 * t)
+      const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [16.8, -10.2]]
+      const scaled = t * (route.length - 1)
+      const segment = Math.min(route.length - 2, Math.floor(scaled))
+      const localT = Math.min(1, scaled - segment)
+      const [x0, z0] = route[segment]
+      const [x1, z1] = route[segment + 1]
+      this.boat.position.set(THREE.MathUtils.lerp(x0, x1, localT), 0, THREE.MathUtils.lerp(z0, z1, localT))
+      this.boat.rotation.y = Math.atan2(x1 - x0, z1 - z0)
     }
     if (this.state.caravanArrived) this.donkeys.position.set(4, 0, -12)
     else if (this.state.donkeyCargoLoaded && this.state.caravanJourneyProgress > 0) {
@@ -1061,20 +1151,21 @@ export class EconomyWorld implements PlayableWorld {
     if (id === 'economy-clay-tablet') return this.activities.has('record-comparison')
     if (id === 'economy-market-discrepancy') return this.activities.has('market-trade')
     if (id === 'economy-missing-register') {
-      return this.state.chamberEntered && (this.collected.size >= 4 || this.state.missingRecordCollected || this.activities.has('hidden-chamber'))
+      return this.state.chamberEntered || this.state.missingRecordCollected || this.activities.has('hidden-chamber')
     }
     return !!record
   }
   private getNearbyEvidence(): WorldEvidenceRecord | undefined {
     const p = this.controller.player.position
     const isUnderground = p.y < -1.0
-    return ECONOMY_EVIDENCE.find(
-      record =>
-        !this.collected.has(record.id) &&
-        (record.id === 'economy-missing-register') === isUnderground &&
-        this.isEvidenceAvailable(record.id) &&
-        Math.hypot(p.x - record.position.x, p.z - record.position.z) < 3.6,
-    )
+    return ECONOMY_EVIDENCE.find(record => {
+      if (this.collected.has(record.id)) return false
+      const isFinalRegister = record.id === 'economy-missing-register'
+      if (isFinalRegister !== isUnderground) return false
+      if (!this.isEvidenceAvailable(record.id)) return false
+      const radius = isFinalRegister && isUnderground ? 5.8 : 3.6
+      return Math.hypot(p.x - record.position.x, p.z - record.position.z) < radius
+    })
   }
   private isNearReturn(): boolean {
     const p = this.controller.player.position
@@ -1149,19 +1240,39 @@ export class EconomyWorld implements PlayableWorld {
       mesh.position.set((x0 + x1) * 0.5, -0.04, (z0 + z1) * 0.5)
       terrain.add(mesh)
     }
-    addSandSlab(-55, 55, -50, 4.65)
-    addSandSlab(-55, 55, 7.95, 50)
-    addSandSlab(-55, 6.5, 4.65, 7.95)
-    addSandSlab(9.5, 55, 4.65, 7.95)
+    addSandSlab(-110, 110, -110, 4.65)
+    addSandSlab(-110, 110, 7.95, 110)
+    addSandSlab(-110, 6.5, 4.65, 7.95)
+    addSandSlab(9.5, 110, 4.65, 7.95)
 
-    // Smooth desert dunes framing the horizon outside the walkable perimeter
+    // Distinct fertile green Nile alluvial valley corridor contrasting clearly against golden outer desert dunes
+    const addValleyStrip = (x0: number, x1: number, z0: number, z1: number) => {
+      const w = x1 - x0
+      const d = z1 - z0
+      const geo = new THREE.PlaneGeometry(w, d, 2, 4)
+      const mesh = new THREE.Mesh(geo, mats.valleyMeadow)
+      mesh.rotation.x = -Math.PI / 2
+      mesh.position.set((x0 + x1) * 0.5, -0.015, (z0 + z1) * 0.5)
+      terrain.add(mesh)
+    }
+    addValleyStrip(-24, 6.4, -76, 4.65)
+    addValleyStrip(-24, 6.4, 7.95, 76)
+    addValleyStrip(-24, 6.4, 4.65, 7.95)
+    addValleyStrip(9.6, 18.8, -76, 76)
+    addValleyStrip(29.8, 38.5, -76, 76)
+
+    // Smooth outer desert dunes framing the green Nile valley corridor
     const dunes: Array<[number, number, number, number, number]> = [
       [-46, -24, 18, 2.8, 14],
       [-45, 14, 16, 2.5, 18],
+      [-44, -55, 22, 3.1, 18],
+      [-44, 52, 20, 2.9, 18],
       [-26, -44, 20, 2.9, 13],
       [8, -46, 24, 3.0, 14],
-      [44, -16, 17, 2.6, 20],
-      [44, 16, 16, 2.4, 16],
+      [48, -16, 17, 2.6, 20],
+      [48, 16, 16, 2.4, 16],
+      [46, -54, 19, 2.9, 18],
+      [46, 52, 18, 2.8, 18],
       [-22, 41, 18, 2.7, 12],
       [18, 40, 17, 2.5, 12],
     ]
@@ -1172,13 +1283,14 @@ export class EconomyWorld implements PlayableWorld {
       terrain.add(mound)
     }
 
-    // Dressed stone & packed sand avenues connecting all zones cleanly
+    // Dressed stone & packed sand avenues connecting all zones cleanly (including eastern harbor pier road)
     const avenue = this.box(5.2, 0.06, 46, 0, 0.015, 4, mats.sandPath)
     const adminPlazaRoad = this.box(22, 0.06, 4.4, -10.5, 0.015, -16, mats.sandPath)
     const caravanLane = this.box(2.6, 0.05, 19, 4, 0.012, -4, mats.sandPath)
     const villageCrossRoad = this.box(20, 0.05, 3.2, 8.5, 0.014, 8, mats.sandPath)
     const harborPath = this.box(8, 0.05, 3.4, 15, 0.014, 12.5, mats.sandPath)
-    terrain.add(avenue, adminPlazaRoad, caravanLane, villageCrossRoad, harborPath)
+    const quayRoad = this.box(10.5, 0.05, 3.2, 9.8, 0.014, -10.2, mats.sandPath)
+    terrain.add(avenue, adminPlazaRoad, caravanLane, villageCrossRoad, harborPath, quayRoad)
 
     // Low desert curb stones bordering the central main avenue
     for (let z = -12; z <= 24; z += 4) {
@@ -1197,34 +1309,34 @@ export class EconomyWorld implements PlayableWorld {
     const banksGroup = new THREE.Group()
     banksGroup.name = 'RiverBanksAndCanals'
 
-    // Nile River (animated reflective water + deeper riverbed + sloped banks)
-    const riverBed = this.box(11, 0.15, 68, 24, -0.22, -2, mats.soilMoist)
-    const nilePlane = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 66, 12, 48), mats.waterNile)
+    // Greatly lengthened Nile River (stretches 190m north-south past horizon dunes)
+    const riverBed = this.box(11.6, 0.15, 192, 24.4, -0.22, 0, mats.soilMoist)
+    const nilePlane = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 190, 14, 72), mats.waterNile)
     nilePlane.rotation.x = -Math.PI / 2
-    nilePlane.position.set(24, 0.06, -2)
+    nilePlane.position.set(24.4, 0.06, 0)
     waterGroup.add(nilePlane)
     banksGroup.add(riverBed)
 
-    // Market harbor canal basin extending east of the caravan lane (x = 5.4..21, z = -12.4..-8.0)
-    const basinBed = this.box(16, 0.12, 4.4, 13.2, -0.18, -10.2, mats.soilMoist)
-    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(15.6, 4.2, 12, 8), mats.waterNile)
+    // Eastern Nile harbor unloading basin (x = 15.8..21.4, z = -12.4..-8.0) keeping market & donkey road completely clear
+    const basinBed = this.box(6.2, 0.12, 4.4, 18.6, -0.18, -10.2, mats.soilMoist)
+    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 4.2, 8, 8), mats.waterNile)
     basinWater.rotation.x = -Math.PI / 2
-    basinWater.position.set(13.2, 0.055, -10.2)
+    basinWater.position.set(18.6, 0.055, -10.2)
     waterGroup.add(basinWater)
     banksGroup.add(
       basinBed,
-      this.box(0.42, 0.24, 4.6, 5.3, 0.08, -10.2, mats.limestone),
-      this.box(13.5, 0.24, 0.36, 12.2, 0.08, -12.4, mats.limestone),
-      // Wooden unloading pier step at (4.5, -12) beside the basin
-      this.box(2.2, 0.14, 2.1, 4.5, 0.07, -12, mats.wood),
+      this.box(0.42, 0.24, 4.6, 15.7, 0.08, -10.2, mats.limestone),
+      this.box(5.6, 0.24, 0.36, 18.5, 0.08, -12.4, mats.limestone),
+      // Wooden harbor unloading pier at (14.8, -10.2) beside the harbor basin
+      this.box(2.4, 0.14, 2.8, 14.8, 0.07, -10.2, mats.wood),
     )
-    this.collider(13.2, -10.2, 7.9, 2.25)
+    this.collider(18.6, -10.2, 2.8, 2.25, 0, -0.5, 2.5)
 
     // Mud & stone riverbank terrace edging along x = 18.6
     for (const seg of [
-      [-28, -14.5],
+      [-68, -14.5],
       [-7.5, 5],
-      [12.5, 27],
+      [12.5, 68],
     ] as const) {
       const len = seg[1] - seg[0]
       const cz = (seg[0] + seg[1]) * 0.5
@@ -1245,8 +1357,8 @@ export class EconomyWorld implements PlayableWorld {
       this.collider(17.4, z, 1.4, 0.85)
     }
 
-    // Reed clusters along the Nile shore
-    const reedSpots = [-26, -21, -16, -6, 0, 4, 13, 20, 25]
+    // Reed clusters extending far north and south along both Nile shores
+    const reedSpots = [-58, -48, -38, -30, -26, -21, -16, -6, 0, 4, 13, 20, 25, 34, 44, 56]
     for (let i = 0; i < reedSpots.length; i += 1) {
       const rz = reedSpots[i]
       const clump = new THREE.Group()
@@ -1375,13 +1487,17 @@ export class EconomyWorld implements PlayableWorld {
     this.add(banksGroup)
     this.add(waterGroup, false, true)
 
-    // Date palms lining the Nile banks and canals for lush vertical silhouette
+    // Date palms lining the Nile banks, green valley edge, and distant river stretches
     const palmCoords: Array<[number, number, number]> = [
+      [16.8, -52, 7.1],
+      [16.8, -38, 6.8],
       [16.8, -26, 6.8],
       [17.2, -16, 7.2],
       [17.2, -6, 6.4],
       [16.8, 3.5, 7.0],
       [16.8, 21, 6.7],
+      [16.8, 38, 7.0],
+      [16.8, 54, 6.9],
       [-23, -10, 6.5],
       [-16.5, 9.2, 6.2],
       [-22, 13.5, 6.8],
@@ -1394,13 +1510,22 @@ export class EconomyWorld implements PlayableWorld {
       const palm = buildDatePalm(this.visualRes, h, idx + 1)
       palm.position.set(px, 0, pz)
       palms.add(palm)
-      this.collider(px, pz, 0.3, 0.3)
+      if (Math.abs(pz) <= 32) this.collider(px, pz, 0.28, 0.28)
     })
     this.add(palms)
-    // Deep Nile river water boundary keeping shoreline walkable while stopping river walk-in
-    this.collider(25.0, -11.5, 5.4, 19.5)
-    this.collider(25.8, 10.0, 5.0, 2.0)
-    this.collider(25.0, 21.5, 5.4, 9.5)
+    // Water-blocking colliders: prevent walking or riding donkeys onto the Nile river or irrigation canals (while keeping bridge crossings open)
+    this.collider(24.4, -23.5, 5.4, 11.0, 0, -0.5, 2.5)
+    this.collider(24.8, -10.2, 4.6, 2.3, 0, -0.5, 2.5)
+    this.collider(24.4, 0.1, 5.4, 7.9, 0, -0.5, 2.5)
+    this.collider(25.8, 10.0, 5.0, 2.1, 0, -0.5, 2.5)
+    this.collider(24.4, 22.8, 5.4, 10.6, 0, -0.5, 2.5)
+    // Canal water colliders between bridges (player walks over wooden bridges at x = 0 and x = 4)
+    this.collider(-12.6, -8.0, 10.0, 0.65, 0, -0.5, 2.5)
+    this.collider(11.8, -8.0, 6.4, 0.65, 0, -0.5, 2.5)
+    this.collider(-12.6, 2.0, 10.0, 0.65, 0, -0.5, 2.5)
+    this.collider(11.8, 2.0, 6.4, 0.65, 0, -0.5, 2.5)
+    this.collider(-12.6, 11.2, 10.0, 0.65, 0, -0.5, 2.5)
+    this.collider(10.6, 11.2, 7.8, 0.65, 0, -0.5, 2.5)
   }
 
   private buildFields(): void {
@@ -1681,19 +1806,28 @@ export class EconomyWorld implements PlayableWorld {
     this.scribeGroup.position.set(12, 0, 8)
     this.scribeGroup.rotation.y = -0.65
     this.add(this.scribeGroup)
-    this.collider(12, 8, 0.45, 0.45)
+    this.collider(12, 8, 0.38, 0.38)
 
     const scribeDesk = new THREE.Group()
-    scribeDesk.position.set(12.8, 0, 8.5)
+    scribeDesk.name = 'scribe station pavilion'
+    scribeDesk.position.set(13.1, 0, 8.4)
     scribeDesk.add(
+      this.box(2.3, 0.06, 2.3, -0.05, 0.03, -0.1, mats.thatch),
       this.box(0.85, 0.72, 0.62, 0, 0.36, 0, mats.wood),
       this.cyl(0.045, 0.045, 0.5, 8, 0.1, 0.76, 0, mats.linen),
       buildAmphora(mats.terracotta, 0.75),
+      // Shaded linen canopy over the Scribe station (clear of the granary east wall at x = 11.7)
+      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.27, -1.15, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.27, -1.15, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.27, 0.95, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.27, 0.95, mats.woodDark),
+      this.box(2.35, 0.08, 2.35, 0.0, 2.56, -0.1, mats.awningCream),
+      this.box(0.28, 0.05, 0.22, -0.2, 0.75, 0.15, mats.lapis),
     )
-    scribeDesk.children[1].rotation.z = Math.PI / 2
-    scribeDesk.children[2].position.set(-0.62, 0, -0.1)
+    scribeDesk.children[2].rotation.z = Math.PI / 2
+    scribeDesk.children[3].position.set(-0.62, 0, -0.1)
     this.add(scribeDesk)
-    this.collider(12.8, 8.5, 0.52, 0.4)
+    this.collider(13.1, 8.4, 0.45, 0.35)
 
     // Dedicated livestock paddock safely west of caravan lane at (-5.8, 0, 7.2)
     const livestock = new THREE.Group()
@@ -1830,12 +1964,12 @@ export class EconomyWorld implements PlayableWorld {
       stall.add(jar, basket, sack)
 
       market.add(stall)
-      this.collider(x, -14, 1.8, 1.1)
+      this.collider(x, -14, 1.65, 0.92)
     }
 
-    // Weighing station support gallows (stays upright while cross-beam `this.marketScale` tilts!)
+    // Weighing station support gallows placed beside stalls at (1.5, 0, -12.2) so caravan stops cleanly at (4, -12)
     const scaleStand = new THREE.Group()
-    scaleStand.position.set(4, 0, -11.5)
+    scaleStand.position.set(1.5, 0, -12.2)
     scaleStand.add(
       this.cyl(0.32, 0.38, 0.18, 10, 0, 0.09, 0, mats.limestone),
       this.cyl(0.08, 0.1, 2.15, 8, 0, 1.15, 0, mats.woodDark),
@@ -1847,7 +1981,7 @@ export class EconomyWorld implements PlayableWorld {
     // Pivoting balance beam & hanging bronze pans
     this.marketScale = new THREE.Group()
     this.marketScale.name = 'grain weighing scale'
-    this.marketScale.position.set(4, 2.08, -11.5)
+    this.marketScale.position.set(1.5, 2.08, -12.2)
     this.marketScale.add(this.box(2.5, 0.09, 0.11, 0, 0, 0, mats.bronze))
     for (const px of [-1.02, 1.02]) {
       this.marketScale.add(
@@ -1857,12 +1991,12 @@ export class EconomyWorld implements PlayableWorld {
       )
     }
     this.add(this.marketScale)
-    this.collider(4, -11.5, 0.38, 0.38)
+    this.collider(1.5, -12.2, 0.38, 0.38)
 
-    // Delivered grain sacks cluster at (2.8, 0, -11.5)
+    // Delivered grain sacks cluster at (2.2, 0, -11.0)
     const grainPile = new THREE.Group()
     grainPile.name = 'delivered grain sacks'
-    grainPile.position.set(2.8, 0, -11.5)
+    grainPile.position.set(2.2, 0, -11.0)
     for (const [sx, sz, rot] of [
       [-0.35, -0.2, 0.2],
       [0.25, -0.1, -0.3],
@@ -1875,15 +2009,15 @@ export class EconomyWorld implements PlayableWorld {
     }
     this.marketGrain = grainPile
     this.add(this.marketGrain)
-    this.collider(2.8, -11.5, 0.52, 0.46)
+    this.collider(2.2, -11.0, 0.52, 0.46)
 
-    // Delivered fish wicker basket at (5.3, 0, -11.5)
+    // Delivered fish wicker basket at (6.4, 0, -11.5)
     const mFish = buildWickerBasket(mats.wicker, mats.fishSilver, 0.52, 0.42)
     mFish.name = 'delivered fish basket'
-    mFish.position.set(5.3, 0, -11.5)
+    mFish.position.set(6.4, 0, -11.5)
     this.marketFish = mFish
     this.add(this.marketFish)
-    this.collider(5.3, -11.5, 0.46, 0.46)
+    this.collider(6.4, -11.5, 0.46, 0.46)
     this.add(market)
 
     // Fishermen's harbour shelter & plank dock at (18.4, 0, 10)
@@ -2148,8 +2282,8 @@ export class EconomyWorld implements PlayableWorld {
     )
     root.add(left, right, this.box(0.18, 1.6, 0.14, 0, 3.3, -0.76, glow))
     this.add(root)
-    this.collider(-3.0, 13, 1.08, 0.72)
-    this.collider(3.0, 13, 1.08, 0.72)
+    this.collider(-3.0, 13, 0.98, 0.62)
+    this.collider(3.0, 13, 0.98, 0.62)
     const collider = { x: 0, z: 13, hx: 1.95, hz: 0.55, cos: 1, sin: 0, active: true }
     this.colliders.push(collider)
     return { left, right, glow, collider }

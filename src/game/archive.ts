@@ -141,30 +141,30 @@ export const ARCHIVE_GATEWAY_COLORS = {
 
 const ECONOMY_GATEWAY_PALETTE: GatewayPalette = {
   accent: ARCHIVE_GATEWAY_COLORS.economy,
-  emissive: '#397ac4',
-  portalBackdrop: '#04172d',
-  portalLight: '#5ca8f0',
+  emissive: '#3d8dff',
+  portalBackdrop: '#041a38',
+  portalLight: '#58a8ff',
   shader: {
-    deep: [0.012, 0.035, 0.082],
-    primary: [0.045, 0.25, 0.52],
-    glow: [0.3, 0.64, 0.96],
+    deep: [0.015, 0.06, 0.16],
+    primary: [0.07, 0.36, 0.88],
+    glow: [0.24, 0.68, 1.0],
     gold: [0.96, 0.76, 0.32],
-    mote: [0.3, 0.62, 0.98],
+    mote: [0.3, 0.7, 1.0],
     moteGold: [0.98, 0.8, 0.36],
   },
 }
 
 const KINGDOM_GATEWAY_PALETTE: GatewayPalette = {
   accent: ARCHIVE_GATEWAY_COLORS.kingdom,
-  emissive: '#b3435b',
-  portalBackdrop: '#260b15',
-  portalLight: '#d9667f',
+  emissive: '#e02844',
+  portalBackdrop: '#29060d',
+  portalLight: '#f04a62',
   shader: {
-    deep: [0.07, 0.012, 0.028],
-    primary: [0.42, 0.075, 0.16],
-    glow: [0.88, 0.27, 0.4],
+    deep: [0.1, 0.01, 0.025],
+    primary: [0.64, 0.07, 0.16],
+    glow: [0.98, 0.24, 0.34],
     gold: [0.96, 0.76, 0.32],
-    mote: [0.95, 0.34, 0.47],
+    mote: [0.98, 0.3, 0.42],
     moteGold: [0.98, 0.8, 0.36],
   },
 }
@@ -336,6 +336,8 @@ export class ArchiveScene {
   private finaleSpeechTriggered = false
   private finaleSubtitleCleared = false
   private finaleAnubisFadeBurst = false
+  private finaleDialogueReleased = false
+  private finaleThirdPersonSwitched = false
   private torchDimFactor = 1
   private sceneDim = 0
 
@@ -573,20 +575,58 @@ export class ArchiveScene {
     this.finaleSpeechTriggered = false
     this.finaleSubtitleCleared = false
     this.finaleAnubisFadeBurst = false
+    this.finaleDialogueReleased = false
+    this.finaleThirdPersonSwitched = false
     this.setInputLocked(true)
+    this.controller.setLookOnlyMode(null)
     this.setCameraMode('first')
     this.player.visible = true
     this.playerVisual.visible = false
+    this.playerVisual.scale.setScalar(1)
+    this.restorePlayerVisualOpacity()
     ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0
     this.finaleCameraOrigin.set(this.player.position.x, this.player.position.y + 1.58, this.player.position.z)
     this.controller.setScriptedCamera(
       this.finaleCameraOrigin.clone(),
-      new THREE.Vector3(0, 4.45, 3.35),
+      new THREE.Vector3(0, 4.85, 1.5),
       { fov: 54, roll: 0, lerpSpeed: 5.0 },
     )
     this.buildAnubisFinaleActors()
     hooks?.onSubtitle?.(null)
     hooks?.onFadeChange?.(0)
+  }
+
+  private restorePlayerVisualOpacity(): void {
+    this.playerVisual.traverse(obj => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        if (m && 'opacity' in m && m.userData?.finaleFaded) {
+          m.opacity = m.userData.origOpacity ?? 1
+          m.transparent = Boolean(m.userData.origTransparent)
+          delete m.userData.finaleFaded
+        }
+      }
+    })
+  }
+
+  private setPlayerVisualDissolve(alpha: number): void {
+    this.playerVisual.traverse(obj => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        if (!m || !('opacity' in m)) continue
+        if (!m.userData.finaleFaded) {
+          m.userData.origOpacity = m.opacity
+          m.userData.origTransparent = m.transparent
+          m.userData.finaleFaded = true
+        }
+        m.transparent = true
+        m.opacity = THREE.MathUtils.clamp((m.userData.origOpacity ?? 1) * alpha, 0, 1)
+      }
+    })
   }
 
   resetFinaleState(): void {
@@ -602,6 +642,8 @@ export class ArchiveScene {
     this.finaleSpeechTriggered = false
     this.finaleSubtitleCleared = false
     this.finaleAnubisFadeBurst = false
+    this.finaleDialogueReleased = false
+    this.finaleThirdPersonSwitched = false
     this.torchDimFactor = 1
     this.sceneDim = 0
     this.hemiLight.intensity = 1.35
@@ -609,6 +651,9 @@ export class ArchiveScene {
     this.bounceLight.intensity = 1.05
     if (this.scene.background instanceof THREE.Color) this.scene.background.set('#201912')
     this.hallFog.color.set('#30241a')
+    if (this.centralMechanism) {
+      this.centralMechanism.position.set(0, 0, 3.35)
+    }
     if (this.mechanismCore) {
       this.mechanismCore.rotation.set(0, 0, 0)
     }
@@ -639,7 +684,10 @@ export class ArchiveScene {
     this.playerVanishVelocities = undefined
     this.player.visible = true
     this.playerVisual.scale.setScalar(1)
+    this.restorePlayerVisualOpacity()
     ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28
+    this.controller.setLookOnlyMode(null)
+    this.controller.setCameraTremor(0, 0, 0, 0)
     this.controller.clearScriptedCamera()
     this.setCameraMode('first')
   }
@@ -1022,6 +1070,51 @@ export class ArchiveScene {
     this.applyLandGatewayVisualProgress(0)
   }
 
+  private getNextMapTarget(): {
+    x: number
+    z: number
+    label: string
+    kind: 'evidence' | 'station' | 'npc' | 'gate' | 'mechanism'
+  } | undefined {
+    const project = (wx: number, wz: number) => ({
+      x: THREE.MathUtils.clamp((wx + 22) / 44, 0.06, 0.94),
+      z: THREE.MathUtils.clamp((wz + 14) / 28, 0.08, 0.92),
+    })
+    for (const id of ['record-fragment', 'stone-palette-fragment', 'missing-cartouche'] as const) {
+      if (!this.collected.has(id)) {
+        const rec = this.interactableById.get(id)
+        if (rec) {
+          const shortLabel =
+            id === 'record-fragment'
+              ? 'السجل الناقص'
+              : id === 'stone-palette-fragment'
+                ? 'صلاية نعرمر'
+                : 'جدار الخرطوش'
+          return { ...project(rec.position.x, rec.position.z), label: shortLabel, kind: 'evidence' }
+        }
+      }
+    }
+    if (this.availableDeposit) {
+      const slot = this.depositPositions.find(item => item.id === this.availableDeposit)
+      return {
+        ...project(slot?.x ?? 0, slot?.z ?? -1.2),
+        label: 'أودِع القرينة بالآلية',
+        kind: 'mechanism',
+      }
+    }
+    const deposits = new Set(this.sequenceState.deposited)
+    if (this.economyGatewayUnlocked && (!deposits.has(ECONOMY_FINAL_OBJECT_ID) || this.sequenceState.replayUnlocked.includes('economy'))) {
+      return { ...project(-15.3, -13.65), label: 'بوابة الاقتصاد', kind: 'gate' }
+    }
+    if (this.kingdomGatewayUnlocked && (!deposits.has(KINGDOM_FINAL_OBJECT_ID) || this.sequenceState.replayUnlocked.includes('kingdom'))) {
+      return { ...project(0, -13.65), label: 'بوابة المملكة', kind: 'gate' }
+    }
+    if (this.landGatewayUnlocked && (!deposits.has(LAND_FINAL_OBJECT_ID) || this.sequenceState.replayUnlocked.includes('land'))) {
+      return { ...project(LAND_GATEWAY_CENTER_X, -13.65), label: 'بوابة الأرض', kind: 'gate' }
+    }
+    return undefined
+  }
+
   getMapState(): {
     x: number
     z: number
@@ -1030,6 +1123,7 @@ export class ArchiveScene {
     progress: number
     total: number
     evidencePins: Array<{ id: EvidenceId; x: number; z: number; collected: boolean }>
+    nextTarget?: { x: number; z: number; label: string; kind: 'evidence' | 'station' | 'npc' | 'gate' | 'mechanism' }
   } {
     return {
       x: THREE.MathUtils.clamp((this.player.position.x + 22) / 44, 0, 1),
@@ -1044,6 +1138,7 @@ export class ArchiveScene {
         z: THREE.MathUtils.clamp((record.position.z + 14) / 28, 0.08, 0.92),
         collected: this.collected.has(record.id),
       })),
+      nextTarget: this.getNextMapTarget(),
     }
   }
 
@@ -1127,7 +1222,7 @@ export class ArchiveScene {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = p <= 0 ? 0.1 : 0.1 + THREE.MathUtils.smoothstep(p, 0.05, 0.94) * 0.9
     const surge = Math.sin(p * Math.PI) * 0.95
-    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0
+    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0.06 * Math.sin(this.elapsed * 1.4)
 
     if (visual.portalGroup) visual.portalGroup.visible = true
     if (visual.portalMaterial) {
@@ -1139,15 +1234,15 @@ export class ArchiveScene {
       visual.motesMaterial.uniforms.uActivation.value = activation
     }
     if (visual.portalLight) {
-      visual.portalLight.intensity = activation * 2.9 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : 0)
+      visual.portalLight.intensity = 0.55 + activation * 2.7 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : idlePulse * 0.5)
     }
     if (visual.goldAccent) {
       const goldPower = THREE.MathUtils.smoothstep(p, 0.0, 0.35)
-      visual.goldAccent.emissiveIntensity = 0.05 + goldPower * 0.95 + surge * 0.85 + idlePulse * 0.45
+      visual.goldAccent.emissiveIntensity = 0.12 + goldPower * 0.9 + surge * 0.85 + idlePulse * 0.45
     }
     if (visual.primaryAccent) {
       const accentPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
-      visual.primaryAccent.emissiveIntensity = 0.04 + accentPower * 1.45 + surge * 1.1 + idlePulse * 0.85
+      visual.primaryAccent.emissiveIntensity = 0.22 + accentPower * 1.35 + surge * 1.1 + idlePulse * 0.85
     }
   }
 
@@ -1155,7 +1250,7 @@ export class ArchiveScene {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
     const activation = p <= 0 ? 0.1 : 0.1 + THREE.MathUtils.smoothstep(p, 0.05, 0.94) * 0.9
     const surge = Math.sin(p * Math.PI) * 0.95
-    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0
+    const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0.06 * Math.sin(this.elapsed * 1.4)
 
     if (this.landPortalGroup) this.landPortalGroup.visible = true
     if (this.landPortalMaterial) {
@@ -1167,15 +1262,15 @@ export class ArchiveScene {
       this.landPortalMotesMaterial.uniforms.uActivation.value = activation
     }
     if (this.landPortalLight) {
-      this.landPortalLight.intensity = activation * 2.9 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : 0)
+      this.landPortalLight.intensity = 0.55 + activation * 2.7 + surge * 1.4 + (p >= 1 ? idlePulse * 1.1 : idlePulse * 0.5)
     }
     if (this.landGateGoldAccent) {
       const goldPower = THREE.MathUtils.smoothstep(p, 0.0, 0.35)
-      this.landGateGoldAccent.emissiveIntensity = 0.05 + goldPower * 0.95 + surge * 0.85 + idlePulse * 0.45
+      this.landGateGoldAccent.emissiveIntensity = 0.12 + goldPower * 0.9 + surge * 0.85 + idlePulse * 0.45
     }
     if (this.landGateTurquoiseAccent) {
       const turqPower = THREE.MathUtils.smoothstep(p, 0.0, 0.4)
-      this.landGateTurquoiseAccent.emissiveIntensity = 0.04 + turqPower * 1.45 + surge * 1.1 + idlePulse * 0.85
+      this.landGateTurquoiseAccent.emissiveIntensity = 0.22 + turqPower * 1.35 + surge * 1.1 + idlePulse * 0.85
     }
   }
 
@@ -1285,7 +1380,10 @@ export class ArchiveScene {
     mechanism.position.set(0, 0, 3.35)
     const base = this.rounded(4.9, 0.26, 1.45, 0.08, this.basalt).translateY(0.26)
     mechanism.add(base)
-    for (const x of [-2.15, 0, 2.15]) {
+    // Keep the centre sightline open so the dormant KINGDOM portal remains
+    // visible from the normal Archive viewing position; the outer columns,
+    // ring, core, and all three deposit cradles preserve the mechanism's role.
+    for (const x of [-2.15, 2.15]) {
       const column = this.rounded(0.26, 3.4, 0.26, 0.06, this.gold)
       column.position.set(x, 2.0, 0)
       mechanism.add(column)
@@ -1587,15 +1685,21 @@ export class ArchiveScene {
     headPivot.add(jawPivot)
     this.anubisJawPivot = jawPivot
 
-    // Piercing glowing golden-amber eyes facing +Z under sculpted brow ridges.
+    // Piercing glowing golden-amber eyes facing +Z under sculpted brow ridges + gold Wedjat kohl markings.
     for (const side of [-1, 1]) {
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.22), divineGold)
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.085, 0.24), divineGold)
       brow.position.set(side * 0.28, 0.22, 0.66)
       brow.rotation.z = -side * 0.18
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), eyeGlow)
-      eye.scale.set(1.15, 0.72, 0.75)
-      eye.position.set(side * 0.27, 0.13, 0.68)
-      headPivot.add(brow, eye)
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), eyeGlow)
+      eye.scale.set(1.2, 0.72, 0.78)
+      eye.position.set(side * 0.27, 0.13, 0.69)
+      const kohlWing = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.036, 0.06), divineGold)
+      kohlWing.position.set(side * 0.45, 0.13, 0.62)
+      kohlWing.rotation.y = side * 0.48
+      kohlWing.rotation.z = side * 0.1
+      const kohlDrop = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.14, 0.06), divineGold)
+      kohlDrop.position.set(side * 0.25, 0.02, 0.7)
+      headPivot.add(brow, eye, kohlWing, kohlDrop)
     }
 
     // Tall sweeping jackal ears reaching ~10.2m world height.
@@ -1731,22 +1835,22 @@ export class ArchiveScene {
     this.scene.add(deity)
 
     // Hero Key Spotlight aimed directly down onto Anubis's jackal face, gold collar, and snapping hand.
-    const keySpot = new THREE.SpotLight('#ffd888', 0, 26, 0.56, 0.62, 1.2)
-    keySpot.position.set(2.1, 10.7, 2.2)
-    keySpot.target.position.set(0, 6.4, -5.05)
+    const keySpot = new THREE.SpotLight('#ffdf94', 0, 28, 0.62, 0.6, 1.15)
+    keySpot.position.set(2.2, 10.8, 2.4)
+    keySpot.target.position.set(0, 6.2, -5.05)
     keySpot.castShadow = false
     this.anubisKeyLight = keySpot
     this.scene.add(keySpot, keySpot.target)
 
     // Dramatic cool-turquoise rim light behind Anubis separating his 10m silhouette from the north wall.
-    const rimLight = new THREE.PointLight('#74d0f2', 0, 18, 1.5)
+    const rimLight = new THREE.PointLight('#74d0f2', 0, 20, 1.4)
     rimLight.position.set(0, 8.3, -8.35)
     this.anubisRimLight = rimLight
     this.scene.add(rimLight)
 
     // Warm golden chest/face fill light in front of Anubis.
-    const fillLight = new THREE.PointLight('#efc05b', 0, 22, 1.4)
-    fillLight.position.set(0, 6.2, -1.9)
+    const fillLight = new THREE.PointLight('#efc05b', 0, 24, 1.3)
+    fillLight.position.set(0, 6.0, -1.6)
     this.anubisLight = fillLight
     this.scene.add(fillLight)
 
@@ -1756,23 +1860,21 @@ export class ArchiveScene {
     this.anubisSnapLight = snapLight
     this.scene.add(snapLight)
 
-    // Subtle rising ambient motes around Anubis's flanks (far sparser and outside center sightline).
-    const count = 180
+    // Rising sandstone & golden chamber dust motes sweeping across the hall during tremor.
+    const count = 260
     const positions = new Float32Array(count * 3)
     for (let i = 0; i < count; i += 1) {
-      const side = i % 2 === 0 ? -1 : 1
-      const spreadX = side * (2.2 + Math.random() * 2.8)
-      positions[i * 3] = spreadX
-      positions[i * 3 + 1] = 0.4 + Math.random() * 9.5
-      positions[i * 3 + 2] = -5.05 + (Math.random() - 0.5) * 3.8
+      positions[i * 3] = (Math.random() - 0.5) * 24
+      positions[i * 3 + 1] = 0.2 + Math.random() * 9.8
+      positions[i * 3 + 2] = -7.5 + Math.random() * 16.5
     }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     this.finaleParticles = new THREE.Points(
       geometry,
       new THREE.PointsMaterial({
-        color: '#f0cc75',
-        size: 0.06,
+        color: '#efd185',
+        size: 0.068,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -1784,20 +1886,20 @@ export class ArchiveScene {
 
   private emitFirstPersonVanishParticles(): void {
     if (this.playerVanishParticles) return
-    const count = 320
+    const count = 360
     const positions = new Float32Array(count * 3)
     const velocities: THREE.Vector3[] = []
-    const origin = this.camera.position.clone()
+    const origin = this.player.position.clone()
     for (let i = 0; i < count; i += 1) {
       const angle = Math.random() * Math.PI * 2
-      const radius = 0.55 + Math.random() * 1.45
-      positions[i * 3] = origin.x + Math.cos(angle) * radius
-      positions[i * 3 + 1] = origin.y - 1.1 + Math.random() * 1.9
-      positions[i * 3 + 2] = origin.z - 0.6 + Math.sin(angle) * radius
+      const bodyRadius = Math.random() * 0.42
+      positions[i * 3] = origin.x + Math.cos(angle) * bodyRadius
+      positions[i * 3 + 1] = origin.y + 0.08 + Math.random() * 1.72
+      positions[i * 3 + 2] = origin.z + Math.sin(angle) * bodyRadius
       velocities.push(new THREE.Vector3(
-        Math.cos(angle + 1.1) * (0.45 + Math.random() * 0.9),
-        0.75 + Math.random() * 1.95,
-        Math.sin(angle + 1.1) * (0.45 + Math.random() * 0.9) - 0.35,
+        Math.cos(angle + 0.8) * (0.35 + Math.random() * 0.95),
+        0.95 + Math.random() * 2.15,
+        Math.sin(angle + 0.8) * (0.35 + Math.random() * 0.95) - 0.25,
       ))
     }
     const geometry = new THREE.BufferGeometry()
@@ -1805,10 +1907,10 @@ export class ArchiveScene {
     this.playerVanishParticles = new THREE.Points(
       geometry,
       new THREE.PointsMaterial({
-        color: '#f6d680',
-        size: 0.085,
+        color: '#f7d882',
+        size: 0.095,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
@@ -1848,20 +1950,21 @@ export class ArchiveScene {
 
   private updateAnubisFinale(dt: number): void {
     if (this.finalePhase === 'idle' || this.finalePhase === 'complete') return
-    // Guarantee strict first-person visibility invariant throughout the entire finale.
-    this.playerVisual.visible = false
     this.finaleElapsed += dt
     const t = this.finaleElapsed
 
-    // Phase timeline (14.4s total, keeping full 5.6s intact for /audio/anubis-final-line.wav):
-    // 0.00 - 1.20: surge      (mechanism flares, hall dims, player turns/steps to clear first-person vantage)
-    // 1.20 - 2.25: manifest   (Anubis manifests at 10.2m height behind mechanism, camera tilts up to his eyes)
-    // 2.25 - 7.85: anubis     (eye contact + full 5.6s Arabic line + jaw movement + subtle dread tremor)
-    // 7.85 - 9.35: raise      (Anubis raises articulated right arm forward toward the player)
-    // 9.35 - 9.80: snap       (finger snap + shockwave ring + flash + crisp snap SFX)
-    // 9.80 - 11.75: vanish    (snap triggers player golden-dust disappearance in strict first-person POV)
+    // Phase timeline (14.35s total, keeping full 5.6s intact for /audio/anubis-final-line.wav):
+    // 0.00 - 1.20: surge      (mechanism flares, hall trembles, player moves to natural forward 1st-person vantage)
+    // 1.20 - 2.25: manifest   (Anubis manifests at ~10.2m height behind mechanism in natural 1st-person view)
+    // 2.25 - 7.85: anubis     (full 5.6s Arabic line + stone-hall echo + jaw motion + natural 1st-person look + tremor)
+    // 7.85 - 9.35: raise      (switches cleanly to 3rd-person view as Anubis raises right arm toward explorer)
+    // 9.35 - 9.80: snap       (finger snap + shockwave ring + flash + echoed snap SFX)
+    // 9.80 - 11.75: vanish    (explorer disintegrates into rising golden dust in 3rd-person view)
     // 11.75 - 12.95: anubisFade (Anubis dissolves into golden motes & shadow)
     // 12.95 - 14.35: fade     (screen fades cleanly to pure black -> complete -> Game Over menu)
+
+    const vantagePos = new THREE.Vector3(3.45, 0, 3.85)
+    const forwardYaw = Math.PI + 0.364
 
     if (t >= 1.2 && this.finalePhase === 'surge') {
       this.finalePhase = 'manifest'
@@ -1869,6 +1972,19 @@ export class ArchiveScene {
         this.anubis.visible = true
         this.anubis.position.y = -0.35
       }
+    }
+    if (t >= 1.2 && !this.finaleDialogueReleased) {
+      this.finaleDialogueReleased = true
+      this.setCameraMode('first')
+      this.playerVisual.visible = false
+      this.controller.clearScriptedCamera()
+      this.controller.setPose(vantagePos, forwardYaw, 0.42)
+      this.controller.setLookOnlyMode({
+        minYaw: forwardYaw - 0.62,
+        maxYaw: forwardYaw + 0.62,
+        minPitch: -0.08,
+        maxPitch: 0.72,
+      })
     }
     if (t >= 2.25 && !this.finaleSpeechTriggered) {
       this.finaleSpeechTriggered = true
@@ -1878,6 +1994,15 @@ export class ArchiveScene {
     }
     if (t >= 7.85 && this.finalePhase === 'anubis') {
       this.finalePhase = 'raise'
+    }
+    if (t >= 8.1 && !this.finaleThirdPersonSwitched) {
+      this.finaleThirdPersonSwitched = true
+      this.controller.setLookOnlyMode(null)
+      this.controller.setCameraTremor(0, 0, 0, 0)
+      this.controller.setPose(vantagePos, forwardYaw, 0.34)
+      this.setCameraMode('third')
+      this.playerVisual.visible = true
+      ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28
     }
     if (t >= 8.15 && !this.finaleSubtitleCleared) {
       this.finaleSubtitleCleared = true
@@ -1906,22 +2031,42 @@ export class ArchiveScene {
     }
     if (t >= 14.35 && this.finalePhase === 'fade') {
       this.finalePhase = 'complete'
+      this.playerVisual.visible = false
       this.finaleHooks?.onFadeChange?.(1)
       this.finaleComplete?.()
       return
     }
 
     // Smooth atmospheric dimming so Anubis dominates the hall visually.
-    const dimTarget = t < 1.2 ? THREE.MathUtils.clamp(t / 1.2, 0, 1) * 0.85 : t < 11.75 ? 0.92 : 1.0
+    const dimTarget = t < 1.2 ? THREE.MathUtils.clamp(t / 1.2, 0, 1) * 0.78 : t < 11.75 ? 0.86 : 1.0
     this.sceneDim = THREE.MathUtils.lerp(this.sceneDim, dimTarget, 1 - Math.exp(-3.5 * dt))
-    this.hemiLight.intensity = THREE.MathUtils.lerp(1.35, 0.22, this.sceneDim)
-    this.sun.intensity = THREE.MathUtils.lerp(3.4, 0.34, this.sceneDim)
-    this.bounceLight.intensity = THREE.MathUtils.lerp(1.05, 0.16, this.sceneDim)
-    this.torchDimFactor = THREE.MathUtils.lerp(1.0, 0.24, this.sceneDim)
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.35, 0.28, this.sceneDim)
+    this.sun.intensity = THREE.MathUtils.lerp(3.4, 0.42, this.sceneDim)
+    this.bounceLight.intensity = THREE.MathUtils.lerp(1.05, 0.22, this.sceneDim)
+    this.torchDimFactor = THREE.MathUtils.lerp(1.0, 0.28, this.sceneDim)
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.set('#201912').lerp(new THREE.Color('#090706'), this.sceneDim)
     }
     this.hallFog.color.set('#30241a').lerp(new THREE.Color('#0b0807'), this.sceneDim)
+
+    // Physical chamber tremor on central mechanism & camera.
+    const tremorStrength = t < 2.25
+      ? 0.018 * THREE.MathUtils.smoothstep(t, 0.15, 1.4)
+      : t < 8.1
+        ? 0.009 + 0.005 * Math.sin(t * 2.2)
+        : t < 9.35
+          ? 0.014
+          : t < 10.2
+            ? Math.exp(-(t - 9.35) * 4.5) * 0.055
+            : 0.004 * Math.max(0, 1 - (t - 10.2) / 2.2)
+
+    if (this.centralMechanism) {
+      this.centralMechanism.position.set(
+        Math.sin(t * 34) * tremorStrength * 0.7,
+        Math.cos(t * 41) * tremorStrength * 0.3,
+        3.35 + Math.cos(t * 29) * tremorStrength * 0.6,
+      )
+    }
 
     // Mechanism core surge (dims quietly after Anubis asserts dominance).
     const surge = THREE.MathUtils.clamp(t / 1.2, 0, 1)
@@ -1932,66 +2077,74 @@ export class ArchiveScene {
       this.mechanismLight.intensity = t < 2.2 ? 1.2 + surge * 2.4 + Math.sin(t * 9) * 0.45 : THREE.MathUtils.lerp(2.2, 0.65, THREE.MathUtils.clamp((t - 2.2) / 1.5, 0, 1))
     }
 
-    // First-person camera choreography (eye height y = 1.58, unobstructed vantage framing Anubis cleanly inside the central mechanism).
-    const vantage = new THREE.Vector3(1.15, 1.58, 5.15)
-    let camPos = vantage.clone()
-    let camTarget = new THREE.Vector3(0, 7.2, -5.05)
-    let camFov = 56
-    let camRoll = 0
-    let camLerp = 4.5
-
+    // Camera choreography:
+    // - 0.00..1.20s: smooth glide to natural forward 1st-person standing point.
+    // - 1.20..8.10s: zero scripted camera hijack — natural forward 1st-person view with subtle tremor & mouse look!
+    // - 8.10..14.35s: smooth 3rd-person framing of explorer + Anubis behind mechanism so snap disintegration is clearly visible.
     if (t < 1.2) {
+      this.playerVisual.visible = false
       const p = THREE.MathUtils.smoothstep(t, 0, 1.2)
-      camPos.lerpVectors(this.finaleCameraOrigin, vantage, p)
-      camTarget.set(0, THREE.MathUtils.lerp(4.45, 6.2, p), THREE.MathUtils.lerp(3.35, -3.5, p))
-      camLerp = 5.2
-    } else if (t < 2.25) {
-      const p = THREE.MathUtils.smoothstep(t, 1.2, 2.25)
-      camTarget.set(0, THREE.MathUtils.lerp(6.1, 7.25, p), -5.05)
-      camFov = THREE.MathUtils.lerp(56, 55, p)
-      camRoll = Math.sin(t * 17) * 0.004 * p
-      camPos.x += Math.sin(t * 21) * 0.008 * p
-      camLerp = 4.8
-    } else if (t < 7.85) {
-      // Speaking awe + subtle restrained fear tremor while locked onto Anubis's eyes.
-      const tremor = 0.007 + 0.004 * Math.sin(t * 2.1)
-      camPos.x += Math.sin(t * 19.3) * tremor
-      camPos.y += Math.cos(t * 24.7) * tremor * 0.65
-      camRoll = Math.sin(t * 15.7) * 0.0045
-      camTarget.set(0, 7.15 + Math.sin(t * 1.4) * 0.06, -5.05)
-      camFov = 55
-      camLerp = 7.0
-    } else if (t < 9.35) {
-      // Anubis raises his right arm: camera slightly widens / trembles while watching eyes and raised hand.
-      const p = THREE.MathUtils.smoothstep(t, 7.85, 9.35)
-      const tremor = 0.011 + p * 0.006
-      camPos.x += Math.sin(t * 23) * tremor
-      camPos.y += Math.cos(t * 27) * tremor * 0.6
-      camRoll = Math.sin(t * 18) * (0.005 + p * 0.003)
-      camTarget.set(THREE.MathUtils.lerp(0, 0.35, p), THREE.MathUtils.lerp(7.15, 6.9, p), THREE.MathUtils.lerp(-5.05, -4.1, p))
-      camFov = THREE.MathUtils.lerp(55, 56.5, p)
-      camLerp = 8.0
-    } else if (t < 9.8) {
-      // Snap impact jolt.
-      const p = (t - 9.35) / 0.45
-      const jolt = Math.exp(-p * 6) * 0.045
-      camPos.x += Math.sin(t * 58) * jolt
-      camPos.y += Math.cos(t * 64) * jolt
-      camRoll = Math.sin(t * 48) * 0.014 * (1 - p)
-      camTarget.set(0.35, 6.9, -4.1)
-      camFov = 56.5 + Math.sin(p * Math.PI) * 4.5
-      camLerp = 14.0
+      const camPos = new THREE.Vector3().lerpVectors(
+        this.finaleCameraOrigin,
+        new THREE.Vector3(vantagePos.x, 1.58, vantagePos.z),
+        p,
+      )
+      const camTarget = new THREE.Vector3(
+        0,
+        THREE.MathUtils.lerp(4.45, 6.2, p),
+        THREE.MathUtils.lerp(1.5, -5.05, p),
+      )
+      this.controller.setScriptedCamera(camPos, camTarget, {
+        fov: 54,
+        roll: Math.sin(t * 21) * 0.004 * p,
+        lerpSpeed: 5.2,
+      })
+    } else if (t < 8.1) {
+      this.playerVisual.visible = false
+      this.controller.setCameraTremor(
+        Math.sin(t * 22.3) * tremorStrength,
+        Math.cos(t * 27.1) * tremorStrength * 0.7,
+        0,
+        Math.sin(t * 16.4) * 0.0042,
+      )
     } else {
-      // Vanish -> Anubis fade -> Black fade in first-person POV.
-      const vp = THREE.MathUtils.clamp((t - 9.8) / 2.2, 0, 1)
-      camPos.y = 1.58 + vp * 0.28 + Math.sin(t * 14) * 0.01 * (1 - vp)
-      camTarget.set(THREE.MathUtils.lerp(0.35, 0, vp), THREE.MathUtils.lerp(6.9, 7.2, vp), -5.05)
-      camFov = THREE.MathUtils.lerp(58, 66, vp)
-      camRoll = (1 - vp) * Math.sin(t * 12) * 0.006
-      camLerp = 5.0
-    }
+      // Third-person framing right before snap through fade-out.
+      const thirdCamPos = new THREE.Vector3(
+        4.95 + Math.sin(t * 36) * tremorStrength * 0.7,
+        2.15 + Math.cos(t * 42) * tremorStrength * 0.5,
+        6.55,
+      )
+      const thirdCamTarget = new THREE.Vector3(1.05, 2.88, -2.1)
+      let camFov = 56
+      if (t >= 9.35 && t < 9.9) {
+        const sp = (t - 9.35) / 0.55
+        camFov = 56 + Math.sin(sp * Math.PI) * 3.8
+      } else if (t >= 11.75) {
+        camFov = THREE.MathUtils.lerp(56, 61, THREE.MathUtils.clamp((t - 11.75) / 2.2, 0, 1))
+      }
+      this.controller.setScriptedCamera(thirdCamPos, thirdCamTarget, {
+        fov: camFov,
+        roll: t < 10.1 ? Math.sin(t * 46) * tremorStrength * 0.28 : 0,
+        lerpSpeed: 6.5,
+      })
 
-    this.controller.setScriptedCamera(camPos, camTarget, { fov: camFov, roll: camRoll, lerpSpeed: camLerp })
+      // Explorer disintegration into golden dust starting at snap (t = 9.35..10.85s).
+      if (t < 9.35) {
+        this.playerVisual.visible = true
+        this.playerVisual.scale.setScalar(1)
+        this.restorePlayerVisualOpacity()
+      } else if (t < 10.85) {
+        const dp = THREE.MathUtils.clamp((t - 9.35) / 1.5, 0, 1)
+        const alpha = Math.pow(Math.max(0, 1 - dp), 1.15)
+        this.playerVisual.visible = alpha > 0.02
+        this.playerVisual.scale.set(1 + dp * 0.16, 1 + dp * 0.34, 1 + dp * 0.16)
+        this.setPlayerVisualDissolve(alpha)
+        ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28 * alpha
+      } else {
+        this.playerVisual.visible = false
+        ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0
+      }
+    }
 
     // Animate monumental Anubis presence, eye contact, jaw speech, arm raise, and finger snap.
     if (this.anubis) {
@@ -2000,16 +2153,16 @@ export class ArchiveScene {
       this.anubis.position.y = THREE.MathUtils.lerp(-0.38, 0, manifestP) + (this.anubis.visible ? Math.sin(t * 1.45) * 0.04 : 0)
 
       const lightFade = manifestP * (1 - fadeOutP)
-      if (this.anubisKeyLight) this.anubisKeyLight.intensity = 68 * lightFade
-      if (this.anubisRimLight) this.anubisRimLight.intensity = 16 * lightFade
-      if (this.anubisLight) this.anubisLight.intensity = (7.4 + Math.sin(t * 3.8) * 0.6) * lightFade
+      if (this.anubisKeyLight) this.anubisKeyLight.intensity = 90 * lightFade
+      if (this.anubisRimLight) this.anubisRimLight.intensity = 26 * lightFade
+      if (this.anubisLight) this.anubisLight.intensity = (11.2 + Math.sin(t * 3.8) * 0.7) * lightFade
       if (this.anubisAuraMaterial) this.anubisAuraMaterial.opacity = 0.14 * lightFade
 
-      // Direct eye contact: turn head pivot subtly toward the player's camera position.
+      // Direct eye contact: turn head pivot subtly toward the player's standing position.
       if (this.anubisHeadPivot) {
-        const dx = this.camera.position.x - this.anubis.position.x
-        const dz = this.camera.position.z - this.anubis.position.z
-        const dy = this.camera.position.y - (this.anubis.position.y + 7.64)
+        const dx = this.player.position.x - this.anubis.position.x
+        const dz = this.player.position.z - this.anubis.position.z
+        const dy = (this.player.position.y + 1.58) - (this.anubis.position.y + 7.64)
         const desiredYaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.45, 0.45)
         const desiredPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, dz)) * 0.78, -0.25, 0.48)
         const k = 1 - Math.exp(-6.5 * dt)
@@ -2062,20 +2215,26 @@ export class ArchiveScene {
       }
     }
 
-    // Restrained flanking motes / dissolution dust.
+    // Rising hall dust motes across the room during tremor + dissolution dust.
     if (this.finaleParticles) {
       const material = this.finaleParticles.material as THREE.PointsMaterial
+      const positions = this.finaleParticles.geometry.getAttribute('position') as THREE.BufferAttribute
+      for (let i = 0; i < positions.count; i += 1) {
+        let ny = positions.getY(i) + dt * (t < 11.75 ? 0.55 + (i % 5) * 0.14 : 1.15)
+        if (ny > 10.2) ny = 0.25
+        positions.setY(i, ny)
+      }
+      positions.needsUpdate = true
       if (t >= 11.75) {
         const dp = THREE.MathUtils.clamp((t - 11.75) / 1.2, 0, 1)
-        material.opacity = (1 - dp) * 0.85
-        this.finaleParticles.position.y = dp * 1.4
+        material.opacity = (1 - dp) * 0.88
       } else {
-        material.opacity = THREE.MathUtils.smoothstep(t, 1.0, 2.4) * 0.34
-        this.finaleParticles.rotation.y += dt * 0.18
+        material.opacity = THREE.MathUtils.smoothstep(t, 0.4, 2.0) * 0.48
+        this.finaleParticles.rotation.y += dt * 0.12
       }
     }
 
-    // First-person POV vanish particles swirling upward around camera after finger snap.
+    // Third-person explorer disintegration particles swirling upward from player's body.
     if (this.playerVanishParticles && this.playerVanishVelocities) {
       const positions = this.playerVanishParticles.geometry.getAttribute('position') as THREE.BufferAttribute
       for (let i = 0; i < this.playerVanishVelocities.length; i += 1) {
@@ -2085,15 +2244,15 @@ export class ArchiveScene {
           positions.getY(i) + this.playerVanishVelocities[i].y * dt,
           positions.getZ(i) + this.playerVanishVelocities[i].z * dt,
         )
-        this.playerVanishVelocities[i].y += dt * 0.35
+        this.playerVanishVelocities[i].y += dt * 0.42
       }
       positions.needsUpdate = true
       const vp = THREE.MathUtils.clamp((t - 9.8) / 2.2, 0, 1)
-      ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = Math.max(0, 0.92 * (1 - vp * 0.75))
+      ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = Math.max(0, 0.95 * (1 - vp * 0.78))
     }
 
-    // Screen fades gently during vanish (up to ~0.35 vignette dim) and fully to pure black 12.95s -> 14.25s.
-    const vanishFade = t >= 9.95 ? THREE.MathUtils.smoothstep(t, 9.95, 11.75) * 0.32 : 0
+    // Screen fades gently during vanish (up to ~0.28 vignette dim) and fully to pure black 12.95s -> 14.25s.
+    const vanishFade = t >= 10.35 ? THREE.MathUtils.smoothstep(t, 10.35, 11.75) * 0.26 : 0
     const blackFade = t >= 12.75 ? THREE.MathUtils.smoothstep(t, 12.75, 14.25) : 0
     this.finaleHooks?.onFadeChange?.(Math.min(1, Math.max(vanishFade, blackFade)))
   }
@@ -2291,7 +2450,9 @@ export class ArchiveScene {
     }
     room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
-    room.add(this.box(37.6, 0.55, 1.2, -5.2, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(7.0, 0.55, 1.2, -20.5, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(11.9, 0.55, 1.2, -7.65, 0.5, -14.15, this.sandstoneLight, true, true))
+    room.add(this.box(11.9, 0.55, 1.2, 7.65, 0.5, -14.15, this.sandstoneLight, true, true))
     room.add(this.box(7.0, 0.55, 1.2, 20.5, 0.5, -14.15, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, -23.05, 0.5, 0, this.sandstoneLight, true, true))
     room.add(this.box(0.6, 0.55, 30, 23.05, 0.5, 0, this.sandstoneLight, true, true))
@@ -3209,7 +3370,7 @@ export class ArchiveScene {
         motes.position.set(0, 3.12, -0.82)
         portalGroup.add(motes)
 
-        const portalLight = new THREE.PointLight('#3ae3dc', 0, 12, 2)
+        const portalLight = new THREE.PointLight('#3ae3dc', 0.55, 12, 2)
         portalLight.position.set(0, 3.1, 0.7)
         portalLight.castShadow = false
         this.landPortalLight = portalLight
@@ -3217,54 +3378,131 @@ export class ArchiveScene {
         gate.add(portalGroup)
         this.landPortalGroup = portalGroup
 
+        gate.add(this.makeGatewayTitlePlaque(label, '#1b8a8f', '#22e3dc'))
+
         const halfWidth = 3.125
-        const leftDoor = new THREE.Group()
-        leftDoor.name = 'LAND gateway left door hinge'
-        leftDoor.position.set(-halfWidth, 0, -0.58)
-        const leftLeaf = this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.basalt, true, true)
-        leftLeaf.name = 'LAND gateway left door leaf'
-        leftLeaf.receiveShadow = true
-        leftDoor.add(leftLeaf)
+        const leftDoor = this.buildGatewayDoorLeaf(label, 'left', halfWidth, goldAccent, turqAccent)
         this.landGatewayLeftDoor = leftDoor
 
-        const rightDoor = new THREE.Group()
-        rightDoor.name = 'LAND gateway right door hinge'
-        rightDoor.position.set(halfWidth, 0, -0.58)
-        const rightLeaf = this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, true, true)
-        rightLeaf.name = 'LAND gateway right door leaf'
-        rightLeaf.receiveShadow = true
-        rightDoor.add(rightLeaf)
+        const rightDoor = this.buildGatewayDoorLeaf(label, 'right', halfWidth, goldAccent, turqAccent)
         this.landGatewayRightDoor = rightDoor
 
         const emblem = this.makeGatewayEmblem(label, goldAccent, turqAccent)
         emblem.position.set(halfWidth, 3.4, 0.15)
+        emblem.scale.setScalar(0.68)
         leftDoor.add(emblem)
         gate.add(leftDoor, rightDoor)
+        this.applyLandGatewayVisualProgress(this.landGatewayProgress)
       } else if (label === 'الاقتصاد') {
         const built = this.buildMatchingGateway(gate, label, ECONOMY_GATEWAY_PALETTE)
         this.economyGatewayLeftDoor = built.leftDoor
         this.economyGatewayRightDoor = built.rightDoor
         this.economyGatewayVisual = built.visual
+        this.applyColouredGatewayVisualProgress(this.economyGatewayProgress, this.economyGatewayVisual)
       } else {
         const built = this.buildMatchingGateway(gate, label, KINGDOM_GATEWAY_PALETTE)
         this.kingdomGatewayLeftDoor = built.leftDoor
         this.kingdomGatewayRightDoor = built.rightDoor
         this.kingdomGatewayVisual = built.visual
+        this.applyColouredGatewayVisualProgress(this.kingdomGatewayProgress, this.kingdomGatewayVisual)
       }
       this.scene.add(gate)
-      if (label === 'الأرض') {
-        this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
-        this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
-        this.landGatewayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
-        this.landGatewayCollider.active = true
-      } else if (label === 'الاقتصاد') {
-        this.economyGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
-        this.economyGatewayCollider.active = true
-      } else {
-        this.kingdomGatewayCollider = this.addCollider(xs[i], -13.65, 3.9, 0.55)
-        this.kingdomGatewayCollider.active = true
+      this.addCollider(xs[i] - 2.8, -13.65, 1.1, 0.55)
+      this.addCollider(xs[i] + 2.8, -13.65, 1.1, 0.55)
+      const doorwayCollider = this.addCollider(xs[i], -13.65, 1.7, 0.55)
+      doorwayCollider.active = true
+      if (label === 'الأرض') this.landGatewayCollider = doorwayCollider
+      else if (label === 'الاقتصاد') this.economyGatewayCollider = doorwayCollider
+      else this.kingdomGatewayCollider = doorwayCollider
+    }
+  }
+
+  private buildGatewayDoorLeaf(
+    label: 'الأرض' | 'الاقتصاد' | 'المملكة',
+    side: 'left' | 'right',
+    halfWidth: number,
+    goldAccent: THREE.Material,
+    primaryAccent: THREE.Material,
+  ): THREE.Group {
+    const prefix = label === 'الأرض' ? 'LAND' : label
+    const hinge = new THREE.Group()
+    hinge.name = `${prefix} gateway ${side} door hinge`
+    hinge.position.set(side === 'left' ? -halfWidth : halfWidth, 0, -0.58)
+
+    const leaf = new THREE.Group()
+    leaf.name = `${prefix} gateway ${side} door leaf`
+    const dir = side === 'left' ? 1 : -1
+
+    // Framed basalt-and-gold double door leaf with tall central portal viewport so locked portals remain visible.
+    const behindJamb = this.box(1.58, 5.95, 0.22, dir * 0.79, 3.3, 0, this.basalt, true, true)
+    const topRail = this.box(halfWidth - 1.5, 0.62, 0.22, dir * (1.5 + (halfWidth - 1.5) * 0.5), 5.96, 0, this.basalt, true, true)
+    const bottomRail = this.box(halfWidth - 1.5, 0.48, 0.22, dir * (1.5 + (halfWidth - 1.5) * 0.5), 0.56, 0, this.basalt, true, true)
+    const meetingStile = this.box(0.11, 4.86, 0.22, dir * (halfWidth - 0.055), 3.22, 0, this.basalt, true, true)
+    const goldInnerTrim = this.box(0.04, 4.86, 0.24, dir * (halfWidth - 0.12), 3.22, 0, goldAccent, false, false)
+    const topTrim = this.box(1.48, 0.055, 0.24, dir * 2.28, 5.63, 0, goldAccent, false, false)
+    const bottomTrim = this.box(1.48, 0.055, 0.24, dir * 2.28, 0.82, 0, goldAccent, false, false)
+    const upperTie = this.box(1.42, 0.045, 0.08, dir * 2.28, 4.5, 0, goldAccent, false, false)
+    const lowerTie = this.box(1.42, 0.045, 0.08, dir * 2.28, 1.95, 0, goldAccent, false, false)
+    const barrierTint = new THREE.MeshBasicMaterial({
+      color: (primaryAccent as THREE.MeshStandardMaterial).color,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    const barrierPane = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 4.8), barrierTint)
+    barrierPane.position.set(dir * 2.28, 3.22, 0)
+    leaf.add(behindJamb, topRail, bottomRail, meetingStile, goldInnerTrim, topTrim, bottomTrim, upperTie, lowerTie, barrierPane)
+    hinge.add(leaf)
+    return hinge
+  }
+
+  private makeGatewayTitlePlaque(
+    label: 'الأرض' | 'الاقتصاد' | 'المملكة',
+    accentHex: string,
+    glowHex: string,
+  ): THREE.Group {
+    const group = new THREE.Group()
+    group.name = `${label} gateway title plaque`
+    group.position.set(0, 6.46, 0.64)
+    const frame = this.box(3.15, 0.56, 0.08, 0, 0, 0, this.sandstoneDark, false, false)
+    const border = this.box(3.04, 0.46, 0.09, 0, 0, 0.01, this.gold, false, false)
+    group.add(frame, border)
+
+    const english = label === 'الاقتصاد' ? 'ECONOMY' : label === 'المملكة' ? 'KINGDOM' : 'LAND'
+    let tex: THREE.CanvasTexture | undefined
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas')
+      canvas.width = 512
+      canvas.height = 96
+      const ctx = canvas.getContext('2d')
+      if (ctx && typeof ctx.fillRect === 'function') {
+        ctx.fillStyle = '#17120d'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.strokeStyle = glowHex
+        ctx.lineWidth = 4
+        ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16)
+        ctx.fillStyle = accentHex
+        ctx.fillRect(14, 14, 18, canvas.height - 28)
+        ctx.fillRect(canvas.width - 32, 14, 18, canvas.height - 28)
+        ctx.fillStyle = '#f8e6b4'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.font = 'bold 34px "Cairo", "Noto Sans Arabic", system-ui, sans-serif'
+        if (typeof ctx.fillText === 'function') {
+          ctx.fillText(`${label}  ·  ${english}`, canvas.width / 2, canvas.height / 2 + 2)
+        }
+        tex = new THREE.CanvasTexture(canvas)
+        tex.colorSpace = THREE.SRGBColorSpace
       }
     }
+    const faceMat = tex
+      ? new THREE.MeshBasicMaterial({ map: tex })
+      : new THREE.MeshBasicMaterial({ color: accentHex })
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(2.92, 0.38), faceMat)
+    face.position.z = 0.06
+    group.add(face)
+    return group
   }
 
   private buildMatchingGateway(
@@ -3277,14 +3515,14 @@ export class ArchiveScene {
       roughness: 0.36,
       metalness: 0.78,
       emissive: '#f5b842',
-      emissiveIntensity: 0.05,
+      emissiveIntensity: 0.12,
     })
     const primaryAccent = new THREE.MeshStandardMaterial({
       color: palette.accent,
       roughness: 0.28,
       metalness: 0.24,
       emissive: palette.emissive,
-      emissiveIntensity: 0.04,
+      emissiveIntensity: 0.22,
     })
     const deepAccent = new THREE.MeshStandardMaterial({
       color: palette.portalBackdrop,
@@ -3320,6 +3558,8 @@ export class ArchiveScene {
       }
     }
 
+    gate.add(this.makeGatewayTitlePlaque(label, palette.accent, palette.emissive))
+
     // Same recessed passage frame and animated portal treatment as LAND.
     gate.add(this.box(0.18, 6.45, 1.15, -1.76, 3.18, -1.12, this.sandstoneDark, false, true))
     gate.add(this.box(0.18, 6.45, 1.15, 1.76, 3.18, -1.12, this.sandstoneDark, false, true))
@@ -3347,31 +3587,19 @@ export class ArchiveScene {
     motes.position.set(0, 3.12, -0.82)
     portalGroup.add(motes)
 
-    const portalLight = new THREE.PointLight(palette.portalLight, 0, 12, 2)
+    const portalLight = new THREE.PointLight(palette.portalLight, 0.55, 12, 2)
     portalLight.position.set(0, 3.1, 0.7)
     portalLight.castShadow = false
     portalGroup.add(portalLight)
     gate.add(portalGroup)
 
     const halfWidth = 3.125
-    const leftDoor = new THREE.Group()
-    leftDoor.name = label + ' gateway left door hinge'
-    leftDoor.position.set(-halfWidth, 0, -0.58)
-    const leftLeaf = this.box(halfWidth, 5.95, 0.22, halfWidth / 2, 3.3, 0, this.basalt, true, true)
-    leftLeaf.name = label + ' gateway left door leaf'
-    leftLeaf.receiveShadow = true
-    leftDoor.add(leftLeaf)
-
-    const rightDoor = new THREE.Group()
-    rightDoor.name = label + ' gateway right door hinge'
-    rightDoor.position.set(halfWidth, 0, -0.58)
-    const rightLeaf = this.box(halfWidth, 5.95, 0.22, -halfWidth / 2, 3.3, 0, this.basalt, true, true)
-    rightLeaf.name = label + ' gateway right door leaf'
-    rightLeaf.receiveShadow = true
-    rightDoor.add(rightLeaf)
+    const leftDoor = this.buildGatewayDoorLeaf(label, 'left', halfWidth, goldAccent, primaryAccent)
+    const rightDoor = this.buildGatewayDoorLeaf(label, 'right', halfWidth, goldAccent, primaryAccent)
 
     const emblem = this.makeGatewayEmblem(label, goldAccent, primaryAccent, deepAccent)
     emblem.position.set(halfWidth, 3.4, 0.15)
+    emblem.scale.setScalar(0.68)
     leftDoor.add(emblem)
     gate.add(leftDoor, rightDoor)
 
@@ -4797,20 +5025,21 @@ function makeLandPortalShaderMaterial(palette: GatewayShaderPalette = {
       }
 
       void main() {
-        if (uActivation <= 0.002) discard;
+        float speed = mix(0.32, 1.0, uActivation);
+        float t = uTime * speed;
 
         vec2 p = vUv * 2.0 - 1.0;
         vec2 ap = vec2(p.x * 0.72, p.y);
         float r = length(ap);
         float angle = atan(ap.y, ap.x);
 
-        float swirl = angle + (1.45 - r) * 2.6 - uTime * 0.85;
-        vec2 flowUv = vec2(cos(swirl) * r * 2.4, sin(swirl) * r * 2.4) + vec2(0.0, -uTime * 0.35);
-        float n1 = noise2(flowUv * 1.9 + vec2(uTime * 0.25, -uTime * 0.3));
-        float n2 = noise2(flowUv * 3.8 - vec2(uTime * 0.42, uTime * 0.22));
+        float swirl = angle + (1.45 - r) * 2.6 - t * 0.85;
+        vec2 flowUv = vec2(cos(swirl) * r * 2.4, sin(swirl) * r * 2.4) + vec2(0.0, -t * 0.35);
+        float n1 = noise2(flowUv * 1.9 + vec2(t * 0.25, -t * 0.3));
+        float n2 = noise2(flowUv * 3.8 - vec2(t * 0.42, t * 0.22));
         float energy = clamp(n1 * 0.62 + n2 * 0.38, 0.0, 1.0);
 
-        float rippleWave = 0.5 + 0.5 * sin(r * 16.0 - uTime * 3.2 + n1 * 2.6);
+        float rippleWave = 0.5 + 0.5 * sin(r * 16.0 - t * 3.2 + n1 * 2.6);
         float innerDepth = smoothstep(1.05, 0.05, r);
         float coreHorizon = smoothstep(0.62, 0.0, length(vec2(ap.x * 0.9, ap.y + 0.06)));
 
@@ -4819,23 +5048,22 @@ function makeLandPortalShaderMaterial(palette: GatewayShaderPalette = {
         vec3 azureGlow = uGlowColor;
         vec3 goldAccent = uGoldColor;
 
-        vec3 col = mix(deepTeal, turquoise, smoothstep(0.2, 0.85, energy * 0.75 + innerDepth * 0.38));
-        col = mix(col, azureGlow, smoothstep(0.55, 0.98, rippleWave * 0.55 + energy * 0.55) * innerDepth);
+        vec3 col = mix(deepTeal, turquoise, smoothstep(0.18, 0.82, energy * 0.75 + innerDepth * 0.42));
+        col = mix(col, azureGlow, smoothstep(0.48, 0.96, rippleWave * 0.55 + energy * 0.55) * innerDepth * mix(0.55, 1.0, uActivation));
 
-        float ring1 = smoothstep(0.022, 0.0, abs(r - 0.54 + 0.015 * sin(angle * 4.0 + uTime * 1.4)));
-        float ring2 = smoothstep(0.016, 0.0, abs(r - 0.31 - 0.012 * cos(angle * 6.0 - uTime * 1.8)));
-        float rays = pow(max(0.0, cos(angle * 12.0 + uTime * 0.45)), 12.0) * smoothstep(0.22, 0.46, r) * smoothstep(0.75, 0.42, r);
+        float ring1 = smoothstep(0.022, 0.0, abs(r - 0.54 + 0.015 * sin(angle * 4.0 + t * 1.4)));
+        float ring2 = smoothstep(0.016, 0.0, abs(r - 0.31 - 0.012 * cos(angle * 6.0 - t * 1.8)));
+        float rays = pow(max(0.0, cos(angle * 12.0 + t * 0.45)), 12.0) * smoothstep(0.22, 0.46, r) * smoothstep(0.75, 0.42, r);
         float goldMask = clamp(ring1 * 0.65 + ring2 * 0.75 + rays * 0.55 + coreHorizon * 0.32 * energy, 0.0, 1.0);
-        col = mix(col, goldAccent, goldMask * 0.68);
+        col = mix(col, goldAccent, goldMask * mix(0.22, 0.68, uActivation));
         col += goldAccent * (coreHorizon * 0.24 * uActivation);
 
-        float frameX = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
-        float frameY = smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
-        float reveal = smoothstep(r * 0.88, r * 0.88 + 0.28, uActivation * 1.32);
-        float alpha = frameX * frameY * reveal * clamp(0.68 + 0.32 * energy + goldMask * 0.25, 0.0, 0.96);
+        float frameX = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+        float frameY = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
+        float alpha = frameX * frameY * clamp(mix(0.68, 0.78, uActivation) + 0.24 * energy + goldMask * 0.22 * uActivation, 0.0, 0.96);
         if (alpha < 0.005) discard;
 
-        gl_FragColor = vec4(col * (0.65 + 0.65 * uActivation), alpha);
+        gl_FragColor = vec4(col * mix(0.72, 1.45, uActivation), alpha);
       }
     `,
     transparent: true,
@@ -4880,10 +5108,11 @@ function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
       varying float vLife;
       varying float vGold;
       void main() {
-        float life = fract(uTime * (0.18 + aSeed * 0.14) + aSeed * 3.7);
+        float speed = mix(0.35, 1.0, uActivation);
+        float life = fract(uTime * speed * (0.18 + aSeed * 0.14) + aSeed * 3.7);
         vLife = life;
         vGold = step(0.68, fract(aSeed * 7.13));
-        float angle = uTime * (0.65 + aSeed * 0.5) + aSeed * 18.84;
+        float angle = uTime * speed * (0.65 + aSeed * 0.5) + aSeed * 18.84;
         float radiusX = (0.35 + 1.05 * fract(aSeed * 3.91)) * (1.0 - 0.18 * life);
         vec3 pos = vec3(
           cos(angle) * radiusX,
@@ -4891,7 +5120,7 @@ function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
           sin(angle) * 0.22 + 0.08
         );
         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-        gl_PointSize = clamp((24.0 * uActivation * (1.0 - 0.35 * life)) / max(-mvPosition.z, 0.75), 1.5, 9.0);
+        gl_PointSize = clamp((mix(10.0, 24.0, uActivation) * (1.0 - 0.35 * life)) / max(-mvPosition.z, 0.75), 1.5, 9.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -4902,13 +5131,12 @@ function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
       varying float vLife;
       varying float vGold;
       void main() {
-        if (uActivation <= 0.02) discard;
         float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
         if (d > 1.0) discard;
         float radial = pow(1.0 - d, 2.0);
         float fade = smoothstep(0.0, 0.18, vLife) * smoothstep(1.0, 0.62, vLife);
         vec3 col = mix(uPrimaryColor, uGoldColor, vGold);
-        gl_FragColor = vec4(col, radial * fade * uActivation * 0.85);
+        gl_FragColor = vec4(col, radial * fade * mix(0.22, 0.85, uActivation));
       }
     `,
     transparent: true,

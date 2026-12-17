@@ -480,4 +480,49 @@ describe('LAND World architecture, educational fidelity & progression', () => {
 
     land.dispose()
   })
+
+  it('detects and collects the LAND missing papyrus anywhere inside the concealed chamber while rejecting exterior pickup', () => {
+    const { land, controller, pressed } = createLandHarness()
+    land.applyJudgmentResult(true)
+
+    // Standing outside south wall (z = -301) must NOT collect through the stone wall
+    controller.player.position.set(18, 0.26, -301.2)
+    expect(land.getHudState().nearbyEvidence).toBeUndefined()
+
+    // Standing inside the concealed stone chamber doorway/south half (z = -306.5) detects & collects on E
+    controller.player.position.set(18, 0.26, -306.5)
+    expect(land.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toEqual({ type: 'evidence', evidenceId: LAND_EVIDENCE_ID })
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    expect(land.isMissionComplete()).toBe(true)
+
+    land.dispose()
+  })
+
+  it('tracks active nextTarget from Maat scale through clues, concealed Papyrus, direct return route, and Archive Return Gateway', () => {
+    const { land, controller } = createLandHarness()
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'ميزان ماعت · قاعة الحساب' })
+
+    land.applyJudgmentResult(true)
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'الدليل 1 · حقل القصب' })
+
+    land.collectEvidence(LAND_CLUE_IDS[0])
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'الدليل 2 · حقل القصب' })
+
+    land.collectEvidence(LAND_CLUE_IDS[1])
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'الدليل 3 · حقل القصب' })
+
+    land.collectEvidence(LAND_CLUE_IDS[2])
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'مخبأ البردية المفقودة' })
+
+    land.collectEvidence(LAND_EVIDENCE_ID)
+    controller.player.position.set(18, 0.2, -305)
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'طريق العودة المباشر' })
+
+    controller.player.position.set(0, 0, 17.2)
+    expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+
+    land.dispose()
+  })
 })

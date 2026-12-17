@@ -39,6 +39,8 @@ export class Audio {
   private musicTimer = 0
   private musicOn = false
   private buffers = new Map<string, AudioBuffer>()
+  private reverbInput?: GainNode
+  private tremorNodes: { stop: () => void } | null = null
 
   constructor() {
     this.ctx = new AudioContext()
@@ -51,6 +53,74 @@ export class Audio {
     this.sfx.connect(this.master)
     this.ambienceGain.connect(this.music)
     this.master.connect(this.ctx.destination)
+  }
+
+  private ensureStoneChamberReverb(): GainNode | undefined {
+    if (this.reverbInput) return this.reverbInput
+    try {
+      const ctxAny = this.ctx as AudioContext & {
+        createConvolver?: () => ConvolverNode
+        createDelay?: (maxDelayTime?: number) => DelayNode
+      }
+      const input = this.ctx.createGain()
+      const wetFilter = this.ctx.createBiquadFilter()
+      wetFilter.type = 'lowpass'
+      wetFilter.frequency.value = 2400
+
+      if (typeof ctxAny.createConvolver === 'function') {
+        const seconds = 2.75
+        const length = Math.max(1, Math.floor(this.ctx.sampleRate * seconds))
+        const impulse = this.ctx.createBuffer(2, length, this.ctx.sampleRate)
+        const earlyTaps = [0.028, 0.062, 0.115, 0.185, 0.27]
+        for (let ch = 0; ch < 2; ch += 1) {
+          const data = impulse.getChannelData(ch)
+          for (let i = 0; i < length; i += 1) {
+            const progress = i / length
+            const decay = Math.pow(1 - progress, 2.65)
+            data[i] = (Math.random() * 2 - 1) * decay * 0.42
+          }
+          for (let tIdx = 0; tIdx < earlyTaps.length; tIdx += 1) {
+            const tapSample = Math.min(
+              length - 1,
+              Math.floor((earlyTaps[tIdx] + ch * 0.007) * this.ctx.sampleRate),
+            )
+            data[tapSample] += (0.55 - tIdx * 0.08) * (ch === 0 ? 1 : -0.9)
+          }
+        }
+        const convolver = ctxAny.createConvolver()
+        convolver.buffer = impulse
+        const wetGain = this.ctx.createGain()
+        wetGain.gain.value = 0.56
+        input.connect(convolver)
+        convolver.connect(wetFilter)
+        wetFilter.connect(wetGain)
+        wetGain.connect(this.sfx)
+      }
+
+      if (typeof ctxAny.createDelay === 'function') {
+        const delay = ctxAny.createDelay(1.0)
+        delay.delayTime.value = 0.185
+        const feedback = this.ctx.createGain()
+        feedback.gain.value = 0.26
+        const echoFilter = this.ctx.createBiquadFilter()
+        echoFilter.type = 'lowpass'
+        echoFilter.frequency.value = 1750
+        const echoGain = this.ctx.createGain()
+        echoGain.gain.value = 0.28
+
+        input.connect(delay)
+        delay.connect(echoFilter)
+        echoFilter.connect(feedback)
+        feedback.connect(delay)
+        echoFilter.connect(echoGain)
+        echoGain.connect(this.sfx)
+      }
+
+      this.reverbInput = input
+      return input
+    } catch {
+      return undefined
+    }
   }
 
   unlock(): void {
@@ -165,19 +235,111 @@ export class Audio {
     return buffer
   }
 
-  playBuffer(buffer: AudioBuffer, bus: 'music' | 'sfx' = 'sfx', loop = false): AudioBufferSourceNode {
+  playBuffer(
+    buffer: AudioBuffer,
+    bus: 'music' | 'sfx' = 'sfx',
+    loop = false,
+    options?: { chamberEcho?: boolean },
+  ): AudioBufferSourceNode {
     const src = this.ctx.createBufferSource()
     src.buffer = buffer
     src.loop = loop
-    src.connect(bus === 'music' ? this.music : this.sfx)
+    const targetBus = bus === 'music' ? this.music : this.sfx
+    if (options?.chamberEcho) {
+      const dryGain = this.ctx.createGain()
+      dryGain.gain.value = 0.88
+      src.connect(dryGain).connect(targetBus)
+      const reverb = this.ensureStoneChamberReverb()
+      if (reverb) src.connect(reverb)
+    } else {
+      src.connect(targetBus)
+    }
     src.start()
     return src
+  }
+
+  playStoneTremor(duration = 12.2): void {
+    if (this.ctx.state !== 'running') return
+    this.stopStoneTremor()
+    try {
+      const t = this.ctx.currentTime
+      const bedGain = this.ctx.createGain()
+      bedGain.gain.setValueAtTime(0.0001, t)
+      bedGain.gain.linearRampToValueAtTime(0.24, t + 1.0)
+      bedGain.gain.setValueAtTime(0.22, t + Math.max(1.2, duration - 1.8))
+      bedGain.gain.linearRampToValueAtTime(0.0001, t + duration)
+      bedGain.connect(this.sfx)
+
+      const subOsc = this.ctx.createOscillator()
+      subOsc.type = 'sine'
+      subOsc.frequency.setValueAtTime(41, t)
+      subOsc.frequency.linearRampToValueAtTime(34, t + duration)
+      const subGain = this.ctx.createGain()
+      subGain.gain.value = 0.42
+      subOsc.connect(subGain).connect(bedGain)
+      subOsc.start(t)
+      subOsc.stop(t + duration + 0.1)
+
+      const droneOsc = this.ctx.createOscillator()
+      droneOsc.type = 'triangle'
+      droneOsc.frequency.setValueAtTime(61, t)
+      const droneFilter = this.ctx.createBiquadFilter()
+      droneFilter.type = 'lowpass'
+      droneFilter.frequency.value = 145
+      const droneGain = this.ctx.createGain()
+      droneGain.gain.value = 0.25
+      droneOsc.connect(droneFilter).connect(droneGain).connect(bedGain)
+      droneOsc.start(t)
+      droneOsc.stop(t + duration + 0.1)
+
+      const len = Math.max(1, Math.floor(this.ctx.sampleRate * 2))
+      const noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
+      const data = noiseBuf.getChannelData(0)
+      let brown = 0
+      for (let i = 0; i < len; i += 1) {
+        brown = (brown + 0.025 * (Math.random() * 2 - 1)) / 1.025
+        data[i] = brown * 2.2
+      }
+      const noiseSrc = this.ctx.createBufferSource()
+      noiseSrc.buffer = noiseBuf
+      noiseSrc.loop = true
+      const rumbleFilter = this.ctx.createBiquadFilter()
+      rumbleFilter.type = 'lowpass'
+      rumbleFilter.frequency.value = 135
+      const noiseGain = this.ctx.createGain()
+      noiseGain.gain.value = 0.48
+      noiseSrc.connect(rumbleFilter).connect(noiseGain).connect(bedGain)
+      noiseSrc.start(t)
+      noiseSrc.stop(t + duration + 0.1)
+
+      this.tremorNodes = {
+        stop: () => {
+          try {
+            const now = this.ctx.currentTime
+            bedGain.gain.cancelScheduledValues(now)
+            bedGain.gain.setTargetAtTime(0.0001, now, 0.08)
+            subOsc.stop(now + 0.15)
+            droneOsc.stop(now + 0.15)
+            noiseSrc.stop(now + 0.15)
+          } catch {
+            // Already stopped
+          }
+        },
+      }
+    } catch {
+      // Headless Web Audio environments may omit oscillator/filter scheduling
+    }
+  }
+
+  stopStoneTremor(): void {
+    this.tremorNodes?.stop()
+    this.tremorNodes = null
   }
 
   play(name: Sfx): void {
     if (this.ctx.state !== 'running') return
     const t = this.ctx.currentTime
-    const tone = (freq: number, end: number, dur: number, type: OscillatorType, vol: number, delay = 0) => {
+    const tone = (freq: number, end: number, dur: number, type: OscillatorType, vol: number, delay = 0, withReverb = false) => {
       const o = this.ctx.createOscillator()
       const g = this.ctx.createGain()
       o.type = type
@@ -187,6 +349,10 @@ export class Audio {
       g.gain.exponentialRampToValueAtTime(vol, t + delay + 0.012)
       g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur)
       o.connect(g).connect(this.sfx)
+      if (withReverb) {
+        const rev = this.ensureStoneChamberReverb()
+        if (rev) g.connect(rev)
+      }
       o.start(t + delay)
       o.stop(t + delay + dur + 0.05)
     }
@@ -200,9 +366,9 @@ export class Audio {
       case 'win': [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.3, 'triangle', 0.25, i * 0.11)); break
       case 'lose': [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.38, 'sine', 0.25, i * 0.16)); break
       case 'snap': {
-        tone(2200, 720, 0.055, 'triangle', 0.5)
-        tone(1450, 480, 0.045, 'square', 0.22, 0.004)
-        tone(128, 36, 0.58, 'sine', 0.44, 0.01)
+        tone(2200, 720, 0.055, 'triangle', 0.5, 0, true)
+        tone(1450, 480, 0.045, 'square', 0.22, 0.004, true)
+        tone(128, 36, 0.65, 'sine', 0.48, 0.01, true)
         try {
           const snapLen = Math.max(1, Math.floor(this.ctx.sampleRate * 0.08))
           const noiseBuf = this.ctx.createBuffer(1, snapLen, this.ctx.sampleRate)
@@ -221,6 +387,8 @@ export class Audio {
           g.gain.setValueAtTime(0.65, t)
           g.gain.exponentialRampToValueAtTime(0.001, t + 0.075)
           src.connect(bp).connect(g).connect(this.sfx)
+          const rev = this.ensureStoneChamberReverb()
+          if (rev) g.connect(rev)
           src.start(t)
         } catch {
           // Noise fallback already covered by dual oscillators above.

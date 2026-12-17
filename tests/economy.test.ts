@@ -369,6 +369,27 @@ describe('Economy Phase 3 investigation activities', () => {
     expect(world.completeActivity('scribe-confirm')).toBe(true)
   })
 
+  it('auto-marks chamber entry during step(dt) and allows collecting economy-missing-register anywhere in the chamber even if earlier clues were skipped', () => {
+    const activities = [...phase2, 'market-trade', 'state-role', 'record-comparison'] as const
+    const { world, controller, pressed } = createWorld({
+      initialCollected: ['economy-broken-seal'],
+      initialActivities: [...activities],
+      initialState: { mechanismActivated: true, chamberOpen: true, chamberEntered: false },
+    })
+
+    // Walk into the bottom corner of the underground chamber without prior [E] entry trigger
+    controller.player.position.set(5.4, -3, 10.9)
+    world.step(0.05)
+    expect(world.getActivityState().chamberEntered).toBe(true)
+
+    const hud = world.getHudState()
+    expect(hud.nearbyEvidence?.id).toBe('economy-missing-register')
+
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toEqual({ type: 'evidence', evidenceId: 'economy-missing-register' })
+    expect(world.collectEvidence('economy-missing-register')).toBe(true)
+  })
+
   it('round-trips Phase 3 state and clamps invalid quantities without duplicating records', () => {
     const store = storage()
     saveEconomyProgress(store, { collected: ['economy-missing-register', 'economy-missing-register'], activities: ['market-trade', 'hidden-chamber', 'not-valid'] as never[], state: { marketGrain: 4.8, marketFish: -2, grainWeighed: true, tradeCompleted: true, chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true } })
@@ -494,5 +515,127 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
     controller.player.position.set(0, 0, 12.8)
     expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
+  })
+
+  it('supports free mouse look and C camera toggle while mounted on boat or donkeys, separates docks, blocks river/canal water, and positions scribe station', () => {
+    let nextLook = { x: 0, y: 0 }
+    const pressed = new Set<string>()
+    const input = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: (action: string) => pressed.delete(action),
+      takeLook: () => {
+        const current = { ...nextLook }
+        nextLook = { x: 0, y: 0 }
+        return current
+      },
+      unlockPointer: vi.fn(),
+    } as unknown as Input
+    const renderer = { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer
+    const controller = new ExplorerController(renderer, input)
+    const world = new EconomyWorld(renderer, controller, input, {
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { produce: 2, fishCaught: 3 },
+    })
+
+    // 1. Mount boat: mouse look rotates yaw/pitch and C toggles 1st/3rd camera freely
+    interactAt(controller, pressed, 18, 15)
+    world.consumeInteraction()
+    interactAt(controller, pressed, 18, 15)
+    world.consumeInteraction()
+    expect(controller.player.parent?.name).toBe('traditional wooden Nile transport boat')
+
+    const yawBefore = controller.playerYaw
+    nextLook = { x: 180, y: -40 }
+    world.step(0.05)
+    expect(controller.playerYaw).not.toBeCloseTo(yawBefore, 3)
+
+    expect(controller.cameraMode).toBe('first')
+    const camFirst = controller.camera.position.clone()
+    controller.toggleCameraMode()
+    world.step(0.05)
+    expect(controller.cameraMode).toBe('third')
+    expect(controller.camera.position.distanceTo(camFirst)).toBeGreaterThan(1.5)
+
+    // Boat completes arrival at eastern harbor quay (16.8, -10.2) and unloads at quay pier (14.5, -10.2)
+    world.step(10)
+    expect(world.getActivityState()).toMatchObject({ boatArrived: true, boatJourneyProgress: 1 })
+    const boatGroup = world.scene.getObjectByName('traditional wooden Nile transport boat')!
+    expect(boatGroup.position.x).toBeCloseTo(16.8, 1)
+    expect(boatGroup.position.z).toBeCloseTo(-10.2, 1)
+    expect(controller.player.position.x).toBeCloseTo(14.5, 1)
+    expect(controller.player.position.z).toBeCloseTo(-10.2, 1)
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
+    expect(world.completeActivity('boat-transport')).toBe(true)
+
+    // 2. Mount donkeys: free mouse look + C camera toggle + collider stop against water/obstacles
+    interactAt(controller, pressed, 4, 4)
+    world.consumeInteraction()
+    interactAt(controller, pressed, 4, 4)
+    world.consumeInteraction()
+    expect(controller.player.parent?.name).toBe('rideable grey donkey')
+
+    const donkeyYawBefore = controller.playerYaw
+    nextLook = { x: -160, y: 30 }
+    controller.toggleCameraMode()
+    world.step(0.05)
+    expect(controller.playerYaw).not.toBeCloseTo(donkeyYawBefore, 3)
+    expect(controller.cameraMode).toBe('first')
+
+    // Ride east toward Nile river water: clamped west of river channel
+    input.move.x = 1
+    for (let i = 0; i < 60; i += 1) world.step(0.05)
+    const donkeyGroup = world.scene.getObjectByName('donkey caravan')!
+    expect(donkeyGroup.position.x).toBeLessThan(18.5)
+    input.move.x = 0
+    pressed.add('interact')
+    world.consumeInteraction()
+
+    // 3. Water colliders block Nile river and canal water while wooden footbridges remain open
+    const ctx = world.getCollisionContext()
+    const riverWalk = new THREE.Vector3(21.5, 0, 0)
+    resolveCircleBoxCollisions(riverWalk, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+    expect(riverWalk.x).toBeLessThan(19.0)
+
+    const canalWalk = new THREE.Vector3(-12.0, 0, 2.0)
+    resolveCircleBoxCollisions(canalWalk, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+    expect(Math.abs(canalWalk.z - 2.0)).toBeGreaterThan(0.5)
+
+    const bridgeWalk = new THREE.Vector3(0, 0, 2.0)
+    resolveCircleBoxCollisions(bridgeWalk, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+    expect(bridgeWalk.x).toBeCloseTo(0, 2)
+    expect(bridgeWalk.z).toBeCloseTo(2.0, 2)
+
+    // 4. Scribe station pavilion exists and scribe-confirm target matches Scribe NPC at (12, 0, 8)
+    expect(world.scene.getObjectByName('scribe station pavilion')).toBeDefined()
+    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.x).toBeCloseTo(12, 2)
+    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.z).toBeCloseTo(8, 2)
+  })
+
+  it('tracks active nextTarget across Economy progression to scribe handover and Return Gate', () => {
+    const step1 = createWorld()
+    expect(step1.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'الكاتب (بدء التحقيق)' })
+
+    const step2 = createWorld({ initialActivities: ['scribe-briefing'] })
+    expect(step2.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'فتح بوابة القناة' })
+
+    const step2b = createWorld({ initialActivities: ['scribe-briefing'], initialState: { irrigationGatesOpen: true } })
+    expect(step2b.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'إصلاح القناة' })
+
+    const scribeConfirm = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber'],
+      initialCollected: ['economy-canal-symbol', 'economy-broken-seal', 'economy-market-discrepancy', 'economy-clay-tablet', 'economy-missing-register'],
+      initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: true },
+    })
+    expect(scribeConfirm.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'سلّم السجل للكاتب' })
+
+    const done = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm'],
+      initialCollected: ['economy-canal-symbol', 'economy-broken-seal', 'economy-market-discrepancy', 'economy-clay-tablet', 'economy-missing-register'],
+      initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true },
+    })
+    expect(done.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
   })
 })

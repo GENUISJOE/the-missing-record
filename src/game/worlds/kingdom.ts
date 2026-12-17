@@ -162,6 +162,9 @@ export class KingdomWorld implements PlayableWorld {
   private returnBarrier!: THREE.Mesh
   private officeScrollProp!: THREE.Object3D
   private palettePieceProp!: THREE.Group
+  private palettePedestalLight!: THREE.PointLight
+  private palettePedestalGlow!: THREE.Mesh
+  private palettePickupAnim: { progress: number; startPos: THREE.Vector3; startScale: number } | null = null
   private granaryBins: THREE.Mesh[] = []
   private granaryLedger!: THREE.Mesh
   private brickWorkshopVisuals!: ReturnType<typeof buildBrickWorkshop>
@@ -309,8 +312,18 @@ export class KingdomWorld implements PlayableWorld {
   collectEvidence(id: string): boolean {
     if ((id !== KINGDOM_EVIDENCE.id && id !== KINGDOM_PALETTE_EVIDENCE.id) || this.collected.has(id) || !this.state.officeInspected) return false
     this.collected.add(id)
-    if (id === KINGDOM_EVIDENCE.id) this.state.unfinishedRecordCollected = true
-    else this.state.palettePieceCollected = true
+    if (id === KINGDOM_EVIDENCE.id) {
+      this.state.unfinishedRecordCollected = true
+    } else {
+      this.state.palettePieceCollected = true
+      if (this.palettePieceProp) {
+        this.palettePickupAnim = {
+          progress: 0,
+          startPos: this.palettePieceProp.position.clone(),
+          startScale: this.palettePieceProp.scale.x || 1,
+        }
+      }
+    }
     if (this.isWorldComplete()) this.returnOpen = true
     this.applyVisualState()
     this.emitProgress()
@@ -342,6 +355,39 @@ export class KingdomWorld implements PlayableWorld {
 
     if (this.officeScrollProp && !this.collected.has(KINGDOM_EVIDENCE.id)) {
       this.officeScrollProp.position.y = 1.04 + Math.sin(this.elapsed * 2.3) * 0.025
+    }
+
+    if (this.palettePickupAnim && this.palettePieceProp) {
+      this.palettePickupAnim.progress = Math.min(1, this.palettePickupAnim.progress + safeDt / 0.65)
+      const ease = 1 - Math.pow(1 - this.palettePickupAnim.progress, 3)
+      const yaw = this.controller.playerYaw
+      const handTarget = new THREE.Vector3(
+        playerPos.x + Math.sin(yaw) * 0.45 + Math.cos(yaw) * 0.24,
+        playerPos.y + 1.18,
+        playerPos.z + Math.cos(yaw) * 0.45 - Math.sin(yaw) * 0.24,
+      )
+      this.palettePieceProp.visible = true
+      this.palettePieceProp.position.lerpVectors(this.palettePickupAnim.startPos, handTarget, ease)
+      this.palettePieceProp.position.y += Math.sin(this.palettePickupAnim.progress * Math.PI) * 0.35
+      this.palettePieceProp.rotation.y += safeDt * 6.5
+      const nextScale = THREE.MathUtils.lerp(this.palettePickupAnim.startScale, 0.28, ease)
+      this.palettePieceProp.scale.setScalar(nextScale)
+      if (this.palettePickupAnim.progress >= 1) {
+        this.palettePickupAnim = null
+        this.palettePieceProp.visible = false
+        this.palettePieceProp.scale.setScalar(1)
+      }
+    } else if (this.palettePieceProp && !this.state.palettePieceCollected) {
+      this.palettePieceProp.visible = true
+      this.palettePieceProp.position.set(this.palacePalettePiece.x, 1.2 + Math.sin(this.elapsed * 2.1) * 0.045, this.palacePalettePiece.z)
+      this.palettePieceProp.rotation.y = Math.PI * 0.5 + Math.sin(this.elapsed * 1.1) * 0.32
+    }
+
+    if (this.palettePedestalGlow && this.palettePedestalLight) {
+      const ready = this.state.unfinishedRecordCollected && !this.state.palettePieceCollected
+      const glowMat = this.palettePedestalGlow.material as THREE.MeshStandardMaterial
+      glowMat.emissiveIntensity = ready ? 1.45 + Math.sin(this.elapsed * 3.8) * 0.35 : 0.45
+      this.palettePedestalLight.intensity = this.state.palettePieceCollected ? 0.35 : ready ? 3.4 + Math.sin(this.elapsed * 3.8) * 0.7 : 1.5
     }
 
     const pulse = 0.72 + Math.sin(this.elapsed * 3.2) * 0.28
@@ -383,12 +429,14 @@ export class KingdomWorld implements PlayableWorld {
       world: 'kingdom',
       identity: 'المملكة / KINGDOM',
       objective: worldComplete
-        ? 'اكتملت مهام المملكة وجُمعت قطعة صلاية نعرمر. عد إلى الأرشيف.'
+        ? (!this.state.pharaohPaletteHandover
+          ? 'قدّم قطعة صلاية نعرمر للفرعون عند القصر للتحقق والتسليم، أو اعبر بوابة العودة للأرشيف.'
+          : 'أكّد الفرعون أصالة قطعة صلاية نعرمر وأعادها إليك — اعبر بوابة العودة وأودعها في آلية الأرشيف.')
         : missionsFinished
           ? (!this.state.unfinishedRecordCollected
             ? 'افحص مكتب الحاكم واستعد السجل الإداري غير المكتمل.'
-            : 'بقي أن تعثر على الجزء المفقود من لوحة نارمر أمام قصر الفرعون.')
-          : MISSION_LABELS[next ?? 'worker-textiles'],
+            : 'تقدّم إلى القاعدة المضاءة أمام القصر الملكي والتقط الجزء المفقود من صلاية نعرمر (E).')
+          : this.currentMissionObjective(next ?? 'worker-textiles'),
       zone: this.zone(),
       nearbyEvidence: this.getNearbyEvidence(),
       nearbyActivity: nearbyActivity as WorldHudState['nearbyActivity'],
@@ -458,9 +506,62 @@ export class KingdomWorld implements PlayableWorld {
             active: worldComplete,
           },
         ],
+        nextTarget: this.getNextMapTarget(next, worldComplete),
       },
       archiveControls: false,
     }
+  }
+
+  private getNextMapTarget(
+    next: KingdomMissionId | undefined,
+    worldComplete: boolean,
+  ): NonNullable<WorldHudState['map']>['nextTarget'] {
+    if (worldComplete) {
+      if (!this.state.pharaohPaletteHandover) {
+        return {
+          ...projectKingdomPoint(this.npcPositions.pharaoh.x, this.npcPositions.pharaoh.z),
+          label: 'سلّم الصلاية للفرعون',
+          kind: 'npc',
+        }
+      }
+      return {
+        ...projectKingdomPoint(KINGDOM_STATION_COORDS.returnGate.x, KINGDOM_STATION_COORDS.returnGate.z),
+        label: 'بوابة العودة للأرشيف',
+        kind: 'gate',
+      }
+    }
+    if (!next) {
+      if (!this.state.unfinishedRecordCollected) {
+        return { ...projectKingdomPoint(this.office.x, this.office.z), label: 'مكتب الحاكم الإقليمي', kind: 'evidence' }
+      }
+      return {
+        ...projectKingdomPoint(this.palacePalettePiece.x, this.palacePalettePiece.z),
+        label: 'قطعة صلاية نعرمر',
+        kind: 'evidence',
+      }
+    }
+    if (next === 'pharaoh-governor') {
+      if (!this.state.pharaohBriefed || this.state.unfinishedRecordCollected) {
+        return { ...projectKingdomPoint(this.npcPositions.pharaoh.x, this.npcPositions.pharaoh.z), label: 'الفرعون', kind: 'npc' }
+      }
+      return { ...projectKingdomPoint(this.office.x, this.office.z), label: 'مكتب الحاكم الإقليمي', kind: 'station' }
+    }
+    if (next === 'vizier-grain') {
+      if (!this.state.grainStoreVisited || this.state.grainRecordsCorrected) {
+        return { ...projectKingdomPoint(this.npcPositions.vizier.x, this.npcPositions.vizier.z), label: 'الوزير', kind: 'npc' }
+      }
+      return { ...projectKingdomPoint(this.grainStore.x, this.grainStore.z), label: 'مخزن الغلال', kind: 'station' }
+    }
+    if (next === 'craftsman-bricks') {
+      if (!this.state.craftsmanBriefed || this.state.buildingRepaired) {
+        return { ...projectKingdomPoint(this.npcPositions.craftsman.x, this.npcPositions.craftsman.z), label: 'الحرفي الماهر', kind: 'npc' }
+      }
+      return { ...projectKingdomPoint(this.brickStation.x, this.brickStation.z), label: 'ورشة الطوب اللبن', kind: 'station' }
+    }
+    if (!this.state.workerBriefed || this.state.clothCompleted) {
+      return { ...projectKingdomPoint(this.npcPositions.worker.x, this.npcPositions.worker.z), label: 'العامل الصناعي', kind: 'npc' }
+    }
+    return { ...projectKingdomPoint(this.loomStation.x, this.loomStation.z), label: 'دار النسيج', kind: 'station' }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
@@ -470,7 +571,7 @@ export class KingdomWorld implements PlayableWorld {
       this.returnOpen
       && this.returnCollider.active === false
       && Math.abs(p.x) <= 2.1
-      && p.z <= -29.5
+      && p.z <= -29.4
     ) {
       return { type: 'return-to-archive' }
     }
@@ -480,6 +581,11 @@ export class KingdomWorld implements PlayableWorld {
       return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
     }
     if (!next) {
+      if (this.state.palettePieceCollected && !this.state.pharaohPaletteHandover && this.nearNpc('pharaoh')) {
+        this.state.pharaohPaletteHandover = true
+        this.emitProgress()
+        return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'pharaoh', stage: 'complete', statusText: 'royal-handover' }
+      }
       if (this.isWorldComplete() && this.nearReturn()) {
         this.returnOpen = true
         return { type: 'return-to-archive' }
@@ -513,6 +619,34 @@ export class KingdomWorld implements PlayableWorld {
     this.stationRings.clear()
   }
 
+  private currentMissionObjective(next: KingdomMissionId): string {
+    if (next === 'pharaoh-governor') {
+      if (!this.state.pharaohBriefed) return MISSION_LABELS['pharaoh-governor']
+      if (!this.state.officeInspected) return 'اتجه إلى مكتب الحاكم الإقليمي وافحص حالة العمل (E)'
+      if (!this.state.unfinishedRecordCollected) return 'التقط السجل الإداري غير المكتمل من مكتب الحاكم (E)'
+      return 'عد إلى الفرعون في الساحة الملكية وقدّم له السجل (E)'
+    }
+    if (next === 'vizier-grain') {
+      if (!this.state.grainStoreVisited) return MISSION_LABELS['vizier-grain']
+      if (!this.state.grainRecordInspected) return 'اتجه إلى مخزن الغلال وعاين سجل المخزن (E)'
+      if (this.state.grainBinsChecked < 3) return `افحص صوامع الغلال في المخزن (${this.state.grainBinsChecked} / 3)`
+      if (!this.state.grainRecordsCorrected) return 'صحّح سجلات مخازن الغلال عند المنضدة (E)'
+      return 'عد إلى الوزير وأبلغه بتصحيح السجلات (E)'
+    }
+    if (next === 'craftsman-bricks') {
+      if (!this.state.craftsmanBriefed) return MISSION_LABELS['craftsman-bricks']
+      if (!this.state.brickMixPrepared) return 'اخلط طين النيل بالقش في ساحة الطوب (E)'
+      if (this.state.bricksPressed < 3) return `اكبس لبنات الطوب اللبن (${this.state.bricksPressed} / 3)`
+      if (!this.state.buildingRepaired) return 'رمّم الجدار المتضرر بالطوب الجديد (E)'
+      return 'عد إلى الحرفي الماهر وأبلغه بإتمام الإصلاح (E)'
+    }
+    if (!this.state.workerBriefed) return MISSION_LABELS['worker-textiles']
+    if (!this.state.loomPrepared) return 'جهّز خيوط السدى على النول في دار النسيج (E)'
+    if (this.state.textilePasses < 3) return `مرّر خيط الكتان عبر النول (${this.state.textilePasses} / 3)`
+    if (!this.state.clothCompleted) return 'أتمّ نسج قطعة الكتان على النول (E)'
+    return 'عد إلى العامل الصناعي وأبلغه بإتمام النسيج (E)'
+  }
+
   private handlePharaoh(): WorldInteraction | undefined {
     if (this.nearNpc('pharaoh') && !this.state.pharaohBriefed) {
       this.state.pharaohBriefed = true
@@ -524,7 +658,13 @@ export class KingdomWorld implements PlayableWorld {
       this.state.officeInspected = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'pharaoh-governor', speaker: 'pharaoh', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'pharaoh-governor',
+        speaker: 'pharaoh',
+        stage: 'progress',
+        statusText: 'تم فحص مكتب الحاكم المهمل — اضغط (E) لالتقاط السجل الإداري غير المكتمل.',
+      }
     }
     if (this.state.officeInspected && this.near(this.office) && !this.state.unfinishedRecordCollected) {
       return { type: 'evidence', evidenceId: KINGDOM_EVIDENCE.id }
@@ -548,19 +688,37 @@ export class KingdomWorld implements PlayableWorld {
       this.state.grainRecordInspected = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'vizier-grain',
+        speaker: 'vizier',
+        stage: 'progress',
+        statusText: 'تمت معاينة سجل مخزن الغلال — افحص الآن الصوامع الثلاث (0 / 3).',
+      }
     }
     if (this.state.grainRecordInspected && this.near(this.grainStore) && this.state.grainBinsChecked < 3) {
       this.state.grainBinsChecked += 1
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'vizier-grain',
+        speaker: 'vizier',
+        stage: 'progress',
+        statusText: `فحص صوامع الغلال: ${this.state.grainBinsChecked} / 3`,
+      }
     }
     if (this.state.grainBinsChecked >= 3 && this.near(this.grainStore) && !this.state.grainRecordsCorrected) {
       this.state.grainRecordsCorrected = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'vizier-grain', speaker: 'vizier', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'vizier-grain',
+        speaker: 'vizier',
+        stage: 'progress',
+        statusText: 'تم تصحيح سجلات الغلال (3 / 3) — عد إلى الوزير للإبلاغ.',
+      }
     }
     if (this.state.grainRecordsCorrected && this.nearNpc('vizier')) {
       this.state.vizierReported = true
@@ -581,19 +739,37 @@ export class KingdomWorld implements PlayableWorld {
       this.state.brickMixPrepared = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'craftsman-bricks',
+        speaker: 'craftsman',
+        stage: 'progress',
+        statusText: 'تم خلط طين النيل بالقش — اكبس الآن ثلاث لبنات من الطوب (0 / 3).',
+      }
     }
     if (this.state.brickMixPrepared && this.near(this.brickStation) && this.state.bricksPressed < 3) {
       this.state.bricksPressed += 1
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'craftsman-bricks',
+        speaker: 'craftsman',
+        stage: 'progress',
+        statusText: `كبس الطوب اللبن: ${this.state.bricksPressed} / 3`,
+      }
     }
     if (this.state.bricksPressed >= 3 && this.near(this.brickStation) && !this.state.buildingRepaired) {
       this.state.buildingRepaired = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'craftsman-bricks', speaker: 'craftsman', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'craftsman-bricks',
+        speaker: 'craftsman',
+        stage: 'progress',
+        statusText: 'تم إصلاح الجدار بالطوب اللبن (3 / 3) — أبلغ الحرفي الآن.',
+      }
     }
     if (this.state.buildingRepaired && this.nearNpc('craftsman')) {
       this.state.craftsmanReported = true
@@ -614,19 +790,37 @@ export class KingdomWorld implements PlayableWorld {
       this.state.loomPrepared = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'worker-textiles',
+        speaker: 'worker',
+        stage: 'progress',
+        statusText: 'تم تجهيز خيوط السدى على النول — مرّر خيط الكتان ثلاث مرات (0 / 3).',
+      }
     }
     if (this.state.loomPrepared && this.near(this.loomStation) && this.state.textilePasses < 3) {
       this.state.textilePasses += 1
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'worker-textiles',
+        speaker: 'worker',
+        stage: 'progress',
+        statusText: `تمرير خيط الكتان على النول: ${this.state.textilePasses} / 3`,
+      }
     }
     if (this.state.textilePasses >= 3 && this.near(this.loomStation) && !this.state.clothCompleted) {
       this.state.clothCompleted = true
       this.applyVisualState()
       this.emitProgress()
-      return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'worker', stage: 'progress' }
+      return {
+        type: 'kingdom-dialogue',
+        missionId: 'worker-textiles',
+        speaker: 'worker',
+        stage: 'progress',
+        statusText: 'اكتمل نسج قطعة الكتان (3 / 3) — عد إلى العامل الصناعي للإبلاغ.',
+      }
     }
     if (this.state.clothCompleted && this.nearNpc('worker')) {
       this.state.workerReported = true
@@ -681,6 +875,9 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private getNearbyNpcPrompt(next: KingdomMissionId | undefined) {
+    if (!next && this.state.palettePieceCollected && !this.state.pharaohPaletteHandover && this.nearNpc('pharaoh')) {
+      return { id: 'worker-textiles', label: 'قدّم قطعة صلاية نعرمر للفرعون للتحقق والتسليم', completed: false as const }
+    }
     if (this.nearNpc('pharaoh') && next === 'pharaoh-governor') return { id: 'pharaoh-governor', label: this.pharaohLabel(), completed: false as const }
     if (this.nearNpc('vizier') && next === 'vizier-grain') return { id: 'vizier-grain', label: this.vizierLabel(), completed: false as const }
     if (this.nearNpc('craftsman') && next === 'craftsman-bricks') return { id: 'craftsman-bricks', label: this.craftsmanLabel(), completed: false as const }
@@ -794,10 +991,59 @@ export class KingdomWorld implements PlayableWorld {
     const officeBuild = buildGovernorOffice(this.visualRes, this.colliders, this.office.x, this.office.z)
     this.officeScrollProp = officeBuild.scrollProp
     this.addShadowed(officeBuild.group)
+
+    // Illuminated Royal Narmer Pedestal in front of the Royal Palace at (16.5, 0, -1.0)
+    const pedestal = new THREE.Group()
+    pedestal.name = 'Narmer Palette Royal Pedestal'
+    pedestal.position.set(16.5, 0, -1.0)
+    const stepBase = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.18, 1.06), mats.limestone)
+    stepBase.position.y = 0.09
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.78, 0.68), mats.limestoneTrim)
+    shaft.position.y = 0.57
+    const lapisBand = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.11, 0.74), mats.lapis)
+    lapisBand.position.y = 0.94
+    const goldCap = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.84), mats.gold)
+    goldCap.position.y = 1.04
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: '#ffdf88',
+      emissive: '#d89b2c',
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+      metalness: 0.6,
+    })
+    this.visualRes.materials.push(haloMat)
+    this.palettePedestalGlow = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), haloMat)
+    this.palettePedestalGlow.rotation.x = -Math.PI / 2
+    this.palettePedestalGlow.position.y = 1.088
+    pedestal.add(stepBase, shaft, lapisBand, goldCap, this.palettePedestalGlow)
+    this.addShadowed(pedestal)
+    this.colliders.push({ x: 16.5, z: -1.0, hx: 0.44, hz: 0.44, cos: 1, sin: 0 })
+
+    this.palettePedestalLight = new THREE.PointLight('#ffcf6d', 2.2, 10.5, 1.6)
+    this.palettePedestalLight.position.set(16.5, 2.35, -1.0)
+    this.scene.add(this.palettePedestalLight)
+
+    // Prominent 3D carved schist-stone & gold Narmer fragment atop the pedestal (replaced with GLB fragment once loaded)
     this.palettePieceProp = new THREE.Group()
     this.palettePieceProp.name = 'Physical Narmer Palette fragment from existing model'
-    this.palettePieceProp.position.set(16.5, 0.02, -1.0)
-    this.scene.add(this.palettePieceProp)
+    this.palettePieceProp.position.set(16.5, 1.24, -1.0)
+    const fallbackGroup = new THREE.Group()
+    fallbackGroup.name = 'Narmer Palette procedural stone fragment'
+    const slabMat = new THREE.MeshStandardMaterial({ color: '#4c5250', roughness: 0.65, metalness: 0.14 })
+    this.visualRes.materials.push(slabMat)
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.84, 0.14), slabMat)
+    slab.position.y = 0.42
+    slab.rotation.z = 0.06
+    const rimGold = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 0.155), mats.gold)
+    rimGold.position.set(-0.27, 0.42, 0)
+    rimGold.rotation.z = 0.06
+    const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.16, 14), mats.gold)
+    emblem.rotation.x = Math.PI / 2
+    emblem.position.set(0.06, 0.5, 0)
+    fallbackGroup.add(slab, rimGold, emblem)
+    this.palettePieceProp.add(fallbackGroup)
+    this.palettePieceProp.rotation.y = Math.PI * 0.5
+    this.addShadowed(this.palettePieceProp)
 
     // State Granary (3 domed silos around (5, -13))
     const granaryBuild = buildStateGranary(this.visualRes, this.colliders, this.grainStore.x, this.grainStore.z)
@@ -1001,7 +1247,10 @@ export class KingdomWorld implements PlayableWorld {
       fragment.position.x -= fragmentCenter.x
       fragment.position.y -= fragmentBounds.min.y
       fragment.position.z -= fragmentCenter.z
-      fragment.rotation.y = -0.18
+      fragment.rotation.y = 0
+      while (this.palettePieceProp.children.length > 0) {
+        this.palettePieceProp.remove(this.palettePieceProp.children[0])
+      }
       this.palettePieceProp.add(fragment)
       this.applyVisualState()
     } catch (error) {
@@ -1018,7 +1267,7 @@ export class KingdomWorld implements PlayableWorld {
       this.officeScrollProp.visible = !this.collected.has(KINGDOM_EVIDENCE.id)
     }
     if (this.palettePieceProp) {
-      this.palettePieceProp.visible = !this.state.palettePieceCollected
+      this.palettePieceProp.visible = !this.state.palettePieceCollected || Boolean(this.palettePickupAnim)
     }
 
     const grainRing = this.stationRings.get('grain-station-marker')

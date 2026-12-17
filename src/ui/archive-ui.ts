@@ -30,6 +30,13 @@ export type ArchiveMapDynamicMarker = {
   active?: boolean
 }
 
+export type ArchiveMapNextTarget = {
+  x: number
+  z: number
+  label: string
+  kind?: 'evidence' | 'station' | 'npc' | 'gate' | 'mechanism'
+}
+
 export type ArchiveMapState = {
   x: number
   z: number
@@ -39,6 +46,7 @@ export type ArchiveMapState = {
   total: number
   evidencePins?: ArchiveMapPin[]
   dynamicMarkers?: ArchiveMapDynamicMarker[]
+  nextTarget?: ArchiveMapNextTarget
 }
 
 export type ArchiveUiActions = {
@@ -116,6 +124,8 @@ export class ArchiveUi {
   private readonly mapLabelEl: HTMLElement
   private readonly mapFootEl: HTMLElement
   private readonly mapPlayer: HTMLElement
+  private readonly mapNextTarget: HTMLElement
+  private readonly mapNextLabel: HTMLElement
   private readonly characterStatusEl: HTMLElement
   private readonly mapContainer: HTMLElement
   private readonly mapExpandButton: HTMLButtonElement
@@ -134,6 +144,7 @@ export class ArchiveUi {
   private lastMapYawDeg = Number.NaN
   private lastMapPinsKey = ''
   private lastMapDynamicKey = ''
+  private lastMapNextKey = ''
   private lastMapWorld = ''
   private lastKingdomMissionsKey = ''
   private lastMode?: CameraMode
@@ -175,6 +186,8 @@ export class ArchiveUi {
     this.mapLabelEl = this.root.querySelector('.map-label')!
     this.mapFootEl = this.root.querySelector('.map-foot')!
     this.mapPlayer = this.root.querySelector('.map-player')!
+    this.mapNextTarget = this.root.querySelector('.map-next-target')!
+    this.mapNextLabel = this.mapNextTarget.querySelector('.map-next-label')!
     this.mapContainer = this.root.querySelector('.archive-map')!
     this.mapExpandButton = this.root.querySelector<HTMLButtonElement>('.map-expand-button')!
     this.characterStatusEl = this.root.querySelector('.character-status')!
@@ -323,16 +336,16 @@ export class ArchiveUi {
     this.lastMapWorld = world
     if (world === 'land') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرض'
-      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>المعابد · الأهرامات · القصب</span>'
+      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
     } else if (world === 'economy') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الاقتصاد'
-      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>الحقول · السوق · النيل</span>'
+      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
     } else if (world === 'kingdom') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة المملكة'
-      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◆ شخصيات · ◇ قرينة · بوابة</span>'
+      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
     } else {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرشيف'
-      this.mapFootEl.innerHTML = '<span>● موقعك الحالي</span><span>وجهات مختومة</span>'
+      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
     }
   }
 
@@ -389,6 +402,26 @@ export class ArchiveUi {
         }
       }
 
+      const nextTarget = state.map.nextTarget
+      const nextKey = nextTarget
+        ? `${nextTarget.x.toFixed(3)},${nextTarget.z.toFixed(3)},${nextTarget.kind ?? ''},${nextTarget.label}`
+        : 'none'
+      if (this.lastMapNextKey !== nextKey) {
+        this.lastMapNextKey = nextKey
+        if (nextTarget) {
+          this.mapNextTarget.hidden = false
+          this.mapNextTarget.style.left = `${(nextTarget.x * 100).toFixed(2)}%`
+          this.mapNextTarget.style.top = `${(nextTarget.z * 100).toFixed(2)}%`
+          this.mapNextTarget.dataset.kind = nextTarget.kind ?? 'station'
+          this.mapNextTarget.classList.toggle('is-edge-left', nextTarget.x < 0.28)
+          this.mapNextTarget.classList.toggle('is-edge-right', nextTarget.x > 0.72)
+          this.mapNextTarget.classList.toggle('is-edge-top', nextTarget.z < 0.22)
+          this.mapNextLabel.textContent = nextTarget.label
+        } else {
+          this.mapNextTarget.hidden = true
+        }
+      }
+
       this.setCameraMode(state.map.cameraMode)
     }
 
@@ -429,7 +462,7 @@ export class ArchiveUi {
         this.promptEl.innerHTML = (world === 'land' || world === 'economy' || world === 'kingdom')
           ? (state.nearbyGateway.includes('مغلقة')
             ? `<span class="prompt-muted"><b>${this.escape(state.nearbyGateway)}</b></span>`
-            : `<span class="prompt-key" dir="ltr">E</span><span><b>${this.escape(state.nearbyGateway)}</b></span>`)
+            : `<span class="prompt-portal"><b>${this.escape(state.nearbyGateway)}</b> — اعبر البوابة للعودة (أو اضغط <span dir="ltr">E</span>)</span>`)
           : archiveComplete && state.nearbyGateway === 'الأرض'
             ? state.landPortalOpen !== false
               ? `<span class="prompt-portal">بوابة الأرض مفتوحة — <b>اعبر البوابة للدخول إلى الأرض</b></span>`
@@ -570,12 +603,16 @@ export class ArchiveUi {
       worker: 'الطبقة الرابعة: العمال الزراعيون والصناعيون والرعاة وعمال المناجم. تقوم هذه الفئات بأعمال الإنتاج والصناعة والرعي والتعدين.',
     } as const
     const missionText: Record<KingdomMissionId, string> = {
-      'pharaoh-governor': 'مهمتك الخيالية: تحقّق من إهمال حاكم إقليمي، اعثر على سجل إداري غير مكتمل، ثم عد إليّ. هذا السيناريو مبني على فكرة ضعف السلطة المركزية، وليس واقعة تاريخية محددة.',
-      'vizier-grain': 'مهمتك الخيالية: افحص مخازن الغلال وسجلاتها، قارن الكمية المسجلة بالمخزنة، ثم صحح السجلات وأبلغني.',
-      'craftsman-bricks': 'مهمتك الخيالية: اخلط طين النيل بالقش، اضغط ثلاث لبنات، ثم استخدمها لإصلاح جزء من البيت.',
-      'worker-textiles': 'مهمتك الخيالية: جهّز النول ومرر خيط الكتان ثلاث مرات حتى تكتمل قطعة القماش.',
+      'pharaoh-governor': 'مهمتك: اتجه إلى مكتب الحاكم الإقليمي (شمال غرب المدينة)، افحص الفوضى على المكتب، التقط «السجل الإداري غير المكتمل» بالضغط على (E)، ثم عد لتسليمه للفرعون.',
+      'vizier-grain': 'مهمتك (٣ خطوات في مخزن الغلال): بعد قبول المهمة لن تتكرر هذه النافذة — نفّذ الخطوات مباشرة بالمفتاح (E): ١) عاين سجل المخزن، ٢) افحص الصوامع الثلاث (١/٣، ٢/٣، ٣/٣)، ٣) صحح السجل ثم عد لإبلاغ الوزير.',
+      'craftsman-bricks': 'مهمتك (٣ خطوات في ورشة الطوب): لن تتكرر نافذة الشرح أثناء العمل — نفّذ مباشرة بالمفتاح (E): ١) اخلط طين النيل بالقش، ٢) اكبس ٣ لبنات من الطوب (١/٣، ٢/٣، ٣/٣)، ٣) رمّم الجدار المتضرر ثم أبلغ الحرفي.',
+      'worker-textiles': 'مهمتك (٣ خطوات في دار النسيج): نفّذ العمل مباشرة بالمفتاح (E) دون توقف: ١) جهّز خيوط السدى على النول، ٢) مرّر المكوك ٣ مرات (١/٣، ٢/٣، ٣/٣)، ٣) أتمّ نسج الكتان ثم أبلغ العامل.',
     }
-    const stageText = stage === 'briefing' ? `${classes[speaker]}\n\n${missionText[missionId]}` : stage === 'complete' ? 'أحسنت. اكتملت المهمة التعليمية، وسُجل تقدمك تلقائيًا.' : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة. هذا نشاط تعليمي خيالي مستوحى من أدوار الطبقات الاجتماعية.'
+    const stageText = stage === 'briefing'
+      ? `${classes[speaker]}\n\n${missionText[missionId]}`
+      : stage === 'complete'
+        ? 'أحسنت. اكتملت المهمة التعليمية بنجاح، وسُجل تقدمك تلقائيًا.'
+        : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة.'
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
@@ -588,6 +625,35 @@ export class ArchiveUi {
     this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'
     this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${missionId === 'pharaoh-governor' ? 'الحاكم المهمل' : missionId === 'vizier-grain' ? 'مخازن الغلال' : missionId === 'craftsman-bricks' ? 'الطوب اللبن' : 'صناعة النسيج'}`
     this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(stageText).replace(/\n/g, '<br><br>')}</p><div class="clue-card"><span>تمييز التاريخ عن اللعبة</span><p class="inspection-fiction">معلومات الطبقات مستندة إلى الدرس المدرسي، أما المهمة والأحداث المحددة فهي سيناريو تعليمي متخيّل داخل اللعبة.</p></div>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+  }
+
+  showHandoverModal(config: {
+    kicker: string
+    title: string
+    badge: string
+    pill: string
+    description: string
+    nextStep: string
+  }): void {
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'discovery'
+    this.inspectionModeBadge.textContent = config.badge
+    this.inspectionSavedPill.textContent = config.pill
+    this.inspection.querySelector('.inspection-kicker')!.textContent = config.kicker
+    this.inspection.querySelector('.inspection-title')!.textContent = config.title
+    this.inspectionBody.innerHTML = `
+      <p class="inspection-description">${this.escape(config.description)}</p>
+      <section class="edu-section edu-significance">
+        <h3>الخطوة التالية نحو قاعة الأرشيف</h3>
+        <p>${this.escape(config.nextStep)}</p>
+      </section>`
     this.backToNotebookBtn.hidden = true
     this.inspectionPanel.scrollTop = 0
   }
@@ -997,6 +1063,7 @@ export class ArchiveUi {
       this.lastMapYawDeg = Number.NaN
       this.lastMapPinsKey = ''
       this.lastMapDynamicKey = ''
+      this.lastMapNextKey = ''
       this.lastKingdomMissionsKey = ''
     }
     const identity = state.identity.split('/')[0].trim()
@@ -1226,12 +1293,13 @@ export class ArchiveUi {
             </div>
             <div class="map-layer map-layer-economy">
               <svg class="map-svg map-svg-economy" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="16.5" y="0" width="60.5" height="100" class="map-valley" />
                 <rect x="76.4" y="0" width="23.6" height="100" class="map-water" />
-                <rect x="57.5" y="33.2" width="19.5" height="6.8" class="map-water" />
+                <rect x="71.2" y="33.2" width="6.2" height="6.8" class="map-water" />
                 <rect x="18.5" y="38.8" width="58.0" height="2.3" class="map-canal" />
                 <rect x="18.5" y="54.2" width="58.0" height="2.3" class="map-canal" />
                 <rect x="18.5" y="68.3" width="58.0" height="2.3" class="map-canal" />
-                <path d="M50 22 V89 M22 27.7 H50 M55.6 33 V60 M48 64.6 H75" class="map-road" />
+                <path d="M50 22 V89 M22 27.7 H50 M55.6 33 V60 M48 64.6 H75 M63.8 33.0 H71.2" class="map-road" />
                 <rect x="28.3" y="27.5" width="12.8" height="8.0" class="map-field" />
                 <rect x="29.0" y="42.8" width="14.2" height="9.8" class="map-field" />
                 <rect x="56.8" y="41.2" width="14.2" height="10.2" class="map-field" />
@@ -1259,6 +1327,10 @@ export class ArchiveUi {
               <i class="map-dynamic map-donkeys" data-map-dynamic="economy-donkeys" title="قافلة الحمير"></i>
             </div>
             ${kingdomMapLayer}
+            <div class="map-next-target" hidden>
+              <i class="map-next-pulse" aria-hidden="true"></i>
+              <span class="map-next-label" dir="rtl"></span>
+            </div>
             <i class="map-player" aria-label="موقع اللاعب"></i>
           </div>
           <div class="map-foot"><span>● موقعك الحالي</span><span>وجهات مختومة</span></div>
