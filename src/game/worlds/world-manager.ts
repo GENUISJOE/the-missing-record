@@ -10,7 +10,7 @@ import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from './economy-types'
 import type { EconomyActivityState, EconomyPlayerPose, EconomyProgressSnapshot } from './economy'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LAND_CLUES, LandWorld, type LandPlayerPose } from './land'
 import type { ScaleMood } from './land/afterlife'
-import type { JudgmentFocus } from './land/types'
+import type { JudgmentAnswer, JudgmentAnswers, JudgmentFocus } from './land/types'
 import type { ExplorerController } from './explorer-controller'
 import type { WorldEvidenceRecord, WorldHudState, WorldId, WorldInteraction } from './types'
 
@@ -22,6 +22,7 @@ export type WorldManagerOptions = {
   initialLandCollected?: string[]
   initialLandClues?: string[]
   initialJudgmentPassed?: boolean
+  initialLandJudgmentAnswers?: JudgmentAnswers
   initialLandMissionComplete?: boolean
   initialLandPlayerPose?: LandPlayerPose
   onLandProgress?: (collected: string[]) => void
@@ -29,6 +30,7 @@ export type WorldManagerOptions = {
     collected: string[]
     clues: string[]
     judgmentPassed: boolean
+    judgmentAnswers: JudgmentAnswers
     missionComplete: boolean
     playerPose?: LandPlayerPose
   }) => void
@@ -170,6 +172,13 @@ export class WorldManager {
     return this.activeWorld === 'economy' ? this.economy?.completeActivity(id) ?? false : false
   }
 
+  getJudgmentAnswers(): JudgmentAnswers {
+    return this.land?.getJudgmentAnswers() ?? { ...(this.options.initialLandJudgmentAnswers ?? {}) }
+  }
+  recordJudgmentAnswer(stageId: string, optionId: string): JudgmentAnswer | undefined {
+    return this.land?.recordJudgmentAnswer(stageId, optionId)
+  }
+  completeJudgment(): boolean { return this.land?.completeJudgment() ?? false }
   applyJudgmentResult(passed: boolean): void { this.land?.applyJudgmentResult(passed) }
   setJudgmentScaleMood(mood: ScaleMood): void { this.land?.setJudgmentScaleMood(mood) }
   setJudgmentFocus(focus: JudgmentFocus | null): void { this.land?.setJudgmentFocus(focus) }
@@ -220,6 +229,7 @@ export class WorldManager {
     this.options.initialLandCollected = []
     this.options.initialLandClues = []
     this.options.initialJudgmentPassed = false
+        this.options.initialLandJudgmentAnswers = {}
     this.options.initialLandMissionComplete = false
     this.options.initialLandPlayerPose = undefined
     this.options.initialEconomyCollected = []
@@ -234,6 +244,7 @@ export class WorldManager {
       collected: [],
       clues: [],
       judgmentPassed: false,
+          judgmentAnswers: {},
       missionComplete: false,
       playerPose: undefined,
     })
@@ -316,6 +327,7 @@ export class WorldManager {
       this.options.initialLandCollected = []
       this.options.initialLandClues = []
       this.options.initialJudgmentPassed = false
+        this.options.initialLandJudgmentAnswers = {}
       this.options.initialLandMissionComplete = false
       this.options.initialLandPlayerPose = undefined
       this.options.onLandProgress?.([])
@@ -323,6 +335,7 @@ export class WorldManager {
         collected: [],
         clues: [],
         judgmentPassed: false,
+          judgmentAnswers: {},
         missionComplete: false,
         playerPose: undefined,
       })
@@ -351,6 +364,7 @@ export class WorldManager {
         this.options.initialLandCollected = []
         this.options.initialLandClues = []
         this.options.initialJudgmentPassed = false
+        this.options.initialLandJudgmentAnswers = {}
         this.options.initialLandMissionComplete = false
         this.options.initialLandPlayerPose = undefined
         this.options.onLandProgress?.([])
@@ -358,6 +372,7 @@ export class WorldManager {
           collected: [],
           clues: [],
           judgmentPassed: false,
+          judgmentAnswers: {},
           missionComplete: false,
           playerPose: undefined,
         })
@@ -366,6 +381,7 @@ export class WorldManager {
         initialCollected: this.options.initialLandCollected,
         initialClues: this.options.initialLandClues,
         initialJudgmentPassed: this.options.initialJudgmentPassed,
+        initialJudgmentAnswers: this.options.initialLandJudgmentAnswers,
         initialMissionComplete: this.options.initialLandMissionComplete,
         initialPlayerPose: this.options.initialLandPlayerPose,
         onProgress: collected => {
@@ -379,6 +395,7 @@ export class WorldManager {
           this.options.initialLandCollected = state.collected
           this.options.initialLandClues = state.clues
           this.options.initialJudgmentPassed = state.judgmentPassed
+          this.options.initialLandJudgmentAnswers = state.judgmentAnswers
           this.options.initialLandMissionComplete = state.missionComplete
           this.options.initialLandPlayerPose = state.playerPose
           this.archive.setEconomyGatewayUnlocked(

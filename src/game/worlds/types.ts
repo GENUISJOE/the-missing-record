@@ -38,6 +38,7 @@ export type WorldCollisionContext = {
 
 export type WorldInteraction =
   | { type: 'evidence'; evidenceId: string }
+  | { type: 'land-search'; evidenceId: string }
   | { type: 'deposit-final-object'; objectId: FinalObjectId }
   | { type: 'inspect'; title: string; subtitle: string; location: string; fact: string; reference: string; note?: string }
   | { type: 'judgment' }

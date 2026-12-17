@@ -17,6 +17,9 @@ import {
   LAND_CLUE_IDS,
   LAND_EVIDENCE_RECORD,
   type FloorRegion,
+  JUDGMENT_CHALLENGE,
+  type JudgmentAnswer,
+  type JudgmentAnswers,
   type JudgmentFocus,
   type LandBuildContext,
   type LandPlaque,
@@ -42,6 +45,7 @@ export type LandWorldOptions = {
   initialCollected?: string[]
   initialClues?: string[]
   initialJudgmentPassed?: boolean
+  initialJudgmentAnswers?: JudgmentAnswers
   initialMissionComplete?: boolean
   initialPlayerPose?: LandPlayerPose
   onProgress?: (collected: string[]) => void
@@ -49,6 +53,7 @@ export type LandWorldOptions = {
     collected: string[]
     clues: string[]
     judgmentPassed: boolean
+    judgmentAnswers: JudgmentAnswers
     missionComplete: boolean
     playerPose: LandPlayerPose
   }) => void
@@ -77,8 +82,10 @@ export class LandWorld {
   private readonly collected: Set<string>
   private readonly cluesFound: Set<string>
   private judgmentPassed: boolean
+  private judgmentAnswers: JudgmentAnswers
   private missionComplete: boolean
   private missionActive: boolean
+  private papyrusSearchStarted = false
 
   private readonly sunLight: THREE.DirectionalLight
   private readonly ambientLight: THREE.HemisphereLight
@@ -122,6 +129,14 @@ export class LandWorld {
     this.collected = new Set((options.initialCollected ?? []).filter(id => id === LAND_EVIDENCE_ID))
     const validClues = new Set<string>(LAND_CLUE_IDS)
     this.cluesFound = new Set((options.initialClues ?? []).filter(id => validClues.has(id)))
+    this.judgmentAnswers = {}
+    for (const stage of JUDGMENT_CHALLENGE.stages) {
+      const saved = options.initialJudgmentAnswers?.[stage.id]
+      const option = stage.options?.find(candidate => candidate.id === saved?.optionId)
+      if (option && saved?.correct === option.correct) {
+        this.judgmentAnswers[stage.id] = { optionId: option.id, correct: option.correct }
+      }
+    }
     this.judgmentPassed = Boolean(options.initialJudgmentPassed || options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
     this.missionComplete = Boolean(options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
     this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID) || this.missionComplete
@@ -835,7 +850,14 @@ export class LandWorld {
     if (!this.input.consume('interact')) return undefined
 
     const papyrus = this.getNearbyPapyrus()
-    if (papyrus) return { type: 'evidence', evidenceId: papyrus.id }
+    if (papyrus) {
+      if (papyrus.id === LAND_EVIDENCE_ID && !this.papyrusSearchStarted) {
+        this.papyrusSearchStarted = true
+        this.emitStateChange()
+        return { type: 'land-search', evidenceId: papyrus.id }
+      }
+      return { type: 'evidence', evidenceId: papyrus.id }
+    }
 
     const clue = this.getNearbyClue()
     if (clue) return { type: 'evidence', evidenceId: clue.id }
@@ -892,6 +914,7 @@ export class LandWorld {
   collectEvidence(id: string): boolean {
     if (id === LAND_EVIDENCE_ID) {
       if (this.collected.has(id)) return false
+      this.papyrusSearchStarted = false
       this.collected.add(id)
       const wasComplete = this.missionComplete
       this.missionComplete = true
@@ -917,6 +940,7 @@ export class LandWorld {
   clearDiscoveries(): void {
     this.collected.clear()
     this.cluesFound.clear()
+    this.papyrusSearchStarted = false
     for (const id of LAND_CLUE_IDS) {
       this.afterlife.setClueCollected(id, false)
     }
@@ -930,11 +954,38 @@ export class LandWorld {
     this.emitStateChange()
   }
 
-  applyJudgmentResult(passed: boolean): void {
-    if (!passed || this.judgmentPassed) return
+  getJudgmentAnswers(): JudgmentAnswers {
+    return Object.fromEntries(
+      Object.entries(this.judgmentAnswers).map(([stageId, answer]) => [stageId, { ...answer }]),
+    )
+  }
+
+  recordJudgmentAnswer(stageId: string, optionId: string): JudgmentAnswer | undefined {
+    if (this.judgmentPassed || this.judgmentAnswers[stageId]) return undefined
+    const stages = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+    const nextStage = stages.find(stage => !this.judgmentAnswers[stage.id])
+    if (!nextStage || nextStage.id !== stageId) return undefined
+    const stage = stages.find(candidate => candidate.id === stageId)
+    const option = stage?.options?.find(candidate => candidate.id === optionId)
+    if (!stage || !option) return undefined
+    const answer = { optionId: option.id, correct: option.correct }
+    this.judgmentAnswers[stageId] = answer
+    this.emitStateChange()
+    return { ...answer }
+  }
+
+  completeJudgment(): boolean {
+    if (this.judgmentPassed) return true
+    const stages = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+    if (stages.length === 0 || stages.some(stage => !this.judgmentAnswers[stage.id]?.correct)) return false
     this.judgmentPassed = true
     this.afterlife.setJudgmentSolved(true)
     this.emitStateChange()
+    return true
+  }
+
+  applyJudgmentResult(passed: boolean): void {
+    if (passed) this.completeJudgment()
   }
 
   setJudgmentScaleMood(mood: ScaleMood): void {
@@ -957,6 +1008,7 @@ export class LandWorld {
       collected: [...this.collected],
       clues: [...this.cluesFound],
       judgmentPassed: this.judgmentPassed,
+      judgmentAnswers: this.getJudgmentAnswers(),
       missionComplete: this.missionComplete,
       playerPose: { x: pos.x, y: pos.y, z: pos.z, yaw: this.controller.playerYaw },
     })

@@ -563,6 +563,3 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.inspection-modal').querySelector('.inspection-body').innerHTML).toContain('توجه شمالًا عبر بوابة العودة')
   })
 })
-
-
-

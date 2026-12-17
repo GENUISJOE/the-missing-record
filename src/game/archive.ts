@@ -1220,7 +1220,7 @@ export class ArchiveScene {
 
   private applyColouredGatewayVisualProgress(progress: number, visual: GatewayVisualParts): void {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
-    const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
+    const activation = p <= 0 ? 0.1 : 0.1 + THREE.MathUtils.smoothstep(p, 0.05, 0.94) * 0.9
     const surge = Math.sin(p * Math.PI) * 0.95
     const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0.06 * Math.sin(this.elapsed * 1.4)
 
@@ -1248,7 +1248,7 @@ export class ArchiveScene {
 
   private applyLandGatewayVisualProgress(progress: number): void {
     const p = THREE.MathUtils.clamp(progress, 0, 1)
-    const activation = THREE.MathUtils.smoothstep(p, 0.05, 0.94)
+    const activation = p <= 0 ? 0.1 : 0.1 + THREE.MathUtils.smoothstep(p, 0.05, 0.94) * 0.9
     const surge = Math.sin(p * Math.PI) * 0.95
     const idlePulse = p >= 1 ? 0.16 * Math.sin(this.elapsed * 2.6) : 0.06 * Math.sin(this.elapsed * 1.4)
 
@@ -1380,7 +1380,10 @@ export class ArchiveScene {
     mechanism.position.set(0, 0, 3.35)
     const base = this.rounded(4.9, 0.26, 1.45, 0.08, this.basalt).translateY(0.26)
     mechanism.add(base)
-    for (const x of [-2.15, 0, 2.15]) {
+    // Keep the centre sightline open so the dormant KINGDOM portal remains
+    // visible from the normal Archive viewing position; the outer columns,
+    // ring, core, and all three deposit cradles preserve the mechanism's role.
+    for (const x of [-2.15, 2.15]) {
       const column = this.rounded(0.26, 3.4, 0.26, 0.06, this.gold)
       column.position.set(x, 2.0, 0)
       mechanism.add(column)
@@ -2427,13 +2430,23 @@ export class ArchiveScene {
     const room = new THREE.Group()
     room.name = 'Monumental sandstone archive chamber'
     room.add(this.box(48, 0.6, 30, 0, -0.35, 0, this.sandstoneDark, true, true))
-    // North perimeter wall carved cleanly around all three doorway openings (ECONOMY [-17,-13.6], KINGDOM [-1.7,1.7], LAND [13.6,17], y < 6.35).
-    room.add(this.box(7.0, 13, 0.9, -20.5, 6, -14.7, this.sandstone, true, true))
-    room.add(this.box(11.9, 13, 0.9, -7.65, 6, -14.7, this.sandstone, true, true))
-    room.add(this.box(11.9, 13, 0.9, 7.65, 6, -14.7, this.sandstone, true, true))
-    room.add(this.box(7.0, 13, 0.9, 20.5, 6, -14.7, this.sandstone, true, true))
-    for (const gx of [-15.3, 0, LAND_GATEWAY_CENTER_X]) {
-      room.add(this.box(3.4, 6.15, 0.9, gx, 9.425, -14.7, this.sandstone, true, true))
+    // North perimeter wall carved cleanly around all three gateway doorways.
+    // The explicit gateway colliders remain authoritative for locked access; these
+    // gaps only prevent the render wall from hiding the dormant portal surfaces.
+    const northWallY = 3.175
+    const northWallHeight = 6.35
+    const northWallSegments: Array<readonly [number, number]> = [
+      [-24, -17.15],
+      [-13.45, -1.85],
+      [1.85, 13.45],
+      [17.15, 24],
+    ]
+    for (const [start, end] of northWallSegments) {
+      const width = end - start
+      room.add(this.box(width, northWallHeight, 0.9, (start + end) * 0.5, northWallY, -14.7, this.sandstone, true, true))
+    }
+    for (const x of [-15.3, 0, LAND_GATEWAY_CENTER_X]) {
+      room.add(this.box(3.7, 6.15, 0.9, x, 9.425, -14.7, this.sandstone, true, true))
     }
     room.add(this.box(0.9, 13, 30, -23.5, 6, 0, this.sandstone, true, true))
     room.add(this.box(0.9, 13, 30, 23.5, 6, 0, this.sandstone, true, true))
@@ -4961,7 +4974,7 @@ function makeLandPortalShaderMaterial(palette: GatewayShaderPalette = {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uActivation: { value: 0 },
+      uActivation: { value: 0.1 },
       uDeepColor: { value: new THREE.Vector3(...palette.deep) },
       uPrimaryColor: { value: new THREE.Vector3(...palette.primary) },
       uGlowColor: { value: new THREE.Vector3(...palette.glow) },
@@ -5082,7 +5095,7 @@ function makeLandPortalMotesMaterial(palette: GatewayShaderPalette = {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uActivation: { value: 0 },
+      uActivation: { value: 0.1 },
       uPrimaryColor: { value: new THREE.Vector3(...palette.mote) },
       uGoldColor: { value: new THREE.Vector3(...palette.moteGold) },
     },

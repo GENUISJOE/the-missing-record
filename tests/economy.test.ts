@@ -639,5 +639,3 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(done.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
   })
 })
-
-

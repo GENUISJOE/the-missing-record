@@ -247,6 +247,9 @@ export type JudgmentOption = {
   feedback: string
 }
 
+export type JudgmentAnswer = { optionId: string; correct: boolean }
+export type JudgmentAnswers = Record<string, JudgmentAnswer>
+
 export type JudgmentStage = {
   id: string
   stepLabel: string

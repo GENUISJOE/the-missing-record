@@ -100,7 +100,7 @@ async function boot(): Promise<void> {
     try {
       return loadLandState(localStorage)
     } catch {
-      return { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
+      return { collected: [], clues: [], judgmentPassed: false, judgmentAnswers: {}, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     }
   }
   let landState = readLandState()
@@ -230,10 +230,15 @@ async function boot(): Promise<void> {
     worlds.setInputLocked(true)
     audio?.play('ui')
     ui.showJudgmentModal(
+      worlds.getJudgmentAnswers(),
+      (stageId, optionId) => worlds?.recordJudgmentAnswer(stageId, optionId),
       () => {
-        worlds?.applyJudgmentResult(true)
-        audio?.play('win')
-        syncWorldHud()
+        const passed = worlds?.completeJudgment() ?? false
+        if (passed) {
+          audio?.play('win')
+          syncWorldHud()
+        }
+        return passed
       },
       (mood, focus) => {
         worlds?.setJudgmentScaleMood(mood)
@@ -319,7 +324,7 @@ async function boot(): Promise<void> {
     saveSequence()
     archiveSave = { collected: [], landUnlocked: false }
     saveArchiveData([], false)
-    landState = { collected: [], clues: [], judgmentPassed: false, missionComplete: false, economyUnlocked: false, archiveRestored: false }
+    landState = { collected: [], clues: [], judgmentPassed: false, judgmentAnswers: {}, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
     economyProgress = { collected: [], activities: [] }
     try { saveEconomyProgress(localStorage, economyProgress) } catch { /* storage may be unavailable */ }
@@ -440,6 +445,7 @@ async function boot(): Promise<void> {
     initialLandCollected: landState.collected,
     initialLandClues: landState.clues,
     initialJudgmentPassed: landState.judgmentPassed,
+    initialLandJudgmentAnswers: landState.judgmentAnswers,
     initialLandMissionComplete: landState.missionComplete,
     initialLandPlayerPose: landState.playerPose,
     initialEconomyCollected: economyProgress.collected,
@@ -465,6 +471,7 @@ async function boot(): Promise<void> {
         collected: next.collected,
         clues: next.clues,
         judgmentPassed: next.judgmentPassed,
+        judgmentAnswers: next.judgmentAnswers,
         missionComplete: next.missionComplete,
         economyUnlocked: Boolean(next.missionComplete || next.collected.includes(LAND_EVIDENCE_ID)),
         playerPose: next.playerPose,
@@ -561,6 +568,12 @@ async function boot(): Promise<void> {
         }
       })) {
         worlds.setInputLocked(false)
+      }
+    } else if (interaction.type === 'land-search') {
+      const record = worlds?.getEvidence(interaction.evidenceId)
+      if (record) {
+        ui?.showRestorationBanner('يُفتَّش المخبأ عن البردية المفقودة…')
+        collectAndOpenDiscovery(record as EvidenceRecord)
       }
     } else if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)

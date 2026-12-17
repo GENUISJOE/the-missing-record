@@ -1,3 +1,6 @@
+import { LAND_JUDGMENT_ANSWER_KEYS } from './land/judgment-answer-keys'
+import type { JudgmentAnswer, JudgmentAnswers } from './land/types'
+
 export const LAND_SAVE_KEY = 'missing-record.land.progress.v1'
 export const LAND_STATE_KEY = 'missing-record.land.state.v2'
 export const LAND_EVIDENCE_ID = 'land-seal-fragment'
@@ -13,10 +16,28 @@ export type LandPersistentState = {
   collected: string[]
   clues: string[]
   judgmentPassed: boolean
+  judgmentAnswers: JudgmentAnswers
   archiveRestored: boolean
   missionComplete: boolean
   economyUnlocked: boolean
   playerPose?: LandPlayerPose
+}
+
+function validateJudgmentAnswers(value: unknown): JudgmentAnswers {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const source = value as Record<string, unknown>
+  const result: JudgmentAnswers = {}
+  for (const [stageId, optionCorrectness] of Object.entries(LAND_JUDGMENT_ANSWER_KEYS)) {
+    const raw = source[stageId]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const answer = raw as Partial<JudgmentAnswer>
+    if (typeof answer.optionId !== 'string') continue
+    const expected = (optionCorrectness as Record<string, boolean>)[answer.optionId]
+    if (typeof expected === 'boolean' && typeof answer.correct === 'boolean' && answer.correct === expected) {
+      result[stageId] = { optionId: answer.optionId, correct: expected }
+    }
+  }
+  return result
 }
 
 function validatePose(value: unknown): LandPlayerPose | undefined {
@@ -61,6 +82,7 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
         collected: fallbackCollected,
         clues: [],
         judgmentPassed: false,
+        judgmentAnswers: {},
         archiveRestored: false,
         missionComplete: done,
         economyUnlocked: done,
@@ -80,6 +102,7 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
       collected,
       clues,
       judgmentPassed: Boolean(parsed.judgmentPassed),
+      judgmentAnswers: validateJudgmentAnswers(parsed.judgmentAnswers),
       archiveRestored: Boolean(parsed.archiveRestored),
       missionComplete: Boolean(parsed.missionComplete || hasPapyrus),
       economyUnlocked: Boolean(parsed.economyUnlocked || hasPapyrus),
@@ -91,6 +114,7 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
       collected: fallbackCollected,
       clues: [],
       judgmentPassed: false,
+      judgmentAnswers: {},
       archiveRestored: false,
       missionComplete: done,
       economyUnlocked: done,
@@ -108,6 +132,7 @@ export function saveLandState(storage: StorageLike, state: LandPersistentState):
       collected: uniqueCollected,
       clues: [...new Set(state.clues.filter(id => validClues.has(id)))],
       judgmentPassed: Boolean(state.judgmentPassed),
+      judgmentAnswers: validateJudgmentAnswers(state.judgmentAnswers),
       archiveRestored: Boolean(state.archiveRestored),
       missionComplete: Boolean(state.missionComplete || uniqueCollected.includes(LAND_EVIDENCE_ID)),
       economyUnlocked: Boolean(state.economyUnlocked || uniqueCollected.includes(LAND_EVIDENCE_ID)),

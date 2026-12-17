@@ -272,6 +272,3 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     expect(handoverStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
   })
 })
-
-
-
