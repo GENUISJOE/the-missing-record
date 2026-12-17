@@ -327,7 +327,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     controller.player.position.copy(LAND_EVIDENCE.position).setY(0.2)
     expect(land.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
     pressed.add('interact')
-    expect(land.consumeInteraction()).toEqual({ type: 'evidence', evidenceId: LAND_EVIDENCE_ID })
+    expect(land.consumeInteraction()).toEqual({ type: 'land-search', evidenceId: LAND_EVIDENCE_ID })
     expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
     // Duplicate collection is ignored safely
     expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(false)
@@ -493,9 +493,34 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     controller.player.position.set(18, 0.26, -306.5)
     expect(land.getHudState().nearbyEvidence?.id).toBe(LAND_EVIDENCE_ID)
     pressed.add('interact')
-    expect(land.consumeInteraction()).toEqual({ type: 'evidence', evidenceId: LAND_EVIDENCE_ID })
+    expect(land.consumeInteraction()).toEqual({ type: 'land-search', evidenceId: LAND_EVIDENCE_ID })
     expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
     expect(land.isMissionComplete()).toBe(true)
+
+    land.dispose()
+  })
+
+  it('dispatches the final search only in range, respects input locks, and updates the next objective once', () => {
+    const { land, controller, pressed, stateUpdates } = createLandHarness()
+    land.applyJudgmentResult(true)
+    for (const clue of LAND_CLUES) land.collectEvidence(clue.id)
+
+    controller.player.position.set(18, 0.26, -301.2)
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toBeUndefined()
+    expect(land.isMissionComplete()).toBe(false)
+
+    controller.player.position.set(18, 0.26, -306.5)
+    land.setInputLocked(true)
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toBeUndefined()
+    land.setInputLocked(false)
+    pressed.add('interact')
+    expect(land.consumeInteraction()).toEqual({ type: 'land-search', evidenceId: LAND_EVIDENCE_ID })
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(false)
+    expect(land.getHudState().objective).toContain('عُثر على البردية المفقودة')
+    expect(stateUpdates.filter(state => state.collected.includes(LAND_EVIDENCE_ID))).toHaveLength(1)
 
     land.dispose()
   })

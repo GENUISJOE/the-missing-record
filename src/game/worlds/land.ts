@@ -79,6 +79,7 @@ export class LandWorld {
   private judgmentPassed: boolean
   private missionComplete: boolean
   private missionActive: boolean
+  private papyrusSearchStarted = false
 
   private readonly sunLight: THREE.DirectionalLight
   private readonly ambientLight: THREE.HemisphereLight
@@ -835,7 +836,14 @@ export class LandWorld {
     if (!this.input.consume('interact')) return undefined
 
     const papyrus = this.getNearbyPapyrus()
-    if (papyrus) return { type: 'evidence', evidenceId: papyrus.id }
+    if (papyrus) {
+      if (papyrus.id === LAND_EVIDENCE_ID && !this.papyrusSearchStarted) {
+        this.papyrusSearchStarted = true
+        this.emitStateChange()
+        return { type: 'land-search', evidenceId: papyrus.id }
+      }
+      return { type: 'evidence', evidenceId: papyrus.id }
+    }
 
     const clue = this.getNearbyClue()
     if (clue) return { type: 'evidence', evidenceId: clue.id }
@@ -892,6 +900,7 @@ export class LandWorld {
   collectEvidence(id: string): boolean {
     if (id === LAND_EVIDENCE_ID) {
       if (this.collected.has(id)) return false
+      this.papyrusSearchStarted = false
       this.collected.add(id)
       const wasComplete = this.missionComplete
       this.missionComplete = true
@@ -917,6 +926,7 @@ export class LandWorld {
   clearDiscoveries(): void {
     this.collected.clear()
     this.cluesFound.clear()
+    this.papyrusSearchStarted = false
     for (const id of LAND_CLUE_IDS) {
       this.afterlife.setClueCollected(id, false)
     }

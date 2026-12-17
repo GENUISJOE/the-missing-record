@@ -562,6 +562,12 @@ async function boot(): Promise<void> {
       })) {
         worlds.setInputLocked(false)
       }
+    } else if (interaction.type === 'land-search') {
+      const record = worlds?.getEvidence(interaction.evidenceId)
+      if (record) {
+        ui?.showRestorationBanner('يُفتَّش المخبأ عن البردية المفقودة…')
+        collectAndOpenDiscovery(record as EvidenceRecord)
+      }
     } else if (interaction.type === 'evidence') {
       const record = worlds?.getEvidence(interaction.evidenceId)
       if (record) collectAndOpenDiscovery(record as EvidenceRecord)
