@@ -313,37 +313,163 @@ describe('LAND World architecture, educational fidelity & progression', () => {
   })
 
 
-  it('records each judgment decision once, continues after a wrong answer, and keeps the Field of Reeds gate closed', () => {
-    const { land } = createLandHarness()
+  it('evaluates 4/4 and 3/4 as passing (unlocking Field of Reeds), keeps 0–2/4 and incomplete sets locked, and records each decision once', () => {
     const questions = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
-    const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
-    const first = questions[0]
-    const wrong = first.options!.find(option => !option.correct)!
-    const right = first.options!.find(option => option.correct)!
 
-    expect(land.recordJudgmentAnswer(questions[1].id, questions[1].options!.find(option => option.correct)!.id)).toBeUndefined()
-    expect(land.recordJudgmentAnswer(first.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
-    expect(land.recordJudgmentAnswer(first.id, right.id)).toBeUndefined()
+    // Case 1: 3/4 (1 wrong + 3 right) passes, unlocks gate, and aligns HUD/map/prompts
+    {
+      const { land, controller } = createLandHarness()
+      const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+      const first = questions[0]
+      const wrong = first.options!.find(option => !option.correct)!
+      const right = first.options!.find(option => option.correct)!
 
-    for (const stage of questions.slice(1)) {
-      const correct = stage.options!.find(option => option.correct)!
-      expect(land.recordJudgmentAnswer(stage.id, correct.id)).toEqual({ optionId: correct.id, correct: true })
+      // Out-of-order answering rejected; answer locked once recorded
+      expect(land.recordJudgmentAnswer(questions[1].id, questions[1].options!.find(option => option.correct)!.id)).toBeUndefined()
+      expect(land.recordJudgmentAnswer(first.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
+      expect(land.recordJudgmentAnswer(first.id, right.id)).toBeUndefined()
+
+      // First 3 answered (2 right, 1 wrong) -> incomplete: cannot pass early
+      for (const stage of questions.slice(1, 3)) {
+        const correct = stage.options!.find(option => option.correct)!
+        expect(land.recordJudgmentAnswer(stage.id, correct.id)).toEqual({ optionId: correct.id, correct: true })
+      }
+      expect(land.getJudgmentVerdict().outcome).toBe('incomplete')
+      expect(land.completeJudgment()).toBe(false)
+      expect(door.active).toBe(true)
+      expect(land.getHudState().judgmentPassed).toBe(false)
+      expect(land.getHudState().objective).toContain('أكمل القرارات الأربعة')
+
+      // 4th answered right -> 3/4 accepted!
+      const q3Right = questions[3].options!.find(option => option.correct)!
+      expect(land.recordJudgmentAnswer(questions[3].id, q3Right.id)).toEqual({ optionId: q3Right.id, correct: true })
+      const verdict3of4 = land.getJudgmentVerdict()
+      expect(verdict3of4.outcome).toBe('accepted')
+      expect(verdict3of4.passed).toBe(true)
+      expect(verdict3of4.verdictMessage).toBe('قُبِل المتوفّى في المحاكمة رغم وجود إجابة واحدة غير صحيحة. بوابة حقل القصب مفتوحة الآن.')
+
+      expect(land.completeJudgment()).toBe(true)
+      expect(land.getHudState().judgmentPassed).toBe(true)
+      expect(door.active).toBe(false)
+      controller.player.position.set(0, 0.25, -223.8)
+      expect(land.getHudState().nearbyGateway).toBeUndefined()
+      expect(land.getHudState().objective).toContain('بوابة حقل القصب مفتوحة الآن')
+      expect(land.getHudState().map?.nextTarget?.kind).toBe('evidence')
+      land.dispose()
     }
 
-    expect(Object.keys(land.getJudgmentAnswers())).toHaveLength(questions.length)
-    expect(land.completeJudgment()).toBe(false)
-    expect(land.getHudState().judgmentPassed).toBe(false)
-    expect(door.active).toBe(true)
-    land.dispose()
+    // Case 2: 3/3 right so far (<4 answered) still cannot unlock early before Q4 is answered
+    {
+      const { land } = createLandHarness()
+      const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+      for (const stage of questions.slice(0, 3)) {
+        const correct = stage.options!.find(option => option.correct)!
+        expect(land.recordJudgmentAnswer(stage.id, correct.id)).toEqual({ optionId: correct.id, correct: true })
+      }
+      expect(land.getJudgmentVerdict().outcome).toBe('incomplete')
+      expect(land.completeJudgment()).toBe(false)
+      expect(land.getHudState().judgmentPassed).toBe(false)
+      expect(door.active).toBe(true)
+      land.dispose()
+    }
+
+    // Case 3: 2/4, 1/4, and 0/4 all fail and keep the gate, HUD, map, and prompt locked consistently
+    for (const correctCount of [2, 1, 0] as const) {
+      const { land, controller } = createLandHarness()
+      const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+      questions.forEach((stage, idx) => {
+        const option = idx < correctCount
+          ? stage.options!.find(o => o.correct)!
+          : stage.options!.find(o => !o.correct)!
+        expect(land.recordJudgmentAnswer(stage.id, option.id)).toEqual({ optionId: option.id, correct: option.correct })
+      })
+      const verdict = land.getJudgmentVerdict()
+      expect(verdict.outcome).toBe('failed')
+      expect(verdict.correctCount).toBe(correctCount)
+      expect(verdict.passed).toBe(false)
+      expect(verdict.verdictMessage).toBe('لم يُقبل المتوفّى في المحاكمة. بوابة حقل القصب ما زالت مغلقة. يمكنك إعادة المحاكمة.')
+      expect(land.completeJudgment()).toBe(false)
+      expect(land.getHudState().judgmentPassed).toBe(false)
+      expect(door.active).toBe(true)
+      expect(land.getHudState().objective).toContain('لم يُقبل المتوفّى في المحاكمة')
+      expect(land.getHudState().map?.nextTarget).toMatchObject({ kind: 'station', label: 'ميزان ماعت · قاعة الحساب' })
+      controller.player.position.set(0, 0.25, -223.8)
+      expect(land.getHudState().nearbyGateway).toContain('ما زالت مغلقة')
+      land.dispose()
+    }
   })
 
-  it('opens Field of Reeds only after all four one-time decisions are correct', () => {
+  it('opens Field of Reeds on 4/4 perfect verdict with exact perfect copy', () => {
     const { land } = createLandHarness()
     const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
     expect(answerAllJudgmentStages(land)).toBe(true)
+    expect(land.getJudgmentVerdict().outcome).toBe('perfect')
+    expect(land.getJudgmentVerdict().verdictMessage).toBe('اجتاز المتوفّى المحاكمة بنجاح كامل. بوابة حقل القصب مفتوحة الآن.')
     expect(land.getHudState().judgmentPassed).toBe(true)
     expect(door.active).toBe(false)
     expect(land.completeJudgment()).toBe(true)
+    land.dispose()
+  })
+
+  it('clears all four judgment answers on retry, blocks reusing earlier answers, preserves clues/evidence, and unlocks Field of Reeds after a passing retry', () => {
+    const { land, pressed } = createLandHarness()
+    const questions = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+    const door = land.getCollisionContext().colliders.find(collider => collider.x === 0 && collider.z === -225.5)!
+
+    // Pre-existing LAND clue collected before failing Judgment Hall
+    expect(land.collectEvidence(LAND_CLUE_IDS[0])).toBe(true)
+
+    // Attempt 1: 2 wrong, 2 right (2/4) -> failed verdict
+    for (const stage of questions.slice(0, 2)) {
+      const wrong = stage.options!.find(opt => !opt.correct)!
+      expect(land.recordJudgmentAnswer(stage.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
+    }
+    for (const stage of questions.slice(2)) {
+      const right = stage.options!.find(opt => opt.correct)!
+      expect(land.recordJudgmentAnswer(stage.id, right.id)).toEqual({ optionId: right.id, correct: true })
+    }
+    expect(land.completeJudgment()).toBe(false)
+    expect(door.active).toBe(true)
+
+    // Retry clears all 4 saved answers while preserving LAND clue & mission progress
+    expect(land.retryJudgment()).toBe(true)
+    expect(land.getJudgmentAnswers()).toEqual({})
+    expect(land.getHudState().judgmentPassed).toBe(false)
+    expect(land.getHudState().clues).toEqual([LAND_CLUE_IDS[0]])
+    expect(land.getHudState().missionActive).toBe(true)
+    expect(door.active).toBe(true)
+
+    // Cannot skip to stage 2 or pass using previous attempt's answers
+    expect(land.recordJudgmentAnswer(questions[1].id, questions[1].options!.find(o => o.correct)!.id)).toBeUndefined()
+    const q0Right = questions[0].options!.find(opt => opt.correct)!
+    expect(land.recordJudgmentAnswer(questions[0].id, q0Right.id)).toEqual({ optionId: q0Right.id, correct: true })
+    expect(land.completeJudgment()).toBe(false)
+
+    // Fail Attempt 2 (1/4), then retry a second time
+    for (const stage of questions.slice(1)) {
+      const wrong = stage.options!.find(opt => !opt.correct)!
+      expect(land.recordJudgmentAnswer(stage.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
+    }
+    expect(land.completeJudgment()).toBe(false)
+    expect(land.retryJudgment()).toBe(true)
+    expect(land.getJudgmentAnswers()).toEqual({})
+
+    // Attempt 3: pass with 3/4 -> unlocks Field of Reeds gate & prevents further retry
+    expect(land.recordJudgmentAnswer(questions[0].id, questions[0].options!.find(o => !o.correct)!.id)).toEqual({
+      optionId: questions[0].options!.find(o => !o.correct)!.id,
+      correct: false,
+    })
+    for (const stage of questions.slice(1)) {
+      const right = stage.options!.find(opt => opt.correct)!
+      expect(land.recordJudgmentAnswer(stage.id, right.id)).toEqual({ optionId: right.id, correct: true })
+    }
+    expect(land.completeJudgment()).toBe(true)
+    expect(land.getHudState().judgmentPassed).toBe(true)
+    expect(door.active).toBe(false)
+    expect(land.getHudState().clues).toEqual([LAND_CLUE_IDS[0]])
+    expect(land.retryJudgment()).toBe(false)
+    expect(pressed.size).toBe(0)
+
     land.dispose()
   })
 

@@ -467,7 +467,8 @@ button {
   display: none !important;
 }
 
-.kingdom-missions-bar {
+.kingdom-missions-bar,
+.land-stages-bar {
   display: none;
 }
 
@@ -478,7 +479,15 @@ button {
   margin: 10px 0 11px;
 }
 
-.km-step {
+#ui[data-world='land'] .land-stages-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.km-step,
+.land-stage {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -489,64 +498,97 @@ button {
   color: var(--sand-dim);
   font-size: 11px;
   white-space: nowrap;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, opacity 0.2s ease;
 }
 
-.km-step b {
+.km-step b,
+.land-stage b {
   color: var(--ochre);
   font-weight: 700;
 }
 
-.km-step.is-active {
+.land-stage small {
+  font-size: 10px;
+  color: inherit;
+  opacity: 0.9;
+  font-family: 'ManusCC0', sans-serif;
+}
+
+.km-step.is-active,
+.land-stage.is-active {
   border-color: var(--ochre-bright);
   background: rgba(200, 153, 87, 0.24);
   color: #fff2d4;
 }
 
-.km-step.is-active b {
+.km-step.is-active b,
+.land-stage.is-active b {
   color: #fff2d4;
 }
 
-.km-step.is-done {
+.km-step.is-done,
+.land-stage.is-done {
   border-color: rgba(121, 184, 114, 0.68);
   background: rgba(45, 84, 48, 0.45);
   color: #d9f3d2;
 }
 
-.km-step.is-done b {
+.km-step.is-done b,
+.land-stage.is-done b {
   color: #a8e39e;
 }
 
-#ui[data-world='kingdom'] .hud-button {
+.land-stage.is-locked {
+  opacity: 0.56;
+  border-color: rgba(231, 201, 157, 0.14);
+  background: rgba(16, 12, 9, 0.45);
+}
+
+#ui[data-world='kingdom'] .hud-button,
+#ui[data-world='land'] .hud-button {
   background: rgba(18, 13, 10, 0.88);
   border-color: rgba(231, 201, 157, 0.34);
   box-shadow: 0 6px 18px rgba(10, 7, 5, 0.26);
 }
 
-#ui[data-world='kingdom'] .brand-lockup {
-  padding: 5px 10px 5px 12px;
-  background: rgba(18, 13, 10, 0.78);
-  border: 1px solid rgba(231, 201, 157, 0.22);
+#ui[data-world='kingdom'] .hud-button:hover,
+#ui[data-world='kingdom'] .hud-button:focus-visible,
+#ui[data-world='land'] .hud-button:hover,
+#ui[data-world='land'] .hud-button:focus-visible {
+  background: var(--ochre);
+  color: var(--ink);
 }
 
-#ui[data-world='kingdom'] .objective-card {
+#ui[data-world='kingdom'] .brand-lockup,
+#ui[data-world='land'] .brand-lockup {
+  padding: 5px 10px 5px 12px;
+  background: rgba(18, 13, 10, 0.82);
+  border: 1px solid rgba(231, 201, 157, 0.24);
+}
+
+#ui[data-world='kingdom'] .objective-card,
+#ui[data-world='land'] .objective-card {
   background: linear-gradient(225deg, rgba(20, 14, 10, 0.93), rgba(20, 14, 10, 0.82));
-  border-inline-start-color: var(--ochre-bright);
+  border: 1px solid rgba(231, 201, 157, 0.18);
+  border-inline-start: 2px solid var(--ochre-bright);
   box-shadow: 0 12px 30px rgba(10, 7, 5, 0.36);
 }
 
-#ui[data-world='kingdom'] .archive-map {
-  background: rgba(18, 13, 10, 0.9);
+#ui[data-world='kingdom'] .archive-map,
+#ui[data-world='land'] .archive-map {
+  background: rgba(18, 13, 10, 0.92);
   box-shadow: 0 12px 30px rgba(10, 7, 5, 0.38);
 }
 
-#ui[data-world='kingdom'] .archive-status {
+#ui[data-world='kingdom'] .archive-status,
+#ui[data-world='land'] .archive-status {
   padding: 8px 13px;
   background: rgba(18, 13, 10, 0.88);
   border: 1px solid var(--line);
 }
 
-#ui[data-world='kingdom'] .interaction-prompt {
+#ui[data-world='kingdom'] .interaction-prompt,
+#ui[data-world='land'] .interaction-prompt {
   background: rgba(18, 13, 10, 0.91);
   border-color: rgba(241, 202, 122, 0.4);
 }
@@ -568,11 +610,16 @@ button {
   overflow: hidden;
 }
 
+#ui[data-world='land'] .evidence-progress-copy {
+  color: #e6c999;
+}
+
 .evidence-progress i {
   display: block;
-  height: 2px;
+  height: 3px;
   margin-top: 8px;
-  background: var(--ochre);
+  background: linear-gradient(90deg, #c89957, #f4d387);
+  box-shadow: 0 0 8px rgba(241, 202, 122, 0.35);
   transform: scaleX(0);
   transform-origin: right;
   transition: transform 0.35s ease;
@@ -678,7 +725,7 @@ button {
   padding: 16px;
   background: rgba(18, 13, 10, 0.96);
   border-color: var(--ochre);
-  box-shadow: 0 26px 84px rgba(0, 0, 0, 0.74);
+  box-shadow: 0 0 0 100vmax rgba(10, 7, 5, 0.42), 0 26px 84px rgba(0, 0, 0, 0.78);
   z-index: 11;
   pointer-events: auto;
 }
@@ -829,6 +876,11 @@ button {
   pointer-events: none;
 }
 
+.map-layer-land .map-compass {
+  right: auto;
+  left: 6px;
+}
+
 .map-tag {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -938,6 +990,142 @@ button {
   border-color: var(--sand-dim);
   background: transparent;
   box-shadow: none;
+}
+
+/* LAND navigation route & state-aware milestone nodes */
+.map-svg .land-route-seg {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 0.25s ease, opacity 0.25s ease;
+}
+
+.map-svg .land-route-seg.is-locked {
+  stroke: rgba(184, 154, 116, 0.34);
+  stroke-width: 0.75;
+  stroke-dasharray: 1.6 1.5;
+}
+
+.map-svg .land-route-seg.is-active {
+  stroke: #f4c65c;
+  stroke-width: 1.15;
+  stroke-dasharray: 2.2 1.1;
+}
+
+.map-svg .land-route-seg.is-done {
+  stroke: rgba(134, 210, 126, 0.88);
+  stroke-width: 1.05;
+  stroke-dasharray: none;
+}
+
+.map-svg .land-route-seg.is-return.is-active {
+  stroke: #5ce8dc;
+  stroke-width: 1.15;
+  stroke-dasharray: 2.1 1.2;
+}
+
+.map-layer-land .land-node {
+  position: absolute;
+  z-index: 3;
+  width: 13px;
+  height: 13px;
+  opacity: 1;
+  border-radius: 50%;
+  border: 1.5px solid rgba(206, 178, 138, 0.48);
+  background: rgba(24, 18, 14, 0.88);
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  transition: transform 0.22s ease, border-color 0.22s ease, background 0.22s ease, opacity 0.22s ease, box-shadow 0.22s ease;
+}
+
+.archive-map.is-expanded .map-layer-land .land-node {
+  width: 18px;
+  height: 18px;
+}
+
+.land-node .land-node-svg {
+  display: none;
+  width: 8px;
+  height: 8px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.archive-map.is-expanded .land-node .land-node-svg {
+  width: 11px;
+  height: 11px;
+}
+
+.land-node.is-done,
+.land-node.is-collected {
+  opacity: 1;
+  border-color: #d8b566;
+  background: rgba(34, 78, 42, 0.94);
+  box-shadow: 0 0 0 1px rgba(121, 184, 114, 0.35), 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+.land-node.is-done .land-node-done,
+.land-node.is-collected .land-node-done {
+  display: block;
+  stroke: #b9f0ac;
+  stroke-width: 1.9;
+}
+
+.land-node.is-available {
+  z-index: 4;
+  opacity: 1;
+  border-color: #fff2c6;
+  background: radial-gradient(circle, #ffe49c 0%, #d9972e 78%);
+  box-shadow: 0 0 0 2px rgba(245, 185, 59, 0.35), 0 0 10px rgba(245, 185, 59, 0.95);
+  transform: translate(-50%, -50%) scale(1.12);
+}
+
+.land-node.is-available .land-node-avail {
+  display: block;
+  fill: #24160b;
+  stroke: #fff7dc;
+  stroke-width: 0.7;
+}
+
+.land-node.is-locked {
+  opacity: 0.68;
+  border-color: rgba(168, 145, 114, 0.44);
+  background: rgba(20, 15, 11, 0.86);
+  box-shadow: none;
+}
+
+.land-node.is-locked .land-node-lock {
+  display: block;
+  stroke: rgba(214, 190, 156, 0.82);
+  stroke-width: 1.3;
+}
+
+.land-node-step {
+  display: none;
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #f6dcb0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+}
+
+.archive-map.is-expanded .land-node-step {
+  display: block;
+}
+
+.land-node.is-locked .land-node-step {
+  color: rgba(214, 190, 156, 0.65);
+}
+
+.land-node.is-done .land-node-step {
+  color: #b9f0ac;
 }
 
 .map-dynamic {
@@ -1055,6 +1243,18 @@ button {
   animation: mapNextPulse 1.5s ease-in-out infinite;
 }
 
+#ui[data-world='land'] .map-next-pulse {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  border: 1.5px solid rgba(255, 232, 152, 0.92);
+}
+
+#ui[data-world='land'] .map-next-target[data-kind='gate'] .map-next-pulse {
+  background: transparent;
+  border-color: #6ef5e9;
+}
+
 .map-next-target[data-kind='gate'] .map-next-pulse,
 .map-next-target[data-kind='mechanism'] .map-next-pulse {
   background: #42ddd0;
@@ -1076,6 +1276,16 @@ button {
   line-height: 1.3;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+#ui[data-world='land'] .map-next-label {
+  bottom: calc(100% + 11px);
+  border-radius: 0;
+}
+
+#ui[data-world='land'] .map-next-target.is-edge-top .map-next-label {
+  bottom: auto;
+  top: calc(100% + 11px);
 }
 
 .map-next-target[data-kind='gate'] .map-next-label,
@@ -1124,6 +1334,21 @@ button {
   border-bottom: 6px solid #fff0cd;
 }
 
+#ui[data-world='land'] .map-player {
+  width: 11px;
+  height: 11px;
+  border: 2px solid #ffffff;
+  background: #2bd4c5;
+  box-shadow: 0 0 0 2px rgba(15, 11, 8, 0.9), 0 0 11px rgba(66, 221, 208, 0.95);
+}
+
+#ui[data-world='land'] .map-player::after {
+  top: -8px;
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-bottom: 7px solid #ffffff;
+}
+
 .map-foot {
   display: flex;
   justify-content: space-between;
@@ -1136,6 +1361,93 @@ button {
 
 .map-foot span:first-child {
   color: var(--ochre-bright);
+}
+
+#ui[data-world='land'] .map-foot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(231, 201, 157, 0.14);
+}
+
+#ui[data-world='land'] .archive-map.is-expanded .map-foot {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.map-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: #dec298;
+  white-space: nowrap;
+}
+
+.map-legend-item i {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.map-legend-item i svg {
+  width: 7px;
+  height: 7px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.map-legend-item.is-done {
+  color: #ccecc2;
+}
+
+.map-legend-item.is-done i {
+  border: 1px solid #d8b566;
+  background: rgba(34, 78, 42, 0.94);
+}
+
+.map-legend-item.is-done i svg {
+  stroke: #b9f0ac;
+  stroke-width: 1.9;
+}
+
+.map-legend-item.is-available {
+  color: #ffebb6;
+}
+
+.map-legend-item.is-available i {
+  border: 1px solid #fff2c6;
+  background: #e5a835;
+  box-shadow: 0 0 6px rgba(245, 185, 59, 0.8);
+}
+
+.map-legend-item.is-locked {
+  color: #b79c77;
+}
+
+.map-legend-item.is-locked i {
+  border: 1px solid rgba(168, 145, 114, 0.52);
+  background: rgba(24, 18, 14, 0.9);
+}
+
+.map-legend-item.is-locked i svg {
+  stroke: rgba(214, 190, 156, 0.82);
+  stroke-width: 1.3;
+}
+
+.map-legend-item.is-player {
+  color: #b4f7ef;
+}
+
+.map-legend-item.is-player i {
+  border: 1.5px solid #ffffff;
+  background: #2bd4c5;
+  box-shadow: 0 0 6px rgba(66, 221, 208, 0.85);
 }
 
 .archive-status {
@@ -1306,7 +1618,7 @@ button {
 
 .inspection-modal.is-judgment .inspection-panel {
   width: min(760px, calc(100vw - 24px));
-  max-height: 41vh;
+  max-height: min(56vh, 470px);
   padding: 13px 18px 11px;
   background: linear-gradient(145deg, rgba(35, 24, 16, 0.94), rgba(21, 14, 10, 0.95));
   box-shadow: 0 -10px 42px rgba(0, 0, 0, 0.52);
@@ -1854,11 +2166,13 @@ button {
   #ui[data-world='kingdom'] .objective-card {
     top: calc(106px + var(--safe-t));
   }
-  #ui[data-world='kingdom'] .kingdom-missions-bar {
+  #ui[data-world='kingdom'] .kingdom-missions-bar,
+  #ui[data-world='land'] .land-stages-bar {
     gap: 4px;
     margin: 7px 0 8px;
   }
-  #ui[data-world='kingdom'] .km-step {
+  #ui[data-world='kingdom'] .km-step,
+  #ui[data-world='land'] .land-stage {
     font-size: 10px;
     padding: 4px 3px;
   }
@@ -2275,6 +2589,12 @@ button {
   color: #cfecc9;
 }
 
+.judgment-stage-pill.is-wrong {
+  border-color: #c86452;
+  background: rgba(74, 32, 26, 0.82);
+  color: #f6ccc4;
+}
+
 .judgment-stage-title {
   font-size: 12.5px;
   font-weight: 600;
@@ -2283,7 +2603,14 @@ button {
 
 .judgment-next-wrap {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.judgment-next-wrap .quiet-button {
+  margin-inline-start: 0;
 }
 
 .judgment-feedback {

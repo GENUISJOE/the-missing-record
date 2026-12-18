@@ -1,4 +1,5 @@
 import { LAND_JUDGMENT_ANSWER_KEYS } from './land/judgment-answer-keys'
+import { evaluateJudgmentVerdict } from './land/judgment-verdict'
 import type { JudgmentAnswer, JudgmentAnswers } from './land/types'
 
 export const LAND_SAVE_KEY = 'missing-record.land.progress.v1'
@@ -97,12 +98,20 @@ export function loadLandState(storage: StorageLike): LandPersistentState {
       ? [...new Set(parsed.clues.filter((id): id is string => validClues.has(id)))]
       : []
     const hasPapyrus = collected.includes(LAND_EVIDENCE_ID)
+    const judgmentAnswers = validateJudgmentAnswers(parsed.judgmentAnswers)
+    const verdict = evaluateJudgmentVerdict(judgmentAnswers)
+    const legacyPassWithoutAnswers = Boolean(parsed.judgmentPassed) && verdict.answeredCount === 0
+    const judgmentPassed = Boolean(
+      hasPapyrus
+      || parsed.missionComplete
+      || (verdict.allAnswered ? verdict.passed : legacyPassWithoutAnswers),
+    )
     const playerPose = validatePose(parsed.playerPose)
     return {
       collected,
       clues,
-      judgmentPassed: Boolean(parsed.judgmentPassed),
-      judgmentAnswers: validateJudgmentAnswers(parsed.judgmentAnswers),
+      judgmentPassed,
+      judgmentAnswers,
       archiveRestored: Boolean(parsed.archiveRestored),
       missionComplete: Boolean(parsed.missionComplete || hasPapyrus),
       economyUnlocked: Boolean(parsed.economyUnlocked || hasPapyrus),
@@ -128,14 +137,23 @@ export function saveLandState(storage: StorageLike, state: LandPersistentState):
   try {
     const validClues = new Set<string>(LAND_CLUE_STORAGE_IDS)
     const playerPose = validatePose(state.playerPose)
+    const judgmentAnswers = validateJudgmentAnswers(state.judgmentAnswers)
+    const verdict = evaluateJudgmentVerdict(judgmentAnswers)
+    const hasPapyrus = uniqueCollected.includes(LAND_EVIDENCE_ID)
+    const legacyPassWithoutAnswers = Boolean(state.judgmentPassed) && verdict.answeredCount === 0
+    const judgmentPassed = Boolean(
+      hasPapyrus
+      || state.missionComplete
+      || (verdict.allAnswered ? verdict.passed : legacyPassWithoutAnswers),
+    )
     storage.setItem(LAND_STATE_KEY, JSON.stringify({
       collected: uniqueCollected,
       clues: [...new Set(state.clues.filter(id => validClues.has(id)))],
-      judgmentPassed: Boolean(state.judgmentPassed),
-      judgmentAnswers: validateJudgmentAnswers(state.judgmentAnswers),
+      judgmentPassed,
+      judgmentAnswers,
       archiveRestored: Boolean(state.archiveRestored),
-      missionComplete: Boolean(state.missionComplete || uniqueCollected.includes(LAND_EVIDENCE_ID)),
-      economyUnlocked: Boolean(state.economyUnlocked || uniqueCollected.includes(LAND_EVIDENCE_ID)),
+      missionComplete: Boolean(state.missionComplete || hasPapyrus),
+      economyUnlocked: Boolean(state.economyUnlocked || hasPapyrus),
       ...(playerPose ? { playerPose } : {}),
       savedAt: new Date().toISOString(),
     }))

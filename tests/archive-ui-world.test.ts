@@ -562,4 +562,216 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(root.querySelector('.inspection-modal').querySelector('.inspection-title').textContent).toBe('تسليم قطعة صلاية نعرمر')
     expect(root.querySelector('.inspection-modal').querySelector('.inspection-body').innerHTML).toContain('توجه شمالًا عبر بوابة العودة')
   })
+
+  it('synchronizes LAND map nodes, routes, legend, and objective stages across progression states', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+
+    // Pre-judgment: Judgment is available; clues, papyrus, and return are locked
+    ui.syncWorld({
+      world: 'land',
+      identity: 'الأرض / THE LAND',
+      objective: 'استكشف المعابد وصولًا إلى قاعة الحساب.',
+      progress: 0,
+      total: 1,
+      collected: [],
+      clues: [],
+      judgmentPassed: false,
+      missionActive: false,
+      missionComplete: false,
+      archiveControls: false,
+    })
+
+    expect(root.querySelector('.map-foot').innerHTML).toContain('مكتمل')
+    expect(root.querySelector('.map-foot').innerHTML).toContain('متاح الآن')
+    expect(root.querySelector('.map-foot').innerHTML).toContain('مغلق')
+    expect(root.querySelector('.map-foot').innerHTML).toContain('موقعك')
+    expect(root.querySelector('[data-land-node="land-scale"]').classList.contains('is-available')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-clue-bridge"]').classList.contains('is-locked')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-seal-fragment"]').classList.contains('is-locked')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-return"]').classList.contains('is-locked')).toBe(true)
+    expect(root.querySelector('[data-land-stage="judgment"]').classList.contains('is-active')).toBe(true)
+    expect(root.querySelector('[data-land-stage="clues"]').classList.contains('is-locked')).toBe(true)
+    expect(root.querySelector('[data-land-clues-count]').textContent).toBe('0/3')
+
+    // Post-judgment + 2 clues found: Scale & 2 clues done, 3rd clue available, papyrus locked
+    ui.syncWorld({
+      world: 'land',
+      identity: 'الأرض / THE LAND',
+      objective: 'تتبّع الأدلة الثلاثة.',
+      progress: 0,
+      total: 1,
+      collected: [],
+      clues: ['land-clue-bridge', 'land-clue-marsh'],
+      judgmentPassed: true,
+      missionActive: true,
+      missionComplete: false,
+      archiveControls: false,
+    })
+
+    expect(root.querySelector('[data-land-node="land-scale"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-clue-bridge"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-clue-marsh"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-clue-stela"]').classList.contains('is-available')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-seal-fragment"]').classList.contains('is-locked')).toBe(true)
+    expect(root.querySelector('[data-land-stage="judgment"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-stage="clues"]').classList.contains('is-active')).toBe(true)
+    expect(root.querySelector('[data-land-clues-count]').textContent).toBe('2/3')
+
+    // Mission complete: Papyrus done, Return gate available
+    ui.syncWorld({
+      world: 'land',
+      identity: 'الأرض / THE LAND',
+      objective: 'عد عبر البوابة.',
+      progress: 1,
+      total: 1,
+      collected: [LAND_EVIDENCE.id],
+      clues: ['land-clue-bridge', 'land-clue-marsh', 'land-clue-stela'],
+      judgmentPassed: true,
+      missionActive: true,
+      missionComplete: true,
+      archiveControls: false,
+    })
+
+    expect(root.querySelector('[data-land-node="land-seal-fragment"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-node="land-return"]').classList.contains('is-available')).toBe(true)
+    expect(root.querySelector('[data-land-stage="papyrus"]').classList.contains('is-done')).toBe(true)
+    expect(root.querySelector('[data-land-stage="return"]').classList.contains('is-active')).toBe(true)
+    expect(root.querySelector('[data-land-clues-count]').textContent).toBe('3/3')
+  })
+
+  it('displays إعادة المحاكمة only on a failed verdict, resets to meaning with unanswered indicators, and completes a passing retry', async () => {
+    const { JUDGMENT_CHALLENGE } = await import('../src/game/worlds/land/types')
+    const questions = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+
+    const root = new ElementStub()
+    // Upgrade inspection-body stub to expose rendered option/retry/next buttons cleanly
+    const inspection = root.querySelector('.inspection-modal')
+    const body = inspection.querySelector('.inspection-body') as ElementStub & {
+      querySelectorAll: (sel: string) => Array<ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }>
+    }
+    const renderedButtons = new Map<string, Array<ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }>>()
+    const parseButtons = (html: string) => {
+      renderedButtons.clear()
+      const optionBtns: Array<ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }> = []
+      for (const match of html.matchAll(/data-judgment-option="([^"]+)"/g)) {
+        const btn = new ElementStub() as ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }
+        let clickCb: (() => void) | undefined
+        btn.disabled = false
+        btn.dataset.judgmentOption = match[1]
+        btn.addEventListener = ((_type: string, handler: () => void) => { clickCb = handler }) as unknown as ElementStub['addEventListener']
+        btn.click = () => {
+          btn.onclick?.()
+          clickCb?.()
+        }
+        optionBtns.push(btn)
+      }
+      renderedButtons.set('[data-judgment-option]', optionBtns)
+
+      const nextBtn = new ElementStub() as ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }
+      nextBtn.disabled = false
+      nextBtn.click = () => { nextBtn.onclick?.() }
+      renderedButtons.set('.judgment-next-btn', [nextBtn])
+
+      if (html.includes('data-judgment-retry')) {
+        const retryBtn = new ElementStub() as ElementStub & { onclick?: (() => void) | null; disabled: boolean; click: () => void }
+        retryBtn.disabled = false
+        retryBtn.click = () => { retryBtn.onclick?.() }
+        renderedButtons.set('[data-judgment-retry]', [retryBtn])
+      }
+    }
+
+    let currentHtml = ''
+    Object.defineProperty(body, 'innerHTML', {
+      get: () => currentHtml,
+      set: (val: string) => {
+        currentHtml = val
+        parseButtons(val)
+      },
+    })
+    const origBodyQuery = body.querySelector.bind(body)
+    body.querySelector = ((sel: string) => {
+      const list = renderedButtons.get(sel)
+      if (list) return list[0]
+      if (sel === '[data-judgment-retry]') return null as unknown as ElementStub
+      return origBodyQuery(sel)
+    }) as ElementStub['querySelector']
+    body.querySelectorAll = (sel: string) => renderedButtons.get(sel) ?? []
+
+    const { evaluateJudgmentVerdict } = await import('../src/game/worlds/land/judgment-verdict')
+    const closeInspection = vi.fn()
+    const ui = makeUi(root, { closeInspection })
+
+    let storedAnswers: Record<string, { optionId: string; correct: boolean }> = {
+      [questions[0].id]: { optionId: questions[0].options!.find(o => !o.correct)!.id, correct: false },
+      [questions[1].id]: { optionId: questions[1].options!.find(o => !o.correct)!.id, correct: false },
+      [questions[2].id]: { optionId: questions[2].options!.find(o => o.correct)!.id, correct: true },
+      [questions[3].id]: { optionId: questions[3].options!.find(o => o.correct)!.id, correct: true },
+    }
+    const onAnswer = vi.fn((stageId: string, optionId: string) => {
+      const stage = questions.find(q => q.id === stageId)!
+      const opt = stage.options!.find(o => o.id === optionId)!
+      const res = { optionId: opt.id, correct: opt.correct }
+      storedAnswers = { ...storedAnswers, [stageId]: res }
+      return res
+    })
+    const onComplete = vi.fn(() => evaluateJudgmentVerdict(storedAnswers).passed)
+    const onStageVisual = vi.fn()
+    const onRetry = vi.fn(() => {
+      storedAnswers = {}
+      return true
+    })
+
+    // 1. Failed verdict (2/4) displays consistent failure headline/message, إعادة المحاكمة, and no passing gate copy
+    ui.showJudgmentModal(storedAnswers, onAnswer, onComplete, onStageVisual, onRetry)
+    expect(body.innerHTML).toContain('data-judgment-retry')
+    expect(body.innerHTML).toContain('إعادة المحاكمة')
+    expect(body.innerHTML).toContain('لم يُقبل المتوفّى في المحاكمة. بوابة حقل القصب ما زالت مغلقة. يمكنك إعادة المحاكمة.')
+    expect(body.innerHTML).not.toContain('بوابة حقل القصب تفتح الآن')
+    expect(body.innerHTML).not.toContain('بوابة حقل القصب مفتوحة الآن')
+    expect(body.innerHTML).toContain('is-wrong')
+    expect(onStageVisual).toHaveBeenLastCalledWith('tilted', 'door')
+    expect(onComplete).not.toHaveBeenCalled()
+
+    // 2. Clicking إعادة المحاكمة invokes onRetry, closes verdict, and resets UI cleanly to stage 1 (meaning)
+    const retryBtn = body.querySelector('[data-judgment-retry]') as unknown as { click: () => void }
+    retryBtn.click()
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(storedAnswers).toEqual({})
+    expect(onStageVisual).toHaveBeenLastCalledWith('idle', 'overview')
+    expect(inspection.querySelector('.inspection-saved-pill').textContent).toBe(questions[0].stepLabel)
+    expect(body.innerHTML).toContain(questions[0].prompt)
+    expect(body.innerHTML).not.toContain('data-judgment-retry')
+    expect(body.innerHTML).not.toContain('is-wrong')
+    expect(body.innerHTML).not.toContain('is-done')
+    expect(body.innerHTML).not.toContain('تمت الإجابة')
+    expect(body.innerHTML).toContain('لم تتم الإجابة')
+
+    // 3. Complete 3/4 (Q1 wrong, Q2..Q4 right) -> accepted verdict unlocks gate, displays 3/4 copy, hides retry button
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i]
+      const chosenOpt = i === 0 ? q.options!.find(o => !o.correct)! : q.options!.find(o => o.correct)!
+      const btn = body.querySelectorAll('[data-judgment-option]').find(b => b.dataset.judgmentOption === chosenOpt.id)!
+      btn.click()
+      expect(onComplete).not.toHaveBeenCalled()
+      body.querySelectorAll('.judgment-next-btn')[0].click()
+    }
+    expect(onStageVisual).toHaveBeenLastCalledWith('balanced', 'door')
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(body.innerHTML).toContain('قُبِل المتوفّى في المحاكمة رغم وجود إجابة واحدة غير صحيحة. بوابة حقل القصب مفتوحة الآن.')
+    expect(body.innerHTML).not.toContain('data-judgment-retry')
+    expect(body.innerHTML).not.toContain('إعادة المحاكمة')
+
+    body.querySelectorAll('.judgment-next-btn')[0].click()
+    expect(closeInspection).toHaveBeenCalledTimes(1)
+
+    // 4. 4/4 perfect verdict displays exact perfect Arabic message and no retry button
+    storedAnswers = Object.fromEntries(
+      questions.map(q => [q.id, { optionId: q.options!.find(o => o.correct)!.id, correct: true }]),
+    )
+    ui.showJudgmentModal(storedAnswers, onAnswer, onComplete, onStageVisual, onRetry)
+    expect(body.innerHTML).toContain('اجتاز المتوفّى المحاكمة بنجاح كامل. بوابة حقل القصب مفتوحة الآن.')
+    expect(body.innerHTML).not.toContain('data-judgment-retry')
+  })
 })
+

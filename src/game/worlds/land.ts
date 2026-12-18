@@ -11,6 +11,7 @@ import { buildTemples } from './land/temples'
 import { buildGizaAndMastabas } from './land/giza'
 import { buildAfterlifeSection, type AfterlifeRig, type ScaleMood } from './land/afterlife'
 import { loadGodStatues, loadJudgmentOsirisStatue, type LoadedGodStatuesReport } from './land/god-statues'
+import { evaluateJudgmentVerdict, type JudgmentVerdict } from './land/judgment-verdict'
 import {
   computeLandFloorHeight,
   LAND_CLUES,
@@ -137,7 +138,15 @@ export class LandWorld {
         this.judgmentAnswers[stage.id] = { optionId: option.id, correct: option.correct }
       }
     }
-    this.judgmentPassed = Boolean(options.initialJudgmentPassed || options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
+    const initialVerdict = evaluateJudgmentVerdict(this.judgmentAnswers)
+    const hasRecordedAnswers = initialVerdict.answeredCount > 0
+    this.judgmentPassed = Boolean(
+      this.collected.has(LAND_EVIDENCE_ID)
+      || options.initialMissionComplete
+      || (initialVerdict.allAnswered
+        ? initialVerdict.passed
+        : Boolean(options.initialJudgmentPassed) && !hasRecordedAnswers),
+    )
     this.missionComplete = Boolean(options.initialMissionComplete || this.collected.has(LAND_EVIDENCE_ID))
     this.missionActive = this.cluesFound.size > 0 || this.collected.has(LAND_EVIDENCE_ID) || this.missionComplete
 
@@ -174,6 +183,7 @@ export class LandWorld {
       uniforms: this.skyUniforms,
       side: THREE.BackSide,
       depthWrite: false,
+      depthTest: false,
       fog: false,
       vertexShader: `
         varying vec3 vWorldDir;
@@ -200,10 +210,10 @@ export class LandWorld {
         }
       `,
     })
-    const skyGeo = new THREE.SphereGeometry(280, 24, 14)
+    const skyGeo = new THREE.SphereGeometry(155, 24, 14)
     this.skyDome = new THREE.Mesh(skyGeo, skyMat)
     this.skyDome.name = 'SkyDome'
-    this.skyDome.renderOrder = -1
+    this.skyDome.renderOrder = -100
     this.geometries.push(skyGeo)
     this.disposables.push(skyMat)
     this.scene.add(this.skyDome)
@@ -431,16 +441,16 @@ export class LandWorld {
     rockInst.computeBoundingSphere()
     valley.add(rockInst)
 
-    // Distant horizon dune ridges framing the plateau strictly outside playable bounds & rim walls
+    // Smooth rounded horizon sand swells outside playable bounds (no sharp low-poly triangles)
     const duneSpots: Array<[number, number, number, number, number]> = [
-      [-165, -90, 36, 16, 60], [-170, -210, 38, 18, 64],
-      [185, -70, 38, 17, 62], [190, -200, 40, 19, 64],
-      [12, 92, 85, 14, 34], [12, -385, 95, 15, 36],
+      [-175, -90, 48, 8.5, 68], [-180, -210, 50, 9.5, 72],
+      [195, -70, 48, 9.0, 70], [200, -200, 52, 9.5, 74],
+      [12, 98, 96, 7.5, 38],
     ]
-    const duneGeo = new THREE.ConeGeometry(1, 1, 7)
+    const duneGeo = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)
     const duneInst = new THREE.InstancedMesh(duneGeo, this.materials.sandDesert, duneSpots.length)
     duneSpots.forEach(([dx, dz, sx, sy, sz], idx) => {
-      dummy.position.set(dx, sy * 0.38, dz)
+      dummy.position.set(dx, -0.35, dz)
       dummy.rotation.set(0, 0, 0)
       dummy.scale.set(sx, sy, sz)
       dummy.updateMatrix()
@@ -771,11 +781,17 @@ export class LandWorld {
     const nearbyEvidence = nearbyPapyrus ?? nearbyClue
     const nearbyPlaque = nearbyEvidence || this.isNearScale() || this.isNearReturnRoute() ? undefined : this.getNearbyPlaque()
 
+    const verdict = this.getJudgmentVerdict()
+
     const nearbyGateway = !nearbyEvidence && !this.isNearScale()
       ? (this.isNearReturnRoute()
         ? 'طريق العودة المباشر إلى مدخل الأرض'
         : this.isNearLockedJudgmentDoor()
-          ? 'بوابة حقل القصب مغلقة — أكمل محاكمة الميت عند ميزان ماعت أولًا'
+          ? (verdict.outcome === 'failed'
+            ? 'بوابة حقل القصب ما زالت مغلقة — أعد المحاكمة عند ميزان ماعت'
+            : verdict.answeredCount > 0
+              ? 'بوابة حقل القصب ما زالت مغلقة — أكمل القرارات الأربعة عند ميزان ماعت'
+              : 'بوابة حقل القصب مغلقة — أكمل محاكمة الميت عند ميزان ماعت أولًا')
           : this.isNearReturnGateway()
             ? (this.missionComplete
               ? 'بوابة العودة إلى الأرشيف مفتوحة — اعبر البوابة للعودة'
@@ -789,7 +805,11 @@ export class LandWorld {
     } else if (this.missionActive) {
       objective = `مهمة حقل القصب: تتبّع الأدلة الثلاثة (${this.cluesFound.size} / 3) واكتشف المخبأ المخفي للعثور على البردية المفقودة.`
     } else if (this.judgmentPassed) {
-      objective = 'استكشف حقل القصب وافحص الحجر المنقوش الأول عند الجسر الغربي لبدء البحث.'
+      objective = 'بوابة حقل القصب مفتوحة الآن! استكشف حقل القصب وافحص الحجر المنقوش الأول عند الجسر الغربي لبدء البحث.'
+    } else if (verdict.outcome === 'failed') {
+      objective = 'لم يُقبل المتوفّى في المحاكمة. بوابة حقل القصب ما زالت مغلقة. يمكنك إعادة المحاكمة عند ميزان ماعت.'
+    } else if (verdict.answeredCount > 0) {
+      objective = 'أكمل القرارات الأربعة لمعرفة نتيجة المحاكمة. بوابة حقل القصب ما زالت مغلقة.'
     } else {
       objective = 'استكشف المعابد وأهرامات الجيزة والمصاطب وصولًا إلى قاعة الحساب وميزان ماعت شمالًا.'
     }
@@ -815,7 +835,11 @@ export class LandWorld {
           }
         : undefined,
       nearbyGateway: !nearbyEvidence && !nearbyPlaque && this.isNearScale()
-        ? 'ميزان ماعت — بدء محاكمة الميت'
+        ? (verdict.outcome === 'failed'
+          ? 'ميزان ماعت — إعادة محاكمة الميت'
+          : verdict.answeredCount > 0
+            ? 'ميزان ماعت — استكمال محاكمة الميت'
+            : 'ميزان ماعت — بدء محاكمة الميت')
         : nearbyGateway,
       progress: this.collected.size,
       total: 1,
@@ -865,12 +889,15 @@ export class LandWorld {
     if (this.isNearScale()) return { type: 'judgment' }
 
     if (this.isNearLockedJudgmentDoor()) {
+      const verdict = this.getJudgmentVerdict()
       return {
         type: 'inspect',
         title: 'بوابة حقل القصب مغلقة',
-        subtitle: 'يلزم إتمام محاكمة الميت',
+        subtitle: verdict.outcome === 'failed' ? verdict.headline : 'يلزم إتمام محاكمة الميت',
         location: 'قاعة الحساب · البوابة الشمالية',
-        fact: 'تبقى الأبواب البرونزية المؤدية إلى حقل القصب مغلقة حتى يقف المتوفى عند ميزان ماعت في قلب القاعة ويُتم مراحل الحساب الخمس أمام القضاة الـ ٤٢ وأنوبيس وماعت وتحوت وأوزوريس.',
+        fact: verdict.answeredCount > 0
+          ? verdict.verdictMessage
+          : 'تبقى الأبواب البرونزية المؤدية إلى حقل القصب مغلقة حتى يقف المتوفى عند ميزان ماعت في قلب القاعة ويُكمل القرارات الأربعة.',
         reference: 'الوحدة الثانية — عقيدة البعث والخلود والحساب بعد الموت.',
       }
     }
@@ -974,10 +1001,14 @@ export class LandWorld {
     return { ...answer }
   }
 
+  getJudgmentVerdict(): JudgmentVerdict {
+    return evaluateJudgmentVerdict(this.judgmentAnswers)
+  }
+
   completeJudgment(): boolean {
     if (this.judgmentPassed) return true
-    const stages = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
-    if (stages.length === 0 || stages.some(stage => !this.judgmentAnswers[stage.id]?.correct)) return false
+    const verdict = this.getJudgmentVerdict()
+    if (!verdict.passed) return false
     this.judgmentPassed = true
     this.afterlife.setJudgmentSolved(true)
     this.emitStateChange()
@@ -986,6 +1017,15 @@ export class LandWorld {
 
   applyJudgmentResult(passed: boolean): void {
     if (passed) this.completeJudgment()
+  }
+
+  retryJudgment(): boolean {
+    if (this.judgmentPassed) return false
+    this.judgmentAnswers = {}
+    this.afterlife.setJudgmentSolved(false)
+    this.afterlife.setScaleMood('idle')
+    this.emitStateChange()
+    return true
   }
 
   setJudgmentScaleMood(mood: ScaleMood): void {

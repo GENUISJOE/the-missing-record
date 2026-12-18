@@ -10,6 +10,7 @@ import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from './economy-types'
 import type { EconomyActivityState, EconomyPlayerPose, EconomyProgressSnapshot } from './economy'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LAND_CLUES, LandWorld, type LandPlayerPose } from './land'
 import type { ScaleMood } from './land/afterlife'
+import { evaluateJudgmentVerdict, type JudgmentVerdict } from './land/judgment-verdict'
 import type { JudgmentAnswer, JudgmentAnswers, JudgmentFocus } from './land/types'
 import type { ExplorerController } from './explorer-controller'
 import type { WorldEvidenceRecord, WorldHudState, WorldId, WorldInteraction } from './types'
@@ -178,8 +179,12 @@ export class WorldManager {
   recordJudgmentAnswer(stageId: string, optionId: string): JudgmentAnswer | undefined {
     return this.land?.recordJudgmentAnswer(stageId, optionId)
   }
+  getJudgmentVerdict(): JudgmentVerdict {
+    return this.land?.getJudgmentVerdict() ?? evaluateJudgmentVerdict(this.options.initialLandJudgmentAnswers ?? {})
+  }
   completeJudgment(): boolean { return this.land?.completeJudgment() ?? false }
   applyJudgmentResult(passed: boolean): void { this.land?.applyJudgmentResult(passed) }
+  retryJudgment(): boolean { return this.land?.retryJudgment() ?? false }
   setJudgmentScaleMood(mood: ScaleMood): void { this.land?.setJudgmentScaleMood(mood) }
   setJudgmentFocus(focus: JudgmentFocus | null): void { this.land?.setJudgmentFocus(focus) }
   toggleCameraMode() { return this.controller.toggleCameraMode() }

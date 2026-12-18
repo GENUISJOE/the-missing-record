@@ -1,6 +1,7 @@
 import { EVIDENCE, type CameraMode, type EvidenceRecord, type EvidenceTerm, type StatueInfo } from '../game/archive'
 import type { Quality } from '../engine/save'
 import { JUDGMENT_CHALLENGE, type JudgmentAnswer, type JudgmentAnswers, type JudgmentFocus } from '../game/worlds/land/types'
+import { evaluateJudgmentVerdict } from '../game/worlds/land/judgment-verdict'
 import type { WorldHudState, WorldEvidenceRecord } from '../game/worlds/types'
 import { ECONOMY_EVIDENCE } from '../game/worlds/economy'
 import { KINGDOM_EVIDENCE } from '../game/worlds/kingdom'
@@ -81,6 +82,10 @@ export type ArchiveUiState = {
   zone?: string
   progress: number
   total: number
+  clues?: string[]
+  judgmentPassed?: boolean
+  missionActive?: boolean
+  missionComplete?: boolean
   map?: ArchiveMapState
   collected?: string[]
   kingdomMissions?: KingdomMissionId[]
@@ -147,6 +152,7 @@ export class ArchiveUi {
   private lastMapNextKey = ''
   private lastMapWorld = ''
   private lastKingdomMissionsKey = ''
+  private lastLandStateKey = ''
   private lastMode?: CameraMode
   private lastPromptKey = ''
   private lastZone = ''
@@ -336,7 +342,11 @@ export class ArchiveUi {
     this.lastMapWorld = world
     if (world === 'land') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الأرض'
-      this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
+      this.mapFootEl.innerHTML = `
+        <span class="map-legend-item is-done"><i aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.3L4.9 8.7L9.5 3.4"/></svg></i>مكتمل</span>
+        <span class="map-legend-item is-available"><i aria-hidden="true"></i>متاح الآن</span>
+        <span class="map-legend-item is-locked"><i aria-hidden="true"><svg viewBox="0 0 12 12"><rect x="2.8" y="5.4" width="6.4" height="4.8" rx="0.9"/><path d="M4.1 5.4V4a1.9 1.9 0 0 1 3.8 0v1.4"/></svg></i>مغلق</span>
+        <span class="map-legend-item is-player"><i aria-hidden="true"></i>موقعك</span>`
     } else if (world === 'economy') {
       this.mapLabelEl.innerHTML = '<span class="status-dot"></span> خريطة الاقتصاد'
       this.mapFootEl.innerHTML = '<span>● موقعك</span><span>◎ الهدف التالي</span>'
@@ -355,6 +365,8 @@ export class ArchiveUi {
     this.setProgress(state.progress, state.total, world)
     if (world === 'kingdom') {
       this.syncKingdomMissions(state.kingdomMissions ?? [])
+    } else if (world === 'land') {
+      this.syncLandProgression(state)
     }
 
     if (state.map) {
@@ -731,6 +743,7 @@ export class ArchiveUi {
     onAnswer: (stageId: string, optionId: string) => JudgmentAnswer | undefined,
     onComplete: () => boolean,
     onStageVisual?: (mood: 'idle' | 'tilted' | 'weighing' | 'balanced', focus?: JudgmentFocus) => void,
+    onRetry?: () => boolean,
   ): void {
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
@@ -744,7 +757,6 @@ export class ArchiveUi {
     this.backToNotebookBtn.hidden = true
 
     const stages = JUDGMENT_CHALLENGE.stages
-    const answerStages = stages.filter(stage => (stage.options?.length ?? 0) > 0)
     let answers: JudgmentAnswers = Object.fromEntries(
       Object.entries(initialAnswers).map(([id, answer]) => [id, { ...answer }]),
     )
@@ -753,53 +765,76 @@ export class ArchiveUi {
       return index >= 0 ? index : stages.length - 1
     }
     let stageIndex = firstUnansweredIndex()
-    const hasPassed = () => answerStages.length > 0
-      && answerStages.every(stage => answers[stage.id]?.correct === true)
+    let completionReported = false
 
     const renderStage = () => {
       const stage = stages[stageIndex]
-      const initialMood: 'idle' | 'weighing' | 'balanced' =
+      const options = stage.options ?? []
+      const isFinalStage = options.length === 0
+      const verdict = evaluateJudgmentVerdict(answers)
+      const confirmedPassed = isFinalStage && verdict.passed
+        ? (completionReported || (completionReported = onComplete(), completionReported))
+        : false
+      const effectivePassed = isFinalStage && verdict.passed && confirmedPassed
+      const displayVerdict = isFinalStage && verdict.passed && !confirmedPassed
+        ? {
+            ...verdict,
+            passed: false,
+            gateUnlocked: false,
+            headline: 'تعذّر تثبيت نتيجة المحاكمة — بوابة حقل القصب مغلقة',
+            verdictMessage: 'تعذّر تثبيت نتيجة المحاكمة؛ بوابة حقل القصب ما زالت مغلقة.',
+            buttonLabel: 'إغلاق المحاكمة',
+          }
+        : verdict
+
+      const initialMood: 'idle' | 'tilted' | 'weighing' | 'balanced' =
         stage.id === 'anubis-weighing'
           ? 'weighing'
-          : stage.id === 'thoth-osiris' || stage.id === 'verdict-unlock'
-            ? 'balanced'
+          : isFinalStage
+            ? (effectivePassed ? 'balanced' : 'tilted')
             : 'idle'
       onStageVisual?.(initialMood, stage.focus)
-      this.inspectionSavedPill.textContent = stage.stepLabel
+      this.inspectionSavedPill.textContent = isFinalStage ? displayVerdict.stepLabel : stage.stepLabel
 
-      const stagePills = stages.map((_st, idx) => {
-        const answer = answers[_st.id]
-        const cls = answer ? 'is-done' : idx === stageIndex ? 'is-active' : ''
+      const stagePills = stages.map((st, idx) => {
+        if ((st.options?.length ?? 0) === 0) {
+          const cls = isFinalStage && displayVerdict.allAnswered
+            ? (effectivePassed ? 'is-done' : 'is-wrong')
+            : idx === stageIndex
+              ? 'is-active'
+              : ''
+          const state = isFinalStage && displayVerdict.allAnswered
+            ? (effectivePassed ? 'تم اجتياز المحاكمة' : 'لم يتم اجتياز المحاكمة')
+            : 'النتيجة النهائية'
+          return `<span class="judgment-stage-pill ${cls}" aria-label="${state}" title="${state}">${idx + 1}</span>`
+        }
+        const answer = answers[st.id]
+        const cls = answer ? (answer.correct ? 'is-done' : 'is-wrong') : idx === stageIndex ? 'is-active' : ''
         const state = answer ? (answer.correct ? 'تمت الإجابة الصحيحة' : 'تمت الإجابة الخاطئة') : 'لم تتم الإجابة'
         return `<span class="judgment-stage-pill ${cls}" aria-label="${state}" title="${state}">${idx + 1}</span>`
       }).join('')
 
-      const options = stage.options ?? []
       const optionsHtml = options.map(opt => `
         <button type="button" class="judgment-option-btn" data-judgment-option="${opt.id}">
           ${this.escape(opt.label)}
         </button>`).join('')
 
-      const initialScaleClass = initialMood === 'balanced' ? 'is-balanced' : ''
-      const isFinalStage = options.length === 0
-      const passed = isFinalStage && hasPassed()
-      const prompt = isFinalStage && !passed
-        ? 'اكتملت الإجابات الأربع، لكن لم تتحقق شروط اجتياز المحاكمة. بقيت الإجابات المسجلة كما هي، وتظل بوابة حقل القصب مغلقة.'
-        : stage.prompt
-      const historicalNote = isFinalStage && !passed
-        ? 'اكتملت مراحل الحساب، لكن نتيجة الإجابات لا تثبت براءة المتوفى؛ لذلك لا تُفتح البوابة.'
-        : stage.historicalNote
-      const feedback = isFinalStage
-        ? passed
-          ? 'اكتمل الحساب بإجابات صحيحة في جميع المراحل الأربع — تنزاح الآن البوابات البرونزية المؤدية إلى حقل القصب.'
-          : 'لم يثبت الحكم ببراءة المتوفى؛ لن تُفتح بوابة حقل القصب.'
+      const initialScaleClass = initialMood === 'balanced' ? 'is-balanced' : initialMood === 'tilted' ? 'is-tilted' : ''
+      const stageTitle = isFinalStage ? displayVerdict.headline : stage.title
+      const prompt = isFinalStage ? displayVerdict.verdictMessage : stage.prompt
+      const historicalNote = isFinalStage ? displayVerdict.historicalNote : stage.historicalNote
+      const feedback = isFinalStage ? displayVerdict.summaryLabel : ''
+      const finalButtonLabel = isFinalStage ? displayVerdict.buttonLabel : stage.nextButtonLabel
+      const canRetry = isFinalStage && displayVerdict.outcome === 'failed'
+      const retryButtonHtml = canRetry
+        ? '<button type="button" class="collect-button judgment-retry-btn" data-judgment-retry>إعادة المحاكمة</button>'
         : ''
-      const finalButtonLabel = passed ? stage.nextButtonLabel : 'إغلاق المحاكمة'
+      const nextButtonClass = canRetry ? 'quiet-button judgment-next-btn' : 'collect-button judgment-next-btn'
 
       this.inspectionBody.innerHTML = `
         <div class="judgment-stage-bar">
           <div class="judgment-stage-pills">${stagePills}</div>
-          <span class="judgment-stage-title">${this.escape(stage.title)}</span>
+          <span class="judgment-stage-title">${this.escape(stageTitle)}</span>
         </div>
         <p class="judgment-historical-note">${this.escape(historicalNote)}</p>
         <p class="inspection-description">${this.escape(prompt)}</p>
@@ -811,7 +846,8 @@ export class ArchiveUi {
         ${options.length > 0 ? `<div class="judgment-options">${optionsHtml}</div>` : ''}
         <div class="judgment-feedback" role="status">${this.escape(feedback)}</div>
         <div class="judgment-next-wrap" ${isFinalStage ? '' : 'hidden'}>
-          <button type="button" class="collect-button judgment-next-btn">${this.escape(finalButtonLabel)}</button>
+          ${retryButtonHtml}
+          <button type="button" class="${nextButtonClass}">${this.escape(finalButtonLabel)}</button>
         </div>
         <p class="judgment-disclaimer">${this.escape(JUDGMENT_CHALLENGE.reconstructionNote)}</p>`
       this.inspectionPanel.scrollTop = 0
@@ -821,10 +857,21 @@ export class ArchiveUi {
       const feedbackEl = this.inspectionBody.querySelector<HTMLElement>('.judgment-feedback')
       const nextWrap = this.inspectionBody.querySelector<HTMLElement>('.judgment-next-wrap')
       const nextBtn = this.inspectionBody.querySelector<HTMLButtonElement>('.judgment-next-btn')
+      const retryBtn = this.inspectionBody.querySelector<HTMLButtonElement>('[data-judgment-retry]')
+
+      if (isFinalStage && retryBtn) {
+        retryBtn.onclick = () => {
+          if (onRetry && !onRetry()) return
+          answers = {}
+          completionReported = false
+          stageIndex = 0
+          renderStage()
+        }
+      }
 
       if (isFinalStage && nextBtn) {
         nextBtn.onclick = () => {
-          if (passed && !onComplete()) {
+          if (verdict.passed && !completionReported && !onComplete()) {
             if (feedbackEl) feedbackEl.textContent = 'تعذّر تثبيت نتيجة المحاكمة؛ بقيت البوابة مغلقة.'
             return
           }
@@ -1013,6 +1060,92 @@ export class ArchiveUi {
     }
   }
 
+  private syncLandProgression(state: ArchiveUiState): void {
+    const pinCollected = new Set(
+      (state.map?.evidencePins ?? []).filter(pin => pin.collected).map(pin => pin.id),
+    )
+    const collected = new Set([...(state.collected ?? []), ...pinCollected])
+    const clues = new Set([
+      ...(state.clues ?? []),
+      ...LAND_CLUES.filter(clue => pinCollected.has(clue.id)).map(clue => clue.id),
+    ])
+    const papyrusDone = collected.has(LAND_EVIDENCE.id) || state.progress >= 1
+    const missionComplete = Boolean(state.missionComplete || papyrusDone)
+    const judgmentPassed = Boolean(state.judgmentPassed || missionComplete || clues.size > 0)
+    const clueCount = missionComplete ? 3 : clues.size
+    const missionActive = Boolean(state.missionActive || clues.size > 0 || missionComplete)
+
+    const key = `${judgmentPassed ? 1 : 0}|${missionActive ? 1 : 0}|${missionComplete ? 1 : 0}|${papyrusDone ? 1 : 0}|${[...clues].sort().join(',')}`
+    if (this.lastLandStateKey === key) return
+    this.lastLandStateKey = key
+
+    type LandNodeStatus = 'done' | 'available' | 'locked'
+    const clue1Done = clues.has('land-clue-bridge') || missionComplete
+    const clue2Done = clues.has('land-clue-marsh') || missionComplete
+    const clue3Done = clues.has('land-clue-stela') || missionComplete
+    const allCluesDone = clue1Done && clue2Done && clue3Done
+
+    const nodeStates: Record<string, LandNodeStatus> = {
+      'land-scale': judgmentPassed ? 'done' : 'available',
+      'land-clue-bridge': clue1Done ? 'done' : judgmentPassed ? 'available' : 'locked',
+      'land-clue-marsh': clue2Done ? 'done' : judgmentPassed && clue1Done ? 'available' : 'locked',
+      'land-clue-stela': clue3Done ? 'done' : judgmentPassed && clue2Done ? 'available' : 'locked',
+      'land-seal-fragment': papyrusDone ? 'done' : judgmentPassed && allCluesDone ? 'available' : 'locked',
+      'land-return': missionComplete ? 'available' : 'locked',
+    }
+
+    for (const [nodeId, status] of Object.entries(nodeStates)) {
+      const el = this.root.querySelector<HTMLElement>(`[data-land-node="${nodeId}"]`)
+      if (!el) continue
+      el.classList.toggle('is-done', status === 'done')
+      el.classList.toggle('is-available', status === 'available')
+      el.classList.toggle('is-locked', status === 'locked')
+      el.dataset.state = status
+    }
+
+    const routeStates: Array<[string, LandNodeStatus]> = [
+      ['0', judgmentPassed ? 'done' : 'available'],
+      ['1', clue1Done ? 'done' : judgmentPassed ? 'available' : 'locked'],
+      ['2', clue2Done ? 'done' : judgmentPassed && clue1Done ? 'available' : 'locked'],
+      ['3', clue3Done ? 'done' : judgmentPassed && clue2Done ? 'available' : 'locked'],
+      ['4', papyrusDone ? 'done' : judgmentPassed && allCluesDone ? 'available' : 'locked'],
+      ['5', missionComplete ? 'available' : 'locked'],
+    ]
+    for (const [segId, status] of routeStates) {
+      const seg = this.root.querySelector<HTMLElement>(`[data-land-route="${segId}"]`)
+      if (!seg) continue
+      seg.classList.toggle('is-done', status === 'done')
+      seg.classList.toggle('is-active', status === 'available')
+      seg.classList.toggle('is-locked', status === 'locked')
+      seg.setAttribute(
+        'marker-end',
+        status === 'done'
+          ? 'url(#land-arrow-done)'
+          : status === 'available'
+            ? 'url(#land-arrow-active)'
+            : 'url(#land-arrow-locked)',
+      )
+    }
+
+    const stageStates: Record<'judgment' | 'clues' | 'papyrus' | 'return', LandNodeStatus> = {
+      judgment: judgmentPassed ? 'done' : 'available',
+      clues: allCluesDone || missionComplete ? 'done' : judgmentPassed ? 'available' : 'locked',
+      papyrus: papyrusDone ? 'done' : judgmentPassed && allCluesDone ? 'available' : 'locked',
+      return: missionComplete ? 'available' : 'locked',
+    }
+    for (const [stageId, status] of Object.entries(stageStates)) {
+      const stageEl = this.root.querySelector<HTMLElement>(`[data-land-stage="${stageId}"]`)
+      if (!stageEl) continue
+      stageEl.classList.toggle('is-done', status === 'done')
+      stageEl.classList.toggle('is-active', status === 'available')
+      stageEl.classList.toggle('is-locked', status === 'locked')
+    }
+    const cluesCountEl = this.root.querySelector<HTMLElement>('[data-land-clues-count]')
+    if (cluesCountEl) {
+      cluesCountEl.textContent = `${clueCount}/3`
+    }
+  }
+
   private onClick(event: MouseEvent): void {
     const rawTarget = event.target as HTMLElement
     if (this.settingsOpen && !this.settingsControl.contains(rawTarget)) {
@@ -1087,6 +1220,7 @@ export class ArchiveUi {
       this.lastMapDynamicKey = ''
       this.lastMapNextKey = ''
       this.lastKingdomMissionsKey = ''
+      this.lastLandStateKey = ''
     }
     const identity = state.identity.split('/')[0].trim()
     this.identityEl.textContent = identity
@@ -1107,6 +1241,10 @@ export class ArchiveUi {
       zone: state.zone,
       progress: state.progress,
       total: state.total,
+      clues: state.clues,
+      judgmentPassed: state.judgmentPassed,
+      missionActive: state.missionActive,
+      missionComplete: state.missionComplete,
       map: state.map,
       collected,
       kingdomMissions: state.kingdomMissions,
@@ -1212,13 +1350,39 @@ export class ArchiveUi {
       </div>`
   }
 
+  private renderLandNode(
+    nodeId: string,
+    xPct: number,
+    yPct: number,
+    title: string,
+    options: { mapPinId?: string; stepNum?: string } = {},
+  ): string {
+    const pinAttr = options.mapPinId ? ` data-map-pin="${options.mapPinId}"` : ''
+    const pinCls = options.mapPinId ? 'map-pin ' : ''
+    const stepBadge = options.stepNum ? `<b class="land-node-step" dir="ltr">${options.stepNum}</b>` : ''
+    return `
+      <i class="${pinCls}land-node" data-land-node="${nodeId}"${pinAttr} data-state="locked" title="${title}" style="left:${xPct.toFixed(1)}%;top:${yPct.toFixed(1)}%">
+        <svg class="land-node-svg land-node-done" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3L4.9 8.7L9.5 3.4"/></svg>
+        <svg class="land-node-svg land-node-avail" viewBox="0 0 12 12" aria-hidden="true"><polygon points="6,1.6 7.4,4.6 10.4,6 7.4,7.4 6,10.4 4.6,7.4 1.6,6 4.6,4.6"/></svg>
+        <svg class="land-node-svg land-node-lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.8" y="5.4" width="6.4" height="4.8" rx="0.9"/><path d="M4.1 5.4V4a1.9 1.9 0 0 1 3.8 0v1.4"/></svg>
+        ${stepBadge}
+      </i>`
+  }
+
   private template(): string {
     const evidenceRows = this.renderRows(EVIDENCE as unknown as WorldEvidenceRecord[])
     const economyRows = this.renderRows(ECONOMY_EVIDENCE)
     const kingdomRows = this.renderRows([KINGDOM_EVIDENCE])
     const landRows = this.renderRows([...LAND_CLUES, LAND_EVIDENCE])
     const archiveMapPins = EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
-    const landMapPins = [...LAND_CLUES, LAND_EVIDENCE].map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
+    const landNodes = [
+      this.renderLandNode('land-scale', 44.2, 33.0, 'قاعة الحساب · ميزان ماعت', { stepNum: '١' }),
+      this.renderLandNode('land-clue-bridge', 38.9, 21.3, LAND_CLUES[0].title, { mapPinId: LAND_CLUES[0].id, stepNum: '٢' }),
+      this.renderLandNode('land-clue-marsh', 52.6, 16.2, LAND_CLUES[1].title, { mapPinId: LAND_CLUES[1].id, stepNum: '٣' }),
+      this.renderLandNode('land-clue-stela', 36.8, 11.1, LAND_CLUES[2].title, { mapPinId: LAND_CLUES[2].id, stepNum: '٤' }),
+      this.renderLandNode('land-seal-fragment', 53.7, 3.7, LAND_EVIDENCE.title, { mapPinId: LAND_EVIDENCE.id, stepNum: '٥' }),
+      this.renderLandNode('land-return', 44.2, 97.0, 'بوابة العودة إلى الأرشيف', { stepNum: '٦' }),
+    ].join('')
     const economyMapPins = ECONOMY_EVIDENCE.map(record => `<i class="map-pin" data-map-pin="${record.id}" title="${record.title}"></i>`).join('')
     const kingdomMapLayer = this.renderKingdomMapLayer()
     return `
@@ -1265,6 +1429,12 @@ export class ArchiveUi {
             <span class="km-step" data-kingdom-mission="craftsman-bricks"><b>٣</b> الحرفي</span>
             <span class="km-step" data-kingdom-mission="worker-textiles"><b>٤</b> العامل</span>
           </div>
+          <div class="land-stages-bar" aria-label="مراحل مهمة الأرض">
+            <span class="land-stage is-active" data-land-stage="judgment"><b>١</b> الحساب</span>
+            <span class="land-stage is-locked" data-land-stage="clues"><b>٢</b> القرائن <small data-land-clues-count dir="ltr">0/3</small></span>
+            <span class="land-stage is-locked" data-land-stage="papyrus"><b>٣</b> البردية</span>
+            <span class="land-stage is-locked" data-land-stage="return"><b>٤</b> العودة</span>
+          </div>
           <div class="evidence-progress"><span class="evidence-progress-copy">تم استرجاع <span dir="ltr">0 / 3</span> من الأدلة</span><i></i></div>
         </section>
         <section class="archive-map" aria-label="خريطة العالم المصغرة">
@@ -1284,7 +1454,18 @@ export class ArchiveUi {
             </div>
             <div class="map-layer map-layer-land">
               <svg class="map-svg map-svg-land" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <rect x="27.4" y="1.1" width="34.7" height="22.2" class="map-water" />
+                <defs>
+                  <marker id="land-arrow-done" viewBox="0 0 6 6" refX="4.5" refY="3" markerWidth="3.5" markerHeight="3.5" orient="auto">
+                    <path d="M0.5 1L5 3L0.5 5Z" fill="#92d88b" />
+                  </marker>
+                  <marker id="land-arrow-active" viewBox="0 0 6 6" refX="4.5" refY="3" markerWidth="4" markerHeight="4" orient="auto">
+                    <path d="M0.5 1L5 3L0.5 5Z" fill="#ffe594" />
+                  </marker>
+                  <marker id="land-arrow-locked" viewBox="0 0 6 6" refX="4.5" refY="3" markerWidth="3.2" markerHeight="3.2" orient="auto">
+                    <path d="M0.5 1L5 3L0.5 5Z" fill="rgba(184,154,116,0.5)" />
+                  </marker>
+                </defs>
+                <rect x="27.4" y="1.1" width="34.7" height="22.2" rx="1.4" class="map-water" />
                 <ellipse cx="44.2" cy="11.5" rx="7.5" ry="3.8" class="map-island" />
                 <ellipse cx="34.8" cy="16.5" rx="4.5" ry="2.5" class="map-island" />
                 <ellipse cx="53.6" cy="15.0" rx="4.5" ry="2.5" class="map-island" />
@@ -1302,16 +1483,26 @@ export class ArchiveUi {
                 <rect x="70.5" y="60.2" width="4.2" height="2.4" class="map-structure" />
                 <rect x="70.5" y="55.1" width="4.2" height="2.4" class="map-structure" />
                 <rect x="70.5" y="50.0" width="4.2" height="2.4" class="map-structure" />
-                <rect x="41.2" y="96.5" width="6.0" height="2.6" class="map-gate" />
+                <rect x="41.2" y="95.4" width="6.0" height="2.6" class="map-gate" />
+                <path d="M44.2 94.0 L44.2 35.4" class="land-route-seg is-active" data-land-route="0" marker-end="url(#land-arrow-active)" />
+                <path d="M44.2 29.8 L39.8 23.0" class="land-route-seg is-locked" data-land-route="1" marker-end="url(#land-arrow-locked)" />
+                <path d="M40.6 20.6 L50.8 16.9" class="land-route-seg is-locked" data-land-route="2" marker-end="url(#land-arrow-locked)" />
+                <path d="M50.8 15.6 L38.7 11.7" class="land-route-seg is-locked" data-land-route="3" marker-end="url(#land-arrow-locked)" />
+                <path d="M38.6 10.3 L51.8 4.4" class="land-route-seg is-locked" data-land-route="4" marker-end="url(#land-arrow-locked)" />
+                <path d="M55.4 4.3 L59.4 7.8 L92.0 7.8 L92.0 97.0 L47.6 97.0" class="land-route-seg is-return is-locked" data-land-route="5" marker-end="url(#land-arrow-locked)" />
               </svg>
-              <span class="map-tag" dir="rtl" style="left:44.2%;top:8.5%">حقل القصب</span>
-              <span class="map-tag" dir="rtl" style="left:44.2%;top:32.3%">قاعة الحساب</span>
-              <span class="map-tag" dir="rtl" style="left:28.4%;top:50.5%">الأهرامات</span>
-              <span class="map-tag" dir="rtl" style="left:72.6%;top:45.5%">المصاطب</span>
+              <span class="map-compass" aria-hidden="true">ش ▲</span>
+              <span class="map-tag" dir="rtl" style="left:14.2%;top:11.0%">حقل القصب</span>
+              <span class="map-tag" dir="rtl" style="left:21.5%;top:32.5%">قاعة الحساب</span>
+              <span class="map-tag" dir="rtl" style="left:13.0%;top:55.0%">الأهرامات</span>
+              <span class="map-tag" dir="rtl" style="left:81.8%;top:55.5%">المصاطب</span>
               <span class="map-tag" dir="rtl" style="left:74.2%;top:84.0%">آتون</span>
-              <span class="map-tag" dir="rtl" style="left:44.2%;top:80.5%">المعبد</span>
-              <span class="map-tag" dir="rtl" style="left:44.2%;top:94.8%">بوابة العودة</span>
-              ${landMapPins}
+              <span class="map-tag" dir="rtl" style="left:26.0%;top:82.5%">المعبد</span>
+              <span class="map-tag" dir="rtl" style="left:44.2%;top:90.6%">بوابة العودة</span>
+              <span class="map-tag map-tag-detail" dir="rtl" style="left:60.0%;top:32.5%">ميزان ماعت</span>
+              <span class="map-tag map-tag-detail" dir="rtl" style="left:68.0%;top:15.5%">طريق العودة</span>
+              <span class="map-tag map-tag-detail" dir="rtl" style="left:66.5%;top:3.8%">المخبأ</span>
+              ${landNodes}
             </div>
             <div class="map-layer map-layer-economy">
               <svg class="map-svg map-svg-economy" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

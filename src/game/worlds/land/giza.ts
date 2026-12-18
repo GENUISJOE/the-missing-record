@@ -8,6 +8,13 @@ function makeBox(w: number, h: number, d: number, x: number, y: number, z: numbe
   return m
 }
 
+type PyramidPortalRect = {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
 function buildPyramidShell(
   cx: number,
   cz: number,
@@ -16,25 +23,92 @@ function buildPyramidShell(
   wallMat: THREE.Material,
   capMat?: THREE.Material,
   capRatio = 0,
+  northPortals: readonly PyramidPortalRect[] = [],
 ): THREE.Group {
   const group = new THREE.Group()
   group.position.set(cx, 0, cz)
 
-  const positions = new Float32Array([
+  // +Z (South), +X (East), -X (West) solid faces
+  const positions: number[] = [
     -halfBase, 0, halfBase,   halfBase, 0, halfBase,   0, height, 0,
     halfBase, 0, halfBase,    halfBase, 0, -halfBase,  0, height, 0,
     -halfBase, 0, -halfBase,  -halfBase, 0, halfBase,  0, height, 0,
-    halfBase, 0, -halfBase,   -halfBase, 0, -halfBase, 0, height, 0,
-  ])
-  const uvs = new Float32Array([
+  ]
+  const uvs: number[] = [
     0, 0, 1, 0, 0.5, 1,
     0, 0, 1, 0, 0.5, 1,
     0, 0, 1, 0, 0.5, 1,
-    0, 0, 1, 0, 0.5, 1,
-  ])
+  ]
+
+  // -Z (North) face: split cleanly around any requested doorway cutouts so no polygon blocks portals
+  const localPortals = northPortals.map(p => ({
+    minX: p.minX - cx,
+    maxX: p.maxX - cx,
+    minY: p.minY,
+    maxY: p.maxY,
+  }))
+  const halfAtY = (y: number) => halfBase * Math.max(0, 1 - y / height)
+  const zAtY = (y: number) => -halfAtY(y)
+  const uvX = (x: number) => (x + halfBase) / (2 * halfBase)
+  const uvY = (y: number) => y / height
+
+  const pushNorthQuad = (
+    xL0: number, xR0: number, y0: number,
+    xL1: number, xR1: number, y1: number,
+  ) => {
+    if (xR0 - xL0 <= 1e-4 && xR1 - xL1 <= 1e-4) return
+    const z0 = zAtY(y0)
+    const z1 = zAtY(y1)
+    // Winding matches outward normal on -Z sloped face: (xR0,y0) -> (xL0,y0) -> (xL1,y1) -> (xR1,y1)
+    positions.push(
+      xR0, y0, z0, xL0, y0, z0, xL1, y1, z1,
+      xR0, y0, z0, xL1, y1, z1, xR1, y1, z1,
+    )
+    uvs.push(
+      uvX(xR0), uvY(y0), uvX(xL0), uvY(y0), uvX(xL1), uvY(y1),
+      uvX(xR0), uvY(y0), uvX(xL1), uvY(y1), uvX(xR1), uvY(y1),
+    )
+  }
+
+  if (localPortals.length === 0) {
+    positions.push(halfBase, 0, -halfBase, -halfBase, 0, -halfBase, 0, height, 0)
+    uvs.push(0, 0, 1, 0, 0.5, 1)
+  } else {
+    const yStops = Array.from(
+      new Set<number>([0, height, ...localPortals.flatMap(p => [p.minY, p.maxY])]),
+    ).sort((a, b) => a - b)
+
+    for (let i = 0; i < yStops.length - 1; i += 1) {
+      const y0 = yStops[i]
+      const y1 = yStops[i + 1]
+      if (y1 - y0 <= 1e-4) continue
+      const yMid = (y0 + y1) * 0.5
+      const activePortals = localPortals
+        .filter(p => yMid > p.minY && yMid < p.maxY)
+        .sort((a, b) => a.minX - b.minX)
+
+      if (Math.abs(y1 - height) < 1e-4 && activePortals.length === 0) {
+        const hb0 = halfAtY(y0)
+        const z0 = zAtY(y0)
+        positions.push(hb0, y0, z0, -hb0, y0, z0, 0, height, 0)
+        uvs.push(uvX(hb0), uvY(y0), uvX(-hb0), uvY(y0), 0.5, 1)
+        continue
+      }
+
+      let curL0 = -halfAtY(y0)
+      let curL1 = -halfAtY(y1)
+      for (const p of activePortals) {
+        pushNorthQuad(curL0, p.minX, y0, curL1, p.minX, y1)
+        curL0 = Math.max(curL0, p.maxX)
+        curL1 = Math.max(curL1, p.maxX)
+      }
+      pushNorthQuad(curL0, halfAtY(y0), y0, curL1, halfAtY(y1), y1)
+    }
+  }
+
   const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.computeVertexNormals()
   group.add(new THREE.Mesh(geo, wallMat))
 
@@ -293,14 +367,27 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   // =========================================================================
   // 1. GREAT PYRAMID OF KHUFU (Center: -30, -116 | 52m x 52m, height 34m)
   // =========================================================================
-  const khufuShell = buildPyramidShell(-30, -116, 26, 34, mats.gizaLimestone)
+  const khufuShell = buildPyramidShell(
+    -30,
+    -116,
+    26,
+    34,
+    mats.gizaLimestone,
+    undefined,
+    0,
+    [{ minX: -30.85, maxX: -29.15, minY: 2.35, maxY: 4.85 }],
+  )
   giza.add(khufuShell)
 
-  ctx.addCollider(-30, -90.4, 26, 0.8, { minY: 0, maxY: 6 })
-  ctx.addCollider(-55.6, -116, 0.8, 26, { minY: 0, maxY: 6 })
-  ctx.addCollider(-4.4, -116, 0.8, 26, { minY: 0, maxY: 6 })
-  ctx.addCollider(-43.6, -141.6, 12.5, 0.8, { minY: 0, maxY: 6 })
-  ctx.addCollider(-16.4, -141.6, 12.5, 0.8, { minY: 0, maxY: 6 })
+  // Exterior perimeter colliders (full height to block third-person camera from clipping pyramid slopes)
+  ctx.addCollider(-30, -90.4, 26, 0.8, { minY: 0, maxY: 36 })
+  ctx.addCollider(-55.6, -116, 0.8, 26, { minY: 0, maxY: 36 })
+  ctx.addCollider(-4.4, -116, 0.8, 26, { minY: 0, maxY: 36 })
+  ctx.addCollider(-43.6, -141.6, 12.5, 0.8, { minY: 0, maxY: 36 })
+  ctx.addCollider(-16.4, -141.6, 12.5, 0.8, { minY: 0, maxY: 36 })
+  // Solid internal masonry core colliders outside playable corridors/chambers (prevents exterior camera slip-in)
+  ctx.addCollider(-43.5, -116.0, 11.2, 23.8, { minY: -6, maxY: 36 })
+  ctx.addCollider(-11.4, -116.0, 6.2, 23.8, { minY: -6, maxY: 36 })
 
   for (let s = 0; s < 6; s += 1) {
     const sy = (s + 1) * 0.4
@@ -308,11 +395,13 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     giza.add(makeBox(2.8, sy, 1.05, -30, sy * 0.5, sz, mats.gizaLimestone))
   }
   ctx.addFloor({ minX: -31.3, maxX: -28.7, minZ: -146.5, maxZ: -140.2, yStart: 0, yEnd: 2.4, axis: 'z', priority: 3 })
-  giza.add(makeBox(0.6, 2.7, 2.2, -31.15, 3.65, -140.4, mats.gizaLimestone))
-  giza.add(makeBox(0.6, 2.7, 2.2, -28.85, 3.65, -140.4, mats.gizaLimestone))
-  const chevronL = makeBox(1.85, 0.55, 2.3, -30.55, 5.25, -140.4, mats.gizaLimestone)
+  // Recessed entrance landing & megalithic chevron lintel framing the north doorway cutout
+  giza.add(makeBox(2.8, 0.4, 2.2, -30, 2.2, -139.6, mats.gizaLimestone))
+  giza.add(makeBox(0.6, 2.7, 2.4, -31.15, 3.65, -140.1, mats.gizaLimestone))
+  giza.add(makeBox(0.6, 2.7, 2.4, -28.85, 3.65, -140.1, mats.gizaLimestone))
+  const chevronL = makeBox(1.85, 0.55, 2.5, -30.55, 5.25, -140.0, mats.gizaLimestone)
   chevronL.rotation.z = 0.52
-  const chevronR = makeBox(1.85, 0.55, 2.3, -29.45, 5.25, -140.4, mats.gizaLimestone)
+  const chevronR = makeBox(1.85, 0.55, 2.5, -29.45, 5.25, -140.0, mats.gizaLimestone)
   chevronR.rotation.z = -0.52
   giza.add(chevronL, chevronR)
 
@@ -323,6 +412,10 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   addCorridorWall(ctx, giza, -33.8, -5.4, -112.5, 0.6, 3.6, 7.6, mats.sandstoneDark)
   addCorridorWall(ctx, giza, -26.2, -5.4, -112.5, 0.6, 3.6, 7.6, mats.sandstoneDark)
   addCorridorWall(ctx, giza, -30, -5.4, -108.7, 7.6, 3.6, 0.6, mats.sandstoneDark)
+  // Seal Subterranean Chamber north wall around the descending corridor entrance (x = -30)
+  addCorridorWall(ctx, giza, -32.45, -5.4, -116.2, 3.3, 3.6, 0.6, mats.sandstoneDark)
+  addCorridorWall(ctx, giza, -27.55, -5.4, -116.2, 3.3, 3.6, 0.6, mats.sandstoneDark)
+  giza.add(makeBox(2.0, 1.6, 0.6, -30, -2.6, -116.2, mats.sandstoneDark))
   giza.add(makeBox(2.2, 0.25, 2.2, -30, -5.1, -111.5, mats.basalt))
   ctx.addFloor({ minX: -33.4, maxX: -26.6, minZ: -116.2, maxZ: -109.0, yStart: -5.2, priority: 5 })
 
@@ -344,6 +437,8 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   giza.add(makeBox(6.4, 0.4, 2.2, -27.9, 1.9, -131.0, mats.gizaLimestone))
   addCorridorWall(ctx, giza, -27.9, -0.7, -132.15, 6.2, 2.8, 0.45, mats.gizaLimestone)
   addCorridorWall(ctx, giza, -27.9, -0.7, -129.85, 6.2, 2.8, 0.45, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, -30.95, -0.7, -131.0, 0.45, 2.8, 2.4, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, -24.85, -0.7, -131.0, 0.45, 2.8, 2.4, mats.gizaLimestone)
   ctx.addFloor({ minX: -30.7, maxX: -25.0, minZ: -132.0, maxZ: -130.0, yStart: -0.5, priority: 5 })
 
   ctx.addPlaque({
@@ -361,7 +456,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     { side: 'east', zMin: -121.4, zMax: -118.6 },
   ])
 
-  // Queen's Chamber
+  // Queen's Chamber (sealed north wall & upper gables so no void shows outside)
   giza.add(makeBox(5.6, 0.4, 7.0, -25.8, 4.0, -115.2, mats.gizaLimestone))
   const qGableL = makeBox(3.4, 0.45, 7.0, -27.2, 8.75, -115.2, mats.gizaLimestone)
   qGableL.rotation.z = 0.44
@@ -371,6 +466,10 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   addCorridorWall(ctx, giza, -28.7, 4.0, -115.2, 0.5, 4.3, 7.0, mats.gizaLimestone)
   addCorridorWall(ctx, giza, -22.9, 4.0, -115.2, 0.5, 4.3, 7.0, mats.gizaLimestone)
   addCorridorWall(ctx, giza, -25.8, 4.0, -111.7, 5.6, 5.4, 0.5, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, -27.6, 4.0, -118.7, 2.2, 5.4, 0.5, mats.gizaLimestone)
+  giza.add(makeBox(5.6, 2.8, 0.5, -25.8, 8.1, -118.7, mats.gizaLimestone))
+  giza.add(makeBox(5.6, 2.2, 0.5, -25.8, 8.5, -111.7, mats.gizaLimestone))
+  giza.add(makeBox(2.2, 2.7, 0.5, -25.8, 7.9, -118.7, mats.gizaLimestone))
   giza.add(makeBox(0.32, 3.0, 1.35, -23.3, 5.7, -115.2, mats.sandstoneDark))
   giza.add(makeBox(0.45, 1.8, 0.95, -23.35, 6.2, -115.2, mats.basalt))
   ctx.addFloor({ minX: -28.3, maxX: -23.3, minZ: -119.2, maxZ: -112.1, yStart: 4.2, priority: 5 })
@@ -389,15 +488,18 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     position: new THREE.Vector3(-25.8, 5.4, -114.2),
   })
 
-  // Junction East to Grand Gallery
+  // Junction East to Grand Gallery (sealed end walls)
   giza.add(makeBox(6.4, 0.4, 2.3, -23.5, 4.0, -120.0, mats.gizaLimestone))
   giza.add(makeBox(6.4, 0.4, 2.3, -23.5, 6.5, -120.0, mats.gizaLimestone))
   addCorridorWall(ctx, giza, -23.5, 4.0, -121.3, 6.4, 2.7, 0.4, mats.gizaLimestone)
   addCorridorWall(ctx, giza, -22.2, 4.0, -118.7, 3.9, 2.7, 0.4, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, -26.7, 4.0, -120.0, 0.45, 2.7, 2.4, mats.gizaLimestone)
   ctx.addFloor({ minX: -26.5, maxX: -20.2, minZ: -121.1, maxZ: -118.9, yStart: 4.2, priority: 6 })
 
-  // Grand Gallery (1.85m width, 7 corbeled courses architecture)
+  // Grand Gallery (1.85m width, 7 corbeled courses architecture + sealed south/north end gables)
   addSlopedCorridor(ctx, giza, -21.2, 1.85, 6.2, -120.0, 4.2, -109.0, 8.6, mats.gizaLimestone, 8, [{ side: 'west', zMin: -121.4, zMax: -118.6 }])
+  giza.add(makeBox(2.4, 6.6, 0.5, -21.2, 7.6, -120.3, mats.gizaLimestone))
+  giza.add(makeBox(2.4, 3.4, 0.5, -21.2, 13.5, -109.2, mats.gizaLimestone))
   const ggAngle = Math.atan2(8.6 - 4.2, -109.0 - (-120.0))
   const ggLen = Math.hypot(11.0, 4.4)
   for (let tier = 0; tier < 4; tier += 1) {
@@ -428,6 +530,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   addCorridorWall(ctx, giza, -22.4, 8.4, -103.6, 8.0, 4.8, 0.5, mats.redGranite)
   addCorridorWall(ctx, giza, -24.45, 8.4, -109.4, 4.4, 4.8, 0.5, mats.redGranite)
   addCorridorWall(ctx, giza, -19.35, 8.4, -109.4, 1.9, 4.8, 0.5, mats.redGranite)
+  giza.add(makeBox(2.3, 1.9, 0.5, -21.2, 12.25, -109.4, mats.redGranite))
   // Raised Granite Portcullis Grooves framing Antechamber doorway (x=-21.2, z=-109.4)
   giza.add(makeBox(0.24, 2.8, 0.56, -22.15, 10.0, -109.35, mats.basalt))
   giza.add(makeBox(0.24, 2.8, 0.56, -20.25, 10.0, -109.35, mats.basalt))
@@ -458,24 +561,50 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   // =========================================================================
   // 2. PYRAMID OF KHAFRE (Center: +24, -142 | 42m x 42m, height 28.5m)
   // =========================================================================
-  const khafreShell = buildPyramidShell(24, -142, 21, 28.5, mats.gizaLimestone, mats.casingLimestone, 0.28)
+  const khafreShell = buildPyramidShell(
+    24,
+    -142,
+    21,
+    28.5,
+    mats.gizaLimestone,
+    mats.casingLimestone,
+    0.28,
+    [
+      { minX: 20.42, maxX: 21.98, minY: 2.35, maxY: 4.8 },
+      { minX: 26.02, maxX: 27.58, minY: 0.0, maxY: 2.45 },
+    ],
+  )
   giza.add(khafreShell)
 
-  ctx.addCollider(24, -121.4, 21, 0.8, { minY: 0, maxY: 6 })
-  ctx.addCollider(3.4, -142, 0.8, 21, { minY: 0, maxY: 6 })
-  ctx.addCollider(44.6, -142, 0.8, 21, { minY: 0, maxY: 6 })
-  ctx.addCollider(11.5, -162.6, 8.7, 0.8, { minY: 0, maxY: 6 })
-  ctx.addCollider(24.0, -162.6, 1.6, 0.8, { minY: 0, maxY: 6 })
-  ctx.addCollider(36.5, -162.6, 8.7, 0.8, { minY: 0, maxY: 6 })
+  // Exterior perimeter colliders (full height to prevent camera arm from entering pyramid shell)
+  ctx.addCollider(24, -121.4, 21, 0.8, { minY: 0, maxY: 32 })
+  ctx.addCollider(3.4, -142, 0.8, 21, { minY: 0, maxY: 32 })
+  ctx.addCollider(44.6, -142, 0.8, 21, { minY: 0, maxY: 32 })
+  ctx.addCollider(11.5, -162.6, 8.7, 0.8, { minY: 0, maxY: 32 })
+  ctx.addCollider(24.0, -162.6, 1.6, 0.8, { minY: 0, maxY: 32 })
+  ctx.addCollider(36.5, -162.6, 8.7, 0.8, { minY: 0, maxY: 32 })
+  // Solid masonry core colliders in unused side quadrants of Khafre
+  ctx.addCollider(11.5, -142.0, 7.6, 19.8, { minY: -5, maxY: 32 })
+  ctx.addCollider(38.8, -142.0, 5.6, 19.8, { minY: -5, maxY: 32 })
 
   for (let s = 0; s < 6; s += 1) {
     const sy = (s + 1) * 0.4
     giza.add(makeBox(2.6, sy, 1.0, 21.2, sy * 0.5, -166.5 + s * 1.0, mats.gizaLimestone))
   }
   ctx.addFloor({ minX: 19.9, maxX: 22.5, minZ: -167.0, maxZ: -161.0, yStart: 0, yEnd: 2.4, axis: 'z', priority: 3 })
+  // Khafre Upper North Portal stone surround recessed cleanly into north slope
+  giza.add(makeBox(2.4, 0.35, 2.0, 21.2, 2.22, -160.3, mats.gizaLimestone))
+  giza.add(makeBox(0.55, 2.5, 1.8, 20.1, 3.6, -160.8, mats.gizaLimestone))
+  giza.add(makeBox(0.55, 2.5, 1.8, 22.3, 3.6, -160.8, mats.gizaLimestone))
+  giza.add(makeBox(2.75, 0.55, 1.9, 21.2, 4.95, -160.6, mats.gizaLimestone))
+
   addSlopedCorridor(ctx, giza, 21.2, 1.55, 2.2, -161.0, 2.4, -149.0, 0.2, mats.gizaLimestone, 6)
   addSlopedCorridor(ctx, giza, 21.2, 1.55, 2.2, -149.0, 0.2, -144.0, 0.2, mats.gizaLimestone, 3)
 
+  // Khafre Lower North Portal recessed limestone frame + descending passage (starting flush under slope)
+  giza.add(makeBox(0.55, 2.45, 2.4, 25.7, 1.22, -161.4, mats.gizaLimestone))
+  giza.add(makeBox(0.55, 2.45, 2.4, 27.9, 1.22, -161.4, mats.gizaLimestone))
+  giza.add(makeBox(2.75, 0.5, 1.8, 26.8, 2.52, -161.1, mats.gizaLimestone))
   addSlopedCorridor(ctx, giza, 26.8, 1.55, 2.2, -163.0, 0.0, -152.0, -2.6, mats.gizaLimestone, 6, [{ side: 'east', zMin: -154.0, zMax: -149.4 }])
   addSlopedCorridor(ctx, giza, 26.8, 1.55, 2.2, -152.0, -2.6, -144.0, 0.2, mats.gizaLimestone, 5, [{ side: 'east', zMin: -154.0, zMax: -149.4 }])
 
@@ -500,13 +629,17 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     position: new THREE.Vector3(30.2, -1.5, -151.8),
   })
 
-  // Main Burial Chamber of Khafre
+  // Main Burial Chamber of Khafre (north wall completely sealed around the two incoming passages!)
   giza.add(makeBox(9.2, 0.4, 7.4, 24.0, 0.0, -140.5, mats.gizaLimestone))
   giza.add(makeBox(9.2, 0.4, 7.4, 24.0, 4.4, -140.5, mats.gizaLimestone))
   addCorridorWall(ctx, giza, 19.4, 0.0, -140.5, 0.5, 4.4, 7.4, mats.gizaLimestone)
   addCorridorWall(ctx, giza, 28.6, 0.0, -140.5, 0.5, 4.4, 7.4, mats.gizaLimestone)
   addCorridorWall(ctx, giza, 24.0, 0.0, -136.8, 9.2, 4.4, 0.5, mats.gizaLimestone)
-  addCorridorWall(ctx, giza, 24.0, 0.0, -144.2, 3.6, 4.4, 0.5, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, 19.8, 0.0, -144.2, 1.25, 4.4, 0.5, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, 24.0, 0.0, -144.2, 4.05, 4.4, 0.5, mats.gizaLimestone)
+  addCorridorWall(ctx, giza, 28.2, 0.0, -144.2, 1.25, 4.4, 0.5, mats.gizaLimestone)
+  giza.add(makeBox(2.0, 2.0, 0.5, 21.2, 3.4, -144.2, mats.gizaLimestone))
+  giza.add(makeBox(2.0, 2.0, 0.5, 26.8, 3.4, -144.2, mats.gizaLimestone))
   ctx.addFloor({ minX: 19.8, maxX: 28.2, minZ: -144.2, maxZ: -137.1, yStart: 0.2, priority: 5 })
 
   giza.add(makeBox(2.9, 0.06, 1.5, 22.0, 0.21, -139.2, mats.sandstoneDark))

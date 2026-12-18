@@ -231,18 +231,32 @@ async function boot(): Promise<void> {
     audio?.play('ui')
     ui.showJudgmentModal(
       worlds.getJudgmentAnswers(),
-      (stageId, optionId) => worlds?.recordJudgmentAnswer(stageId, optionId),
+      (stageId, optionId) => {
+        const recorded = worlds?.recordJudgmentAnswer(stageId, optionId)
+        if (recorded) syncWorldHud()
+        return recorded
+      },
       () => {
+        const verdict = worlds?.getJudgmentVerdict()
         const passed = worlds?.completeJudgment() ?? false
-        if (passed) {
+        if (passed && verdict) {
           audio?.play('win')
-          syncWorldHud()
+          ui?.showRestorationBanner(verdict.verdictMessage)
         }
+        syncWorldHud()
         return passed
       },
       (mood, focus) => {
         worlds?.setJudgmentScaleMood(mood)
         worlds?.setJudgmentFocus(focus ?? null)
+      },
+      () => {
+        const retried = worlds?.retryJudgment() ?? false
+        if (retried) {
+          audio?.play('ui')
+          syncWorldHud()
+        }
+        return retried
       },
     )
   }
@@ -253,6 +267,7 @@ async function boot(): Promise<void> {
     ui?.closeExpandedMap()
     worlds?.setJudgmentFocus(null)
     worlds?.setJudgmentScaleMood('idle')
+    syncWorldHud()
     if (pendingFollowupHandover) {
       const followup = pendingFollowupHandover
       pendingFollowupHandover = undefined

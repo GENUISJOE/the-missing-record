@@ -650,4 +650,49 @@ describe('WorldManager transition lifecycle', () => {
     expect(afterLandReload.deposited).toEqual(FINAL_OBJECTS.map(object => object.id))
     expect(afterLandReload.finaleCompleted).toBe(true)
   })
+
+  it('retries LAND judgment through WorldManager without clearing Archive, ECONOMY, KINGDOM, or LAND clues', async () => {
+    const { JUDGMENT_CHALLENGE } = await import('../src/game/worlds/land/types')
+    const { LAND_CLUE_IDS } = await import('../src/game/worlds/land')
+    const questions = JUDGMENT_CHALLENGE.stages.filter(stage => (stage.options?.length ?? 0) > 0)
+
+    const fixture = createFixture({
+      initialEconomyCollected: [ECONOMY_EVIDENCE[0].id],
+      initialEconomyActivities: [ECONOMY_ACTIVITY_IDS[0]],
+      initialKingdomMissions: [KINGDOM_MISSION_IDS[0]],
+      initialKingdomState: { unfinishedRecordCollected: true },
+    })
+
+    await enterLand(fixture)
+    expect(fixture.manager.collectEvidence(LAND_CLUE_IDS[0])).toBe(true)
+
+    // Fail first attempt (2/4)
+    for (const q of questions.slice(0, 2)) {
+      const wrong = q.options!.find(o => !o.correct)!
+      expect(fixture.manager.recordJudgmentAnswer(q.id, wrong.id)).toEqual({ optionId: wrong.id, correct: false })
+    }
+    for (const q of questions.slice(2)) {
+      const right = q.options!.find(o => o.correct)!
+      expect(fixture.manager.recordJudgmentAnswer(q.id, right.id)).toEqual({ optionId: right.id, correct: true })
+    }
+    expect(fixture.manager.completeJudgment()).toBe(false)
+
+    // Retry resets judgment answers only; everything else stays intact
+    expect(fixture.manager.retryJudgment()).toBe(true)
+    expect(fixture.manager.getJudgmentAnswers()).toEqual({})
+    expect(fixture.manager.isEvidenceCollected(LAND_CLUE_IDS[0])).toBe(true)
+    expect(fixture.manager.isEvidenceCollected(ECONOMY_EVIDENCE[0].id)).toBe(true)
+    expect(fixture.manager.isEvidenceCollected(KINGDOM_EVIDENCE.id)).toBe(true)
+    expect(fixture.archive.collectedIds).toEqual(EVIDENCE.map(e => e.id))
+
+    // Complete new attempt with 3/4 -> passes and unlocks gate
+    const q0Wrong = questions[0].options!.find(o => !o.correct)!
+    expect(fixture.manager.recordJudgmentAnswer(questions[0].id, q0Wrong.id)).toEqual({ optionId: q0Wrong.id, correct: false })
+    for (const q of questions.slice(1)) {
+      const right = q.options!.find(o => o.correct)!
+      expect(fixture.manager.recordJudgmentAnswer(q.id, right.id)).toEqual({ optionId: right.id, correct: true })
+    }
+    expect(fixture.manager.completeJudgment()).toBe(true)
+    expect(fixture.manager.getHudState().judgmentPassed).toBe(true)
+  })
 })
