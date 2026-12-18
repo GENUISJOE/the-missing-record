@@ -324,6 +324,12 @@ describe('Economy Phase 3 investigation activities', () => {
 
   it('requires administration explanation and map examination before completion', () => {
     const { world, controller, pressed } = createWorld({ initialActivities: [...phase2, 'market-trade'] })
+    const steward = world.scene.getObjectByName('agriculture map steward NPC')
+    expect(steward).toBeDefined()
+    expect(steward?.userData.role).toBe('agriculture-map-steward')
+    expect(steward?.position.x).toBe(-20)
+    expect(steward?.position.z).toBeCloseTo(-16.1)
+    world.step(0.16)
     interactAt(controller, pressed, -20, -16)
     expect(world.consumeInteraction()).toBeUndefined()
     expect(world.getActivityState().stateAdminInspected).toBe(true)

@@ -164,6 +164,7 @@ export class EconomyWorld implements PlayableWorld {
   private marketGrain!: THREE.Object3D
   private marketFish!: THREE.Object3D
   private administrationMap!: THREE.Object3D
+  private agricultureSteward!: THREE.Group
   private oldRecord!: THREE.Object3D
   private stateRecord!: THREE.Object3D
   private mechanism!: THREE.Object3D
@@ -485,6 +486,23 @@ export class EconomyWorld implements PlayableWorld {
       scribeDist,
       this.state.missingRecordCollected || this.state.scribeConfirmed,
       lookDelta,
+    )
+
+    const stewardPosition = this.agricultureSteward.position
+    const stewardDx = p.x - stewardPosition.x
+    const stewardDz = p.z - stewardPosition.z
+    const stewardLook = Math.atan2(stewardDx, stewardDz)
+    const stewardLookDelta = Math.atan2(
+      Math.sin(stewardLook - this.agricultureSteward.rotation.y),
+      Math.cos(stewardLook - this.agricultureSteward.rotation.y),
+    )
+    stepScribeRig(
+      this.agricultureSteward.userData.rig as ScribeAnimRig | undefined,
+      this.elapsed + 1.7,
+      dt,
+      Math.hypot(stewardDx, stewardDz),
+      this.state.stateAdminInspected,
+      stewardLookDelta,
     )
 
     for (const [id, marker] of this.stationMarkers) {
@@ -2043,6 +2061,18 @@ export class EconomyWorld implements PlayableWorld {
     )
     this.administrationMap = mapGroup
     this.add(this.administrationMap)
+
+    // The state-role mission is hosted by a visible agricultural administrator,
+    // not by an invisible marker. He stands on the stable dry plaza in front
+    // of the map and uses the established Egyptian scribe rig for breathing,
+    // writing, and attentive head/hand movement.
+    this.agricultureSteward = buildStylizedScribe(this.visualRes)
+    this.agricultureSteward.name = 'agriculture map steward NPC'
+    this.agricultureSteward.userData.role = 'agriculture-map-steward'
+    this.agricultureSteward.position.set(-20, 0, -16.1)
+    this.agricultureSteward.rotation.y = Math.PI
+    this.add(this.agricultureSteward)
+    this.collider(-20, -16.1, 0.42, 0.42)
 
     // Old marketplace papyrus scroll & royal state register scroll resting atop the lecterns
     const oldRec = new THREE.Group()
