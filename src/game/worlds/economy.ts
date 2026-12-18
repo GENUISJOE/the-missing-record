@@ -85,6 +85,8 @@ export type EconomyWorldOptions = {
   onProgress?: (snapshot: EconomyProgressSnapshot) => void
 }
 
+type RegisterTransferStage = 'idle' | 'giving' | 'examining' | 'returning'
+
 const PLOT_IDS = ['furrow-west', 'furrow-centre', 'furrow-east'] as const
 const HARVEST_IDS = ['crop-west', 'crop-centre', 'crop-east'] as const
 const DEFAULT_STATE: EconomyActivityState = { irrigationGatesOpen: false, irrigationCanalRepaired: false, plantedPlots: [], harvestedSections: [], produce: 0, fishingStarted: false, fishCaught: 0, boatCargoLoaded: false, boatCargoProduce: 0, boatCargoFish: 0, boatJourneyProgress: 0, boatArrived: false, boatUnloaded: false, donkeyCargoLoaded: false, donkeyCargoProduce: 0, caravanJourneyProgress: 0, caravanArrived: false, donkeyUnloaded: false, marketGrain: 0, marketFish: 0, grainWeighed: false, fishExchanged: false, tradeCompleted: false, stateAdminInspected: false, stateMapExamined: false, oldRecordViewed: false, stateRecordViewed: false, discrepancyIdentified: false, mechanismActivated: false, chamberOpen: false, chamberEntered: false, missingRecordCollected: false, scribeConfirmed: false }
@@ -101,7 +103,7 @@ const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Ve
   'state-role': { label: 'استمع إلى شرح المشرف عند خريطة الزراعة', position: new THREE.Vector3(-20, 0, -16), prerequisite: 'market-trade' },
   'record-comparison': { label: 'قارن سجل التجارة القديم بسجل الدولة', position: new THREE.Vector3(-20, 0, -23), prerequisite: 'state-role' },
   'hidden-chamber': { label: 'فعّل آلية الأرضية واستخرج سجل الزراعة المفقود', position: new THREE.Vector3(8, 0, 8), prerequisite: 'record-comparison' },
-  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(8, 0, 8), prerequisite: 'hidden-chamber' },
+  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(12, 0, 8), prerequisite: 'hidden-chamber' },
 }
 
 function evidence(id: string, title: string, location: string, description: string, clue: string, position: THREE.Vector3): WorldEvidenceRecord {
@@ -201,6 +203,9 @@ export class EconomyWorld implements PlayableWorld {
   private returnCompletion?: () => void
   private mountedTransport: 'boat' | 'donkeys' | null = null
   private mountedCameraTarget = new THREE.Vector3()
+  private registerTransferStage: RegisterTransferStage = 'idle'
+  private registerTransferElapsed = 0
+  private registerTransferCompletionPending = false
 
   constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: EconomyWorldOptions = {}) {
     this.renderer = renderer
@@ -300,6 +305,7 @@ export class EconomyWorld implements PlayableWorld {
         pose ? new THREE.Vector3(pose.x, pose.y, pose.z) : new THREE.Vector3(ECONOMY_SPAWN.x, 0, ECONOMY_SPAWN.z),
         pose?.yaw ?? ECONOMY_SPAWN.yaw,
       )
+      if (this.state.missingRecordCollected) this.attachRegisterToPlayer()
       this.renderer.invalidateShadows?.()
     })
   }
@@ -367,7 +373,10 @@ export class EconomyWorld implements PlayableWorld {
 
   collectEvidence(id: string): boolean {
     if (!this.getEvidence(id) || this.collected.has(id) || !this.isEvidenceAvailable(id)) return false
-    if (id === 'economy-missing-register') this.state.missingRecordCollected = true
+    if (id === 'economy-missing-register') {
+      this.state.missingRecordCollected = true
+      this.attachRegisterToPlayer()
+    }
     this.collected.add(id)
     if (this.isWorldComplete()) this.returnOpen = true
     this.applyVisualState()
@@ -484,7 +493,7 @@ export class EconomyWorld implements PlayableWorld {
       this.elapsed,
       dt,
       scribeDist,
-      this.state.missingRecordCollected || this.state.scribeConfirmed,
+      this.registerTransferStage !== 'idle' || this.state.scribeConfirmed,
       lookDelta,
     )
 
@@ -504,6 +513,7 @@ export class EconomyWorld implements PlayableWorld {
       this.state.stateAdminInspected,
       stewardLookDelta,
     )
+    this.stepRegisterTransfer(dt)
 
     for (const [id, marker] of this.stationMarkers) {
       marker.visible = !this.activities.has(id) && this.isStationAvailable(id)
@@ -592,6 +602,10 @@ export class EconomyWorld implements PlayableWorld {
   }
 
   consumeInteraction(): WorldInteraction | undefined {
+    if (this.registerTransferCompletionPending) {
+      this.registerTransferCompletionPending = false
+      return { type: 'economy-activity', activityId: 'scribe-confirm' }
+    }
     if (this.mountedTransport) {
       if (this.input.consume('interact') || this.input.consume('dash')) {
         this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
@@ -599,6 +613,7 @@ export class EconomyWorld implements PlayableWorld {
       return undefined
     }
     if (this.inputLocked) return undefined
+    if (this.registerTransferStage !== 'idle') return undefined
     const p = this.controller.player.position
     if (
       this.returnOpen
@@ -949,11 +964,74 @@ export class EconomyWorld implements PlayableWorld {
       this.emitProgress()
     }
   }
-  private handleScribeInteraction(): void {
-    if (this.isNearActivity('scribe-confirm') && this.state.missingRecordCollected) {
+  private attachRegisterToPlayer(): void {
+    if (!this.state.missingRecordCollected) return
+    this.controller.player.attach(this.missingRecord)
+    this.missingRecord.visible = true
+    this.missingRecord.position.set(0.42, 1.04, -0.42)
+    this.missingRecord.rotation.set(-0.18, 0.2, 0.16)
+  }
+  private getRegisterPlayerHandWorld(): THREE.Vector3 {
+    return this.controller.player.localToWorld(new THREE.Vector3(0.42, 1.04, -0.42))
+  }
+  private getRegisterScribeHandWorld(): THREE.Vector3 {
+    return this.scribeGroup.localToWorld(new THREE.Vector3(0.25, 1.35, 0.28))
+  }
+  private stepRegisterTransfer(dt: number): void {
+    if (this.registerTransferStage === 'idle') return
+    this.registerTransferElapsed += dt
+    const duration = this.registerTransferStage === 'examining' ? 2.6 : 0.95
+    const t = THREE.MathUtils.clamp(this.registerTransferElapsed / duration, 0, 1)
+    const eased = t * t * (3 - 2 * t)
+    const playerHand = this.getRegisterPlayerHandWorld()
+    const scribeHand = this.getRegisterScribeHandWorld()
+
+    if (this.registerTransferStage === 'giving') {
+      if (this.missingRecord.parent !== this.scene) this.scene.attach(this.missingRecord)
+      this.missingRecord.position.lerpVectors(playerHand, scribeHand, eased)
+      this.missingRecord.lookAt(scribeHand.clone().add(new THREE.Vector3(0, 0, 1)))
+      if (t >= 1) {
+        this.scribeGroup.attach(this.missingRecord)
+        this.missingRecord.position.set(0.25, 1.35, 0.28)
+        this.missingRecord.rotation.set(-0.18, 0.2, 0.16)
+        this.registerTransferStage = 'examining'
+        this.registerTransferElapsed = 0
+      }
+      return
+    }
+
+    if (this.registerTransferStage === 'examining') {
+      this.missingRecord.visible = true
+      this.missingRecord.position.set(0.25 + Math.sin(this.elapsed * 1.3) * 0.018, 1.35, 0.28)
+      this.missingRecord.rotation.set(-0.22, 0.2 + Math.sin(this.elapsed * 0.9) * 0.04, 0.16)
+      if (t >= 1) {
+        this.scene.attach(this.missingRecord)
+        this.registerTransferStage = 'returning'
+        this.registerTransferElapsed = 0
+      }
+      return
+    }
+
+    if (this.missingRecord.parent !== this.scene) this.scene.attach(this.missingRecord)
+    this.missingRecord.position.lerpVectors(scribeHand, playerHand, eased)
+    this.missingRecord.lookAt(playerHand.clone().add(new THREE.Vector3(0, 0, 1)))
+    if (t >= 1) {
+      this.attachRegisterToPlayer()
+      this.registerTransferStage = 'idle'
+      this.registerTransferElapsed = 0
       this.state.scribeConfirmed = true
+      this.controller.setInputLocked(false)
+      this.registerTransferCompletionPending = true
+      this.applyVisualState()
       this.emitProgress()
     }
+  }
+  private handleScribeInteraction(): void {
+    if (!this.isNearActivity('scribe-confirm') || !this.state.missingRecordCollected || this.state.scribeConfirmed) return
+    this.registerTransferStage = 'giving'
+    this.registerTransferElapsed = 0
+    this.registerTransferCompletionPending = false
+    this.controller.setInputLocked(true)
   }
   private stepBoatJourney(dt: number): void {
     if (!this.state.boatCargoLoaded || this.state.boatArrived || this.state.boatJourneyProgress <= 0) return
@@ -1052,7 +1130,7 @@ export class EconomyWorld implements PlayableWorld {
     this.chamberRoom.visible = this.state.chamberOpen
     this.chamberStairs.visible = this.state.chamberOpen
     this.chamberLight.intensity = this.state.chamberOpen ? 4.6 : 0
-    this.missingRecord.visible = this.state.chamberEntered && !this.state.missingRecordCollected
+    this.missingRecord.visible = this.state.missingRecordCollected || (this.state.chamberEntered && !this.state.missingRecordCollected)
     const chamberMarker = this.stationMarkers.get('hidden-chamber')
     if (chamberMarker) {
       chamberMarker.position.set(8, this.state.chamberOpen ? -2.92 : 0.06, this.state.chamberOpen ? 8 : 4.5)

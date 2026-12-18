@@ -554,7 +554,7 @@ async function boot(): Promise<void> {
           'state-role': 'يوضح سجل الإدارة دور الدولة في تنظيم الري والإنتاج والنقل والتبادل.',
           'record-comparison': 'قورنت دفاتر السوق والدولة وحدد فرق الكمية المرتبط بالنقل.',
           'hidden-chamber': 'فُتحت الحجرة الخفية واكتُشف طريق سجل الزراعة المفقود.',
-          'scribe-confirm': 'أكّد الكاتب استعادة سجل الزراعة؛ افتُتحت بوابة العودة إلى الأرشيف.',
+          'scribe-confirm': 'فحص الكاتب سجل الزراعة وأعاده إليك: يوضح السجل كيف ارتبط الري بالمحاصيل والحصاد ونقل الحبوب. احمل السجل إلى الأرشيف وأودعه في الآلية المركزية.',
         }
         const message = messages[interaction.activityId]
         if (message) ui?.showRestorationBanner(message)

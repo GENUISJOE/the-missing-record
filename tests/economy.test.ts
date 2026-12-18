@@ -371,8 +371,40 @@ describe('Economy Phase 3 investigation activities', () => {
     expect(world.completeActivity('hidden-chamber')).toBe(true)
     controller.player.position.set(12, 0, 8)
     interactAt(controller, pressed, 12, 8)
+    expect(world.consumeInteraction()).toBeUndefined()
+    const register = controller.player.getObjectByName('missing agricultural register')
+    expect(register).toBeDefined()
+    expect(register?.parent).toBe(controller.player)
+    for (let i = 0; i < 10; i += 1) world.step(0.1)
+    expect(register?.parent?.name).toBe('village scribe NPC')
+    expect(world.getActivityState().scribeConfirmed).toBe(false)
+    for (let i = 0; i < 26; i += 1) world.step(0.1)
+    expect(register?.parent).toBe(world.scene)
+    expect(world.getActivityState().scribeConfirmed).toBe(false)
+    for (let i = 0; i < 10; i += 1) world.step(0.1)
+    expect(register?.parent).toBe(controller.player)
+    expect(world.getActivityState().scribeConfirmed).toBe(true)
     expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'scribe-confirm' })
     expect(world.completeActivity('scribe-confirm')).toBe(true)
+    expect(world.completeActivity('scribe-confirm')).toBe(false)
+  })
+
+  it('blocks the scribe handover before collection and restores the held register after reload', async () => {
+    const activities = [...phase2, 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber'] as const
+    const { world, controller, pressed } = createWorld({ initialActivities: [...activities], initialState: { chamberEntered: true, chamberOpen: true } })
+    controller.player.position.set(12, 0, 8)
+    interactAt(controller, pressed, 12, 8)
+    expect(world.consumeInteraction()).toBeUndefined()
+
+    const restored = createWorld({ initialActivities: [...activities], initialState: { chamberEntered: true, chamberOpen: true, missingRecordCollected: true } })
+    await restored.world.ready
+    const register = restored.controller.player.getObjectByName('missing agricultural register')
+    expect(register).toBeDefined()
+    expect(register?.parent).toBe(restored.controller.player)
+    interactAt(restored.controller, restored.pressed, 12, 8)
+    expect(restored.world.consumeInteraction()).toBeUndefined()
+    restored.pressed.add('interact')
+    expect(restored.world.consumeInteraction()).toBeUndefined()
   })
 
   it('round-trips Phase 3 state and clamps invalid quantities without duplicating records', () => {
