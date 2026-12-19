@@ -33,7 +33,6 @@ const server = spawn(process.execPath, [
 })
 
 let browser
-let timeout
 let stderr = ''
 const galleryMessages = []
 server.stderr?.on('data', chunk => { stderr += String(chunk).slice(-4000) })
@@ -60,12 +59,6 @@ try {
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   })
   const page = await browser.newPage()
-  page.on('console', message => {
-    const value = message.text()
-    if (value.includes('[Archive gallery]')) galleryMessages.push(value)
-  })
-
-  const page = await browser.newPage()
   const galleryMessages = []
   const browserErrors = []
   page.on('console', message => {
@@ -86,6 +79,7 @@ try {
   await page.click('[data-action="enter"]')
   await page.waitForFunction(
     () => Boolean(window.__game?.scene?.galleryLoadReport),
+    null,
     { timeout: timeoutMs },
   )
 
@@ -105,7 +99,6 @@ try {
   if (galleryMessages.length) console.error(galleryMessages.join('\n'))
   process.exitCode = 1
 } finally {
-  clearTimeout(timeout)
   await browser?.close().catch(() => {})
   stopServer()
 }
