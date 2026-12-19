@@ -23,6 +23,7 @@ const origin = `http://${host}:${port}`
 const appUrl = `${origin}${pageBase}`
 const server = spawn(process.execPath, [
   'node_modules/vite/bin/vite.js',
+  'preview',
   '--host', host,
   '--port', String(port),
   '--strictPort',
@@ -64,37 +65,39 @@ try {
     if (value.includes('[Archive gallery]')) galleryMessages.push(value)
   })
 
-  // Keep this page on the same origin/base path without booting the full 3D game.
-  await page.route(appUrl, route => route.fulfill({
-    status: 200,
-    contentType: 'text/html',
-    body: '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>',
-  }))
+  const page = await browser.newPage()
+  const galleryMessages = []
+  const browserErrors = []
+  page.on('console', message => {
+    const value = message.text()
+    if (value.includes('[Archive gallery]')) galleryMessages.push(value)
+    if (message.type() === 'error') browserErrors.push(value)
+  })
+  page.on('pageerror', error => browserErrors.push(String(error)))
+  page.on('response', response => {
+    if (response.status() >= 400 && response.url().includes('/models/')) {
+      browserErrors.push(`HTTP ${response.status()} ${response.url()}`)
+    }
+  })
+
+  // Exercise the built production bundle and the actual deployed project sub-path.
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.archive-intro.is-active', { timeout: 60_000 })
+  await page.click('[data-action="enter"]')
+  await page.waitForFunction(
+    () => Boolean(window.__game?.scene?.galleryLoadReport),
+    { timeout: timeoutMs },
+  )
 
-  const result = await Promise.race([
-    page.evaluate(async () => {
-      const moduleUrl = new URL('src/game/archive/statues.ts', location.href).href
-      const { loadGalleryModels } = await import(moduleUrl)
-      const group = {
-        children: [],
-        add(object) { this.children.push(object) },
-      }
-      const report = await loadGalleryModels(group, 1024, false, () => false)
-      return { report, childCount: group.children.length }
-    }),
-    new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('Gallery model browser test exceeded 12 minutes')), timeoutMs)
-    }),
-  ])
-
-  const loadedIds = result.report?.loadedIds ?? []
-  const missing = result.report?.missingOrFailedPaths ?? []
+  const result = await page.evaluate(() => window.__game.scene.galleryLoadReport)
+  const loadedIds = result?.loadedIds ?? []
+  const missing = result?.missingOrFailedPaths ?? []
   console.log(`gallery smoke: loaded ${loadedIds.length}/5 models: ${loadedIds.join(', ') || '(none)'}`)
   if (missing.length) console.error(`gallery smoke: failed paths: ${missing.join(', ')}`)
-  if (loadedIds.length !== 5 || result.childCount !== 5) {
-    console.error(galleryMessages.join('\n'))
-    throw new Error(`Expected all 5 models, received ${loadedIds.length}. Missing: ${missing.join(', ')}`)
+  if (browserErrors.length) console.error(`gallery smoke: browser errors:\\n${browserErrors.join('\\n')}`)
+  if (loadedIds.length !== 5 || missing.length > 0 || browserErrors.length > 0) {
+    console.error(galleryMessages.join('\\n'))
+    throw new Error(`Expected all 5 models in production build, received ${loadedIds.length}. Missing: ${missing.join(', ')}`)
   }
   console.log('gallery smoke: PASS — all five GLBs downloaded and parsed in Chromium')
 } catch (error) {
