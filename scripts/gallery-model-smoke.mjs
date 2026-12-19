@@ -76,11 +76,19 @@ try {
   // Exercise the built production bundle and the actual deployed project sub-path.
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.archive-intro.is-active', { timeout: 60_000 })
-  await page.click('[data-action="enter"]')
+  // The five gallery models must be downloaded and parsed while the welcome screen is still open.
   await page.waitForFunction(
     () => Boolean(window.__game?.scene?.galleryLoadReport),
     null,
     { timeout: timeoutMs },
+  )
+  await page.waitForFunction(
+    () => {
+      const button = document.querySelector('[data-action="enter"]')
+      return button instanceof HTMLButtonElement && !button.disabled
+    },
+    null,
+    { timeout: 60_000 },
   )
 
   const result = await page.evaluate(() => window.__game.scene.galleryLoadReport)
@@ -89,6 +97,9 @@ try {
   console.log(`gallery smoke: loaded ${loadedIds.length}/5 models: ${loadedIds.join(', ') || '(none)'}`)
   if (missing.length) console.error(`gallery smoke: failed paths: ${missing.join(', ')}`)
   if (browserErrors.length) console.error(`gallery smoke: browser errors:\\n${browserErrors.join('\\n')}`)
+  const enteredTooEarly = await page.evaluate(() => document.querySelector('.archive-shell')?.classList.contains('is-live') ?? false)
+  if (enteredTooEarly) throw new Error('The archive became interactive before gallery preload completed.')
+  await page.click('[data-action="enter"]')
   if (loadedIds.length !== 5 || missing.length > 0 || browserErrors.length > 0) {
     console.error(galleryMessages.join('\\n'))
     throw new Error(`Expected all 5 models in production build, received ${loadedIds.length}. Missing: ${missing.join(', ')}`)
