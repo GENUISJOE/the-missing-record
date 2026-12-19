@@ -1,10 +1,20 @@
-name: Verify
+name: Verify and deploy
+
 on:
   push:
     branches:
       - main
       - fix/archive-three-visible-portals-2026-12-16
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
@@ -23,4 +33,28 @@ jobs:
       - run: git diff --check origin/main...HEAD
       - run: pnpm test
       - run: pnpm typecheck
-      - run: pnpm build
+      - name: Build production site for GitHub Pages
+        run: pnpm build
+        env:
+          GITHUB_PAGES: 'true'
+      - name: Upload GitHub Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
