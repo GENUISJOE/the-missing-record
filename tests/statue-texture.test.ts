@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { QUALITY_PRESETS } from '../src/engine/renderer'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   clearGalleryModelCache,
   isValidGlbBuffer,
   loadGalleryModels,
 } from '../src/game/archive/statues'
-import { STATUE_PLACEMENTS } from '../src/game/archive/types'
+import { NARMER_PALETTE_DISPLAY, STATUE_PLACEMENTS } from '../src/game/archive/types'
 
 async function readFileBytes(fileUrl: URL): Promise<Uint8Array | null> {
   const fsModuleId: string = 'node:fs'
@@ -95,6 +96,56 @@ describe('Gallery GLB validation, Chromebook texture limits, and fallback safety
     view.setUint32(0, 0x46546c67, true)
     view.setUint32(4, 2, true)
     expect(isValidGlbBuffer(validHeader.buffer)).toBe(true)
+  })
+
+  it('verifies that all five published Archive gallery models exist and contain valid GLB data', async () => {
+    const modelPaths = [
+      ...STATUE_PLACEMENTS.map(placement => placement.modelPath),
+      NARMER_PALETTE_DISPLAY.modelPath,
+    ]
+    expect(modelPaths).toHaveLength(5)
+
+    for (const modelPath of modelPaths) {
+      const bytes = await readFileBytes(new URL(`../public/${modelPath}`, import.meta.url))
+      expect(bytes, `Missing Archive model: ${modelPath}`).not.toBeNull()
+      expect(isValidGlbBuffer(bytes!.slice().buffer), `Invalid GLB header: ${modelPath}`).toBe(true)
+
+      const view = new DataView(bytes!.buffer, bytes!.byteOffset, bytes!.byteLength)
+      const jsonLength = view.getUint32(12, true)
+      const jsonType = view.getUint32(16, true)
+      expect(jsonType, `Missing GLB JSON chunk: ${modelPath}`).toBe(0x4e4f534a)
+      const document = JSON.parse(new TextDecoder().decode(bytes!.subarray(20, 20 + jsonLength))) as {
+        buffers?: Array<{ uri?: string }>
+        images?: Array<{ uri?: string }>
+      }
+      expect(
+        (document.buffers ?? []).filter(buffer => buffer.uri && !buffer.uri.startsWith('data:')),
+        `External buffer references in ${modelPath}`,
+      ).toEqual([])
+      expect(
+        (document.images ?? []).filter(image => image.uri && !image.uri.startsWith('data:')),
+        `External image references in ${modelPath}`,
+      ).toEqual([])
+    }
+  })
+
+  it('parses the geometry of every Archive model with the production GLTFLoader', async () => {
+    const modelPaths = [
+      ...STATUE_PLACEMENTS.map(placement => placement.modelPath),
+      NARMER_PALETTE_DISPLAY.modelPath,
+    ]
+    for (const modelPath of modelPaths) {
+      const bytes = await readFileBytes(new URL(`../public/${modelPath}`, import.meta.url))
+      expect(bytes, `Missing Archive model: ${modelPath}`).not.toBeNull()
+      const geometryOnlyGlb = stripTexturesFromGlbBytes(bytes!)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          new GLTFLoader().parse(geometryOnlyGlb, '', () => resolve(), reject)
+        })
+      } catch (error) {
+        throw new Error(`GLTFLoader could not parse ${modelPath}: ${String(error)}`)
+      }
+    }
   })
 
   it('validates on-disk GLB binaries for Senusret III and Narmer Palette and confirms Amenhotep III is absent', async () => {

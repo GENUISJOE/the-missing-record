@@ -352,16 +352,27 @@ async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null>
         const timeoutId = setTimeout(() => controller.abort(), 90_000)
         try {
           const response = await fetch(url, { signal: controller.signal })
-          if (!response.ok) return null
+          if (!response.ok) {
+            console.warn(`[Archive gallery] Model request failed (${response.status}): ${url}`)
+            return null
+          }
           const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
-          if (contentType.includes('text/html')) return null
+          if (contentType.includes('text/html')) {
+            console.warn(`[Archive gallery] Expected a GLB but received HTML: ${url}`)
+            return null
+          }
           const buffer = await response.arrayBuffer()
-          if (!isValidGlbBuffer(buffer)) return null
+          if (!isValidGlbBuffer(buffer)) {
+            console.warn(`[Archive gallery] Invalid GLB header (${buffer.byteLength} bytes): ${url}`)
+            return null
+          }
+          console.info(`[Archive gallery] Downloaded GLB (${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB): ${url}`)
           return buffer
         } finally {
           clearTimeout(timeoutId)
         }
-      } catch {
+      } catch (error) {
+        console.warn(`[Archive gallery] Could not download model: ${url}`, error)
         return null
       }
     })().then((buf) => {
@@ -378,8 +389,9 @@ async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null>
 export async function parseGlbFromUrl(url: string, maxTextureSize: 1024 | 2048): Promise<THREE.Group | null> {
   const buffer = await fetchValidatedGlbBuffer(url)
   if (!buffer) return null
+  const resourceBase = new URL('.', url).href
   const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-    sharedLoader.parse(buffer, '', resolve, reject)
+    sharedLoader.parse(buffer, resourceBase, resolve, reject)
   })
   optimizeLoadedModelForChromebook(gltf.scene, maxTextureSize)
   return gltf.scene
@@ -998,6 +1010,7 @@ export async function loadGalleryModels(
       template.rotation.y = NARMER_PALETTE_DISPLAY.yaw
       galleryGroup.add(template)
       report.loadedIds.push('narmer-palette')
+      console.info('[Archive gallery] Loaded Narmer Palette')
     } catch (error) {
       if (isStale()) return
       report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
@@ -1031,6 +1044,7 @@ export async function loadGalleryModels(
       template.rotation.y = placement.yaw
       galleryGroup.add(template)
       report.loadedIds.push(placement.id)
+      console.info(`[Archive gallery] Loaded ${placement.id}`)
     } catch (error) {
       if (isStale()) return
       report.missingOrFailedPaths.push(placement.modelPath)
