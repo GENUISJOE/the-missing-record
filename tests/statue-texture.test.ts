@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { QUALITY_PRESETS } from '../src/engine/renderer'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   clearGalleryModelCache,
   isValidGlbBuffer,
@@ -125,6 +126,25 @@ describe('Gallery GLB validation, Chromebook texture limits, and fallback safety
         (document.images ?? []).filter(image => image.uri && !image.uri.startsWith('data:')),
         `External image references in ${modelPath}`,
       ).toEqual([])
+    }
+  })
+
+  it('parses the geometry of every Archive model with the production GLTFLoader', async () => {
+    const modelPaths = [
+      ...STATUE_PLACEMENTS.map(placement => placement.modelPath),
+      NARMER_PALETTE_DISPLAY.modelPath,
+    ]
+    for (const modelPath of modelPaths) {
+      const bytes = await readFileBytes(new URL(`../public/${modelPath}`, import.meta.url))
+      expect(bytes, `Missing Archive model: ${modelPath}`).not.toBeNull()
+      const geometryOnlyGlb = stripTexturesFromGlbBytes(bytes!)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          new GLTFLoader().parse(geometryOnlyGlb, '', () => resolve(), reject)
+        })
+      } catch (error) {
+        throw new Error(`GLTFLoader could not parse ${modelPath}: ${String(error)}`)
+      }
     }
   })
 
