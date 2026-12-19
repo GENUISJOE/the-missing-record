@@ -258,6 +258,7 @@ async function boot(): Promise<void> {
   const enter = () => {
     if (!scene || !ui) return
     live = true
+    scene.startGalleryModelLoading()
     ui.enter()
     if (worlds) worlds.setInputLocked(false)
     else scene.setInputLocked(false)

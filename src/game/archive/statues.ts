@@ -348,13 +348,19 @@ async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null>
   if (!pending) {
     pending = (async (): Promise<ArrayBuffer | null> => {
       try {
-        const response = await fetch(url)
-        if (!response.ok) return null
-        const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
-        if (contentType.includes('text/html')) return null
-        const buffer = await response.arrayBuffer()
-        if (!isValidGlbBuffer(buffer)) return null
-        return buffer
+        const controller = new AbortController()
+        const timeoutId = setTimeout(() => controller.abort(), 90_000)
+        try {
+          const response = await fetch(url, { signal: controller.signal })
+          if (!response.ok) return null
+          const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+          if (contentType.includes('text/html')) return null
+          const buffer = await response.arrayBuffer()
+          if (!isValidGlbBuffer(buffer)) return null
+          return buffer
+        } finally {
+          clearTimeout(timeoutId)
+        }
       } catch {
         return null
       }
@@ -969,7 +975,37 @@ export async function loadGalleryModels(
   const baseUrl = new URL(import.meta.env.BASE_URL, origin)
   const includeNarmerPalette = options?.includeNarmerPalette ?? true
 
-  const statuePromises = STATUE_PLACEMENTS.map(async (placement) => {
+  const loadNarmerPalette = async (): Promise<void> => {
+    const modelUrl = new URL(NARMER_PALETTE_DISPLAY.modelPath, baseUrl).href
+    const topY = getNarmerPlinthTopY()
+    try {
+      const rawScene = await parseGlbFromUrl(modelUrl, maxTextureSize)
+      if (isStale()) return
+      if (!rawScene) {
+        report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
+        return
+      }
+      const template = normalizeModelTemplate(rawScene, {
+        name: 'Narmer Palette display model',
+        targetHeight: NARMER_PALETTE_DISPLAY.targetHeight,
+        localYawOffset: NARMER_PALETTE_DISPLAY.localYawOffset,
+        maxFootprintX: NARMER_PALETTE_DISPLAY.plinthWidth * 0.8,
+        maxFootprintZ: NARMER_PALETTE_DISPLAY.plinthDepth * 0.8,
+        castShadow: enableShadows,
+      })
+      applyNarmerMissingSectionFracture(template, NARMER_PALETTE_DISPLAY.targetHeight)
+      template.position.set(NARMER_PALETTE_DISPLAY.x, topY, NARMER_PALETTE_DISPLAY.z)
+      template.rotation.y = NARMER_PALETTE_DISPLAY.yaw
+      galleryGroup.add(template)
+      report.loadedIds.push('narmer-palette')
+    } catch (error) {
+      if (isStale()) return
+      report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
+      console.warn(`Could not parse Narmer Palette GLB at ${NARMER_PALETTE_DISPLAY.modelPath}:`, error)
+    }
+  }
+
+  const loadStatue = async (placement: (typeof STATUE_PLACEMENTS)[number]): Promise<void> => {
     const modelUrl = new URL(placement.modelPath, baseUrl).href
     const topY = getStatuePlinthTopY(placement)
     try {
@@ -1000,44 +1036,28 @@ export async function loadGalleryModels(
       report.missingOrFailedPaths.push(placement.modelPath)
       console.warn(`Could not parse statue GLB (${placement.id}) at ${placement.modelPath}:`, error)
     }
-  })
-
-  const tasks: Promise<void>[] = [...statuePromises]
-
-  if (includeNarmerPalette) {
-    const narmerPromise = (async () => {
-      const modelUrl = new URL(NARMER_PALETTE_DISPLAY.modelPath, baseUrl).href
-      const topY = getNarmerPlinthTopY()
-      try {
-        const rawScene = await parseGlbFromUrl(modelUrl, maxTextureSize)
-        if (isStale()) return
-        if (!rawScene) {
-          report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
-          return
-        }
-        const template = normalizeModelTemplate(rawScene, {
-          name: 'Narmer Palette display model',
-          targetHeight: NARMER_PALETTE_DISPLAY.targetHeight,
-          localYawOffset: NARMER_PALETTE_DISPLAY.localYawOffset,
-          maxFootprintX: NARMER_PALETTE_DISPLAY.plinthWidth * 0.8,
-          maxFootprintZ: NARMER_PALETTE_DISPLAY.plinthDepth * 0.8,
-          castShadow: enableShadows,
-        })
-        applyNarmerMissingSectionFracture(template, NARMER_PALETTE_DISPLAY.targetHeight)
-        template.position.set(NARMER_PALETTE_DISPLAY.x, topY, NARMER_PALETTE_DISPLAY.z)
-        template.rotation.y = NARMER_PALETTE_DISPLAY.yaw
-        galleryGroup.add(template)
-        report.loadedIds.push('narmer-palette')
-      } catch (error) {
-        if (isStale()) return
-        report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
-        console.warn(`Could not parse Narmer Palette GLB at ${NARMER_PALETTE_DISPLAY.modelPath}:`, error)
-      }
-    })()
-    tasks.push(narmerPromise)
   }
 
-  await Promise.all(tasks)
+  // Load the small central artifact and smaller statues first. Two high-resolution
+  // museum models are intentionally last so they cannot monopolize startup bandwidth
+  // or cause several large GLB buffers to be parsed at the same time.
+  if (includeNarmerPalette) await loadNarmerPalette()
+
+  const loadPriority: Record<string, number> = {
+    'thutmose-iii': 0,
+    'senusret-iii': 1,
+    horemheb: 2,
+    hatshepsut: 3,
+  }
+  const orderedPlacements = [...STATUE_PLACEMENTS].sort(
+    (a, b) => (loadPriority[a.id] ?? 99) - (loadPriority[b.id] ?? 99),
+  )
+
+  for (const placement of orderedPlacements) {
+    if (isStale()) break
+    await loadStatue(placement)
+  }
+
   if (!isStale()) onReady?.()
   return report
 }
