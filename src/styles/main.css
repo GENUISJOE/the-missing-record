@@ -251,6 +251,29 @@ button {
   transform: translateX(-5px);
 }
 
+.enter-button:disabled {
+  cursor: progress;
+  opacity: 0.58;
+}
+
+.enter-button:disabled:hover {
+  background: rgba(42, 29, 19, 0.65);
+  color: var(--ochre-bright);
+}
+
+.enter-button:disabled:hover span {
+  transform: none;
+}
+
+.intro-card .gallery-load-status {
+  max-width: 50ch;
+  margin: 10px 0 0;
+  color: var(--sand-dim);
+  font-size: 12px;
+  line-height: 1.55;
+  min-height: 1.4em;
+}
+
 .intro-controls {
   margin-top: 30px;
   font-size: 12px;
