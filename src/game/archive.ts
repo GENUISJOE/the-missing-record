@@ -283,6 +283,7 @@ export class ArchiveScene {
   private readonly hallFog: THREE.Fog
   private galleryGroup?: THREE.Group
   private statueLoadToken = 0
+  private galleryModelsStarted = false
   galleryLoadReport?: LoadedGalleryReport
   readonly ready: Promise<void>
   private explorerMixer?: THREE.AnimationMixer
@@ -511,7 +512,7 @@ export class ArchiveScene {
     this.buildPedestal()
     this.buildCentralMechanism()
     if (options.initialRecordRestored) this.restoreMissingRecord(false)
-    const statueReady = this.buildStatueCourt()
+    this.buildStatueCourt()
     this.buildReliefGallery()
     this.buildArtifacts()
     this.buildFutureGateways()
@@ -529,7 +530,7 @@ export class ArchiveScene {
     this.registerEvidence()
     this.setCameraMode('first')
     const explorerReady = this.loadExplorer()
-    this.ready = Promise.all([statueReady, explorerReady]).then(() => {
+    this.ready = explorerReady.then(() => {
       this.renderer.invalidateShadows?.()
     })
     this.renderer.invalidateShadows?.()
@@ -2908,7 +2909,7 @@ export class ArchiveScene {
     }
   }
 
-  private buildStatueCourt(): Promise<void> {
+  private buildStatueCourt(): void {
     const mats = this.getGalleryMaterials()
     for (const placement of STATUE_PLACEMENTS) {
       const { group: plinth } = buildStatueDisplayPlinth(placement, mats)
@@ -2937,21 +2938,32 @@ export class ArchiveScene {
     this.galleryGroup = galleryGroup
     this.scene.add(galleryGroup)
 
+    this.addHoremhebFillLighting()
+  }
+
+  /**
+   * Starts optional high-resolution museum models after the player enters.
+   * The archive geometry and interaction points are ready before these large files download.
+   */
+  startGalleryModelLoading(): void {
+    if (this.galleryModelsStarted || !this.galleryGroup) return
+    this.galleryModelsStarted = true
+
     const loadToken = ++this.statueLoadToken
     const maxTexSize = this.renderer.maxModelTextureSize ?? 1024
     const enableShadows = this.renderer.quality !== 'low'
-    const ready = loadGalleryModels(
-      galleryGroup,
+
+    void loadGalleryModels(
+      this.galleryGroup,
       maxTexSize,
       enableShadows,
       () => loadToken !== this.statueLoadToken,
       () => this.renderer.invalidateShadows?.(),
     ).then((report) => {
       if (loadToken === this.statueLoadToken) this.galleryLoadReport = report
+    }).catch((error) => {
+      console.warn('Could not finish loading Archive gallery models:', error)
     })
-
-    this.addHoremhebFillLighting()
-    return ready
   }
 
   private addHoremhebFillLighting(): void {
