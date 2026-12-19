@@ -366,6 +366,7 @@ async function fetchValidatedGlbBuffer(url: string): Promise<ArrayBuffer | null>
             console.warn(`[Archive gallery] Invalid GLB header (${buffer.byteLength} bytes): ${url}`)
             return null
           }
+          console.info(`[Archive gallery] Downloaded GLB (${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB): ${url}`)
           return buffer
         } finally {
           clearTimeout(timeoutId)
@@ -1009,7 +1010,7 @@ export async function loadGalleryModels(
       template.rotation.y = NARMER_PALETTE_DISPLAY.yaw
       galleryGroup.add(template)
       report.loadedIds.push('narmer-palette')
-      console.info(`[Archive gallery] Loaded Narmer Palette (${(modelUrl.length)} URL)`)
+      console.info('[Archive gallery] Loaded Narmer Palette')
     } catch (error) {
       if (isStale()) return
       report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
