@@ -300,7 +300,7 @@ export type StatueInfo = {
 export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
   {
     id: 'hatshepsut',
-    modelPath: 'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
+    modelPath: 'models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
     x: -11.4,
     z: 2.2,
     yaw: -Math.PI / 2,
@@ -339,7 +339,7 @@ export const STATUE_PLACEMENTS: ReadonlyArray<StatuePlacement> = [
   },
   {
     id: 'horemheb',
-    modelPath: 'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/horemheb/horemheb-before-amun.glb',
+    modelPath: 'models/horemheb/horemheb-before-amun.glb',
     x: 10.2,
     z: -6.8,
     yaw: Math.PI / 2,

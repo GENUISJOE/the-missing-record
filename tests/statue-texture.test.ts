@@ -6,6 +6,7 @@ import {
   isValidGlbBuffer,
   loadGalleryModels,
 } from '../src/game/archive/statues'
+import { STATUE_PLACEMENTS } from '../src/game/archive/types'
 
 async function readFileBytes(fileUrl: URL): Promise<Uint8Array | null> {
   const fsModuleId: string = 'node:fs'
@@ -73,6 +74,9 @@ function stripTexturesFromGlbBytes(rawBytes: Uint8Array): ArrayBuffer {
 }
 
 describe('Gallery GLB validation, Chromebook texture limits, and fallback safety', () => {
+  it('serves every Archive gallery model from the same-origin Pages assets folder', () => {
+    expect(STATUE_PLACEMENTS.every(placement => !/^https?:\/\//i.test(placement.modelPath))).toBe(true)
+  })
   it('maps low/medium quality to 1024px max model textures and high quality to 2048px', () => {
     expect(QUALITY_PRESETS.low.maxModelTextureSize).toBe(1024)
     expect(QUALITY_PRESETS.medium.maxModelTextureSize).toBe(1024)
@@ -168,8 +172,8 @@ describe('Gallery GLB validation, Chromebook texture limits, and fallback safety
       expect(report.loadedIds).toContain('narmer-palette')
       expect(report.missingOrFailedPaths).toEqual([
         'models/thutmose-iii/thutmose_iii_statue_from_karnak_temple_egypt.glb',
-        'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/horemheb/horemheb-before-amun.glb',
-        'https://raw.githubusercontent.com/GENUISJOE/the-missing-record/5f4b776b5307bbf381f5c61958c87f739dff781f/public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
+        'models/horemheb/horemheb-before-amun.glb',
+        'models/hatshepsut/kneeling_statue_of_hatshepsut.glb',
       ])
       expect(galleryGroup.children).toHaveLength(2)
       expect(errorSpy).not.toHaveBeenCalled()
