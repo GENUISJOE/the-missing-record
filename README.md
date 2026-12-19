@@ -1,76 +1,99 @@
-# The Missing Record — Archive Hub
+# THE MISSING RECORD
 
-The Missing Record is the first playable level of a fictional ancient Egyptian historical-investigation adventure. Enter the monumental Archive Hub, recover an incomplete record, inspect three evidence clues, and build the first investigation entry while three sealed gateways reserve future chapters.
+**THE MISSING RECORD** is a browser-based 3D educational history adventure inspired by ancient Egypt. Players explore the Archive Hub and connected worlds, investigate evidence, complete activities, and learn about Egyptian society, agriculture, religion, and royal history.
 
-This project continues the existing Manus game environment. Its actual runtime technology is **Three.js + TypeScript + Vite**. It is not a Babylon.js 9.38 or React 19 implementation, and it does not claim compatibility with that separate project.
+The game is built with **Three.js, TypeScript, Vite, and Rapier**. It runs as a static browser application and does not currently require a game server, account system, or backend service.
 
-## Run and validate
+## Worlds and progression
 
-```bash
-pnpm install
-pnpm dev       # development server on the configured project port
-pnpm build     # restore managed assets, typecheck, production build and size report
-pnpm smoke     # production-preview Chromium smoke test and screenshots in shots/
-pnpm typecheck # TypeScript-only validation
-```
+- **Archive Hub** — the central investigation space connecting the worlds and storing the player's collected evidence.
+- **LAND** — explores religion, temples, the afterlife, the Judgment Hall, and the Field of Reeds.
+- **ECONOMY** — explores agriculture, irrigation, the Nile, transport, fishing, markets, and administration.
+- **KINGDOM** — explores ancient Egyptian government and social classes through representatives and activities.
+- **Anubis Finale** — the final Archive sequence connected to the completed investigation.
 
-The project has no backend, login, leaderboard, or paid runtime dependency. Local investigation progress is saved in browser `localStorage` under the Archive Hub save key.
+Some objects, records, and events are fictional investigation elements created for the game. They are not presented as newly discovered real archaeological artefacts.
 
-## Player controls
+## Controls
 
 | Input | Action |
 |---|---|
-| WASD / arrow keys | Move through the archive |
+| WASD / arrow keys | Move |
 | Mouse | Look while pointer lock is active |
-| C | Toggle first-person / third-person |
+| C | Toggle first-person / third-person camera |
 | Shift | Sprint |
 | Space | Jump |
-| E | Inspect nearby evidence |
-| Escape | Close inspection/notebook, or release pointer lock |
+| E | Interact with nearby people, objects, and activities |
+| Escape | Close an open panel or release pointer lock |
 | N | Open the investigation notebook |
-| Touch | Left virtual stick, right-side look, JUMP and INSPECT buttons |
+| Touch controls | On-screen movement, look, jump, and interaction controls |
 
-## Level loop
+The game displays contextual prompts for available interactions.
 
-The player begins at the archive entrance with a clear fictional framing. The central pedestal holds the incomplete record, followed by the displaced royal seal in the statue court and the missing cartouche clue in the hieroglyph relief gallery. Evidence opens in a close-up inspection panel and can be archived into the notebook. The HUD tracks the current objective, evidence count, camera mode, fictional field status, and minimap position.
+## Technology
 
-The far wall contains three monumental sealed gateways labelled **THE LAND**, **THE ECONOMY**, and **THE KINGDOM**. They are future-level hooks only; those levels are not implemented in this environment.
+- Three.js for 3D rendering.
+- TypeScript and Vite for the application and production build.
+- Rapier for physics support.
+- Vitest for automated tests.
+- Browser `localStorage` for local player progress.
+
+Progress is stored in the current browser on the current device. It does not automatically synchronize between devices or browsers. Clearing the browser's site data can remove locally saved progress.
+
+## Run locally
+
+Requirements:
+- Node.js 22
+- pnpm 10
+
+Install dependencies and start the development server:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Run validation and create a production build:
+
+```bash
+pnpm test
+pnpm typecheck
+pnpm build
+```
+
+The production files are generated in `dist/`.
+
+## GitHub Pages deployment
+
+The repository is configured to build the site for the project path:
+
+`/the-missing-record/`
+
+The GitHub Actions workflow at `.github/workflows/verify.yml` runs tests, typechecking, and the production build. When those steps succeed on a push to `main`, it uploads the `dist/` directory and deploys it to GitHub Pages.
+
+One-time repository setup is required:
+
+1. Open **Settings → Pages** in this repository.
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+3. Merge a verified change into `main`. The workflow will publish the site automatically.
+
+The expected project-site address is:
+
+`https://geniusjoe.github.io/the-missing-record/`
+
+This address becomes live only after GitHub Pages is enabled and a deployment succeeds. Check **Settings → Pages** for the confirmed URL and deployment status.
 
 ## Project structure
 
 | Path | Responsibility |
 |---|---|
-| `src/main.ts` | Boot, local progress load/save, game loop, keyboard routing, scene/UI integration and touch controls |
-| `src/game/archive.ts` | Archive architecture, lights, materials, logical player root, movement/collision, camera modes, evidence interaction, minimap state and optional GLB loading |
-| `src/ui/archive-ui.ts` | Intro, fictional framing, objective HUD, evidence progress, inspection modal, notebook, minimap markup and touch layer |
-| `src/styles/main.css` | Archive visual language, HUD, responsive layout, inspection/notebook panels and mobile controls |
-| `src/engine/input.ts` | Unified keyboard, pointer-lock mouse, gamepad and touch action state |
-| `src/engine/renderer.ts` | Three.js renderer, quality presets, shadows, resize and optional post-processing |
-| `scripts/smoke.mjs` | Focused Chromium smoke coverage for the playable investigation loop |
-| `assets.lock.json` | Managed asset manifest; currently only the project favicon is registered |
-| `ASSET_CATALOG.md` | Asset provenance and licence register |
-| `plan.md` / `TODO.md` | Authoritative scope, design decisions, acceptance outcomes and limitations |
+| `src/main.ts` | Application startup, save loading, input routing, audio, and world/UI integration |
+| `src/game/archive.ts` | Archive Hub scene, environment, evidence, and finale systems |
+| `src/game/worlds/` | World management and the LAND, ECONOMY, and KINGDOM gameplay systems |
+| `src/ui/archive-ui.ts` | HUD, maps, dialogue, discovery panels, notebook, and world interfaces |
+| `src/engine/` | Input, rendering, audio, and game-loop systems |
+| `public/` | Public models, audio, fonts, and other static assets |
+| `tests/` | Automated progression, world, UI, and regression tests |
+| `.github/workflows/verify.yml` | Continuous verification and GitHub Pages deployment |
 
-## Asset status
-
-The architecture, reliefs, statues, artefacts, evidence pedestal, materials and fallback explorer are authored procedural Three.js assets. The asset register documents them as project-owned and records the deferred hero-model attempts.
-
-The requested rigged humanoid explorer GLB was not submitted: it required 312 credits while 21 were available, so 291 additional credits would have been needed. No credits were charged. Third-person play therefore uses an explicitly labelled procedural explorer fallback; this package does not claim a rigged humanoid GLB, skeleton, or idle/walk/run/jump animation set was delivered.
-
-Three quality-mode environment GLBs were also deferred. Each required 286 credits while 196 were available; no credits were charged. No generated model provenance is claimed.
-
-## Validation and performance note
-
-The final revision passes `pnpm typecheck`, `pnpm build`, HTTP checks for the managed Preview root, favicon and route manifest, and the focused smoke test. The current control regression pass uses real pointer-lock mouse movement to verify mouse-up/mouse-down pitch, checks W/S/A/D plus all four arrow keys, validates idle/walk/run third-person orientation and backward travel, and switches cameras while moving. The earlier full investigation pass also covered evidence inspection/collection, notebook progress, minimap marker, localStorage persistence, mobile controls, and console/page/network errors.
-
-A 3-second headless Chromium sample at 1280×720 measured approximately 1.9 FPS-equivalent while Chromium reported SwiftShader software rendering. This is a diagnostic limitation of the validation environment, not a Chromebook benchmark. The project therefore makes no unsupported smooth-FPS claim; Chromebook-class optimization remains an explicit follow-up target.
-
-## Repository coordination
-
-The supplied GitHub repository `https://github.com/GENUISJOE/the-missing-record.git` was inspected before checkpointing and was empty with no commits or branches. The Manus project repository remains authoritative, and no external contribution was merged or overwritten. A future authenticated handoff can use the saved canonical checkpoint as its starting point.
-
-## Checkpoint
-
-The final managed checkpoint is:
-
-`830065279fdd8572aaf5dae1bbf2eab1ffecbc5f`
+For project history and implementation decisions, see `plan.md`, `TODO.md`, and the relevant source and test files.
