@@ -256,9 +256,8 @@ async function boot(): Promise<void> {
   }
 
   const enter = () => {
-    if (!scene || !ui) return
+    if (!scene || !ui || !ui.canEnterGame) return
     live = true
-    scene.startGalleryModelLoading()
     ui.enter()
     if (worlds) worlds.setInputLocked(false)
     else scene.setInputLocked(false)
@@ -633,6 +632,14 @@ async function boot(): Promise<void> {
 
   new TouchControls(document.getElementById('ui')!, input, () => live && !Boolean(ui?.isBlockingInput))
   ui.showReady()
+  void scene.startGalleryModelLoading(progress => {
+    ui?.setGalleryLoadProgress(
+      progress.completed,
+      progress.total,
+      progress.currentModel,
+      progress.missingOrFailedPaths,
+    )
+  })
 
   let idleRenderTimer = 0
   let lastBlocking = false
