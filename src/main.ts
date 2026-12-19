@@ -30,7 +30,7 @@ import {
 
 const SAVE_KEY = 'missing-record.archive-hub.progress.v1'
 const MUTE_KEY = 'missing-record.muted.v1'
-const ANUBIS_AUDIO_URL = '/audio/anubis-final-line.wav'
+const ANUBIS_AUDIO_URL = `${import.meta.env.BASE_URL}audio/anubis-final-line.wav`
 const ANUBIS_LINE = '«ما كان ينبغي لك أن تكون هنا.»'
 
 type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
