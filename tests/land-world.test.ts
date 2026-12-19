@@ -719,4 +719,94 @@ describe('LAND World architecture, educational fidelity & progression', () => {
 
     land.dispose()
   })
+
+  it('keeps LAND papyrus in player possession across reload, animates it flying to the player hand, and preserves return progression', () => {
+    const { land, controller, stateUpdates } = createLandHarness()
+    expect(answerAllJudgmentStages(land)).toBe(true)
+    for (const clue of LAND_CLUES) land.collectEvidence(clue.id)
+
+    const papyrus = land.scene.getObjectByName('LAND Missing Papyrus')
+    expect(papyrus).toBeDefined()
+    const startPos = papyrus!.position.clone()
+
+    // Position player slightly offset from the pedestal so horizontal flight toward the hand is measurable
+    controller.setPose(new THREE.Vector3(16.8, 0.26, -307.2), Math.PI * 0.25)
+    const handTarget = new THREE.Vector3(
+      controller.player.position.x + Math.sin(controller.playerYaw) * 0.45 + Math.cos(controller.playerYaw) * 0.24,
+      controller.player.position.y + 1.18,
+      controller.player.position.z + Math.cos(controller.playerYaw) * 0.45 - Math.sin(controller.playerYaw) * 0.24,
+    )
+
+    expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    expect(land.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+    expect(land.isMissionComplete()).toBe(true)
+    expect(land.getHudState().objective).toContain('عُثر على البردية المفقودة')
+    expect(land.getHudState().objective).toContain('قاعة الأرشيف')
+    expect(LAND_EVIDENCE.clue).toContain('في حوزتك')
+    expect(LAND_EVIDENCE.clue).toContain('دون تسليمها لأي شخصية')
+
+    // Mid-animation (~0.30s): papyrus moves horizontally toward the player hand instead of only rising vertically
+    for (let i = 0; i < 6; i += 1) land.step(0.05)
+    const midPos = papyrus!.position.clone()
+    const startHorizDist = Math.hypot(startPos.x - handTarget.x, startPos.z - handTarget.z)
+    const midHorizDist = Math.hypot(midPos.x - handTarget.x, midPos.z - handTarget.z)
+    expect(midHorizDist).toBeLessThan(startHorizDist)
+    expect(papyrus!.visible).toBe(true)
+    expect(papyrus!.scale.x).toBeLessThan(1)
+    expect(papyrus!.scale.x).toBeGreaterThan(0.28)
+
+    // End of animation (~0.70s total > 0.65s duration): papyrus is tucked away into player possession
+    for (let i = 0; i < 8; i += 1) land.step(0.05)
+    expect(papyrus!.visible).toBe(false)
+
+    // Simulate reload from saved snapshot
+    const snapshot = stateUpdates[stateUpdates.length - 1]
+    expect(snapshot.collected).toEqual([LAND_EVIDENCE_ID])
+    land.dispose()
+
+    const reloadedRenderer = {
+      shadowMapSize: 256,
+      maxAnisotropy: 2,
+      render: vi.fn(),
+      invalidateShadows: vi.fn(),
+    } as unknown as Renderer
+    const reloadedInput = {
+      move: { x: 0, y: 0 },
+      look: { x: 0, y: 0 },
+      held: () => false,
+      consume: () => false,
+      takeLook: () => ({ x: 0, y: 0 }),
+      unlockPointer: vi.fn(),
+    } as unknown as Input
+    const reloadedController = new ExplorerController(reloadedRenderer, reloadedInput)
+    const reloaded = new LandWorld(reloadedRenderer, reloadedController, reloadedInput, {
+      initialCollected: snapshot.collected,
+      initialClues: snapshot.clues,
+      initialJudgmentPassed: snapshot.judgmentPassed,
+      initialMissionComplete: true,
+    })
+    reloaded.attachPlayer()
+    expect(reloaded.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
+    expect(reloaded.isMissionComplete()).toBe(true)
+    expect(reloaded.scene.getObjectByName('LAND Missing Papyrus')?.visible).toBe(false)
+    reloadedController.player.position.set(18, 0.2, -305)
+    expect(reloaded.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'طريق العودة المباشر' })
+    reloadedController.player.position.set(0, 0, 17.2)
+    expect(reloaded.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+    reloaded.dispose()
+  })
+
+  it('does not trigger a handover modal for land-seal-fragment in main.ts while preserving ECONOMY scribe-confirm handover', async () => {
+    const fsModuleId: string = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      readFileSync(fileUrl: URL, encoding: 'utf8'): string
+    }
+    const mainSource = fs.readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+    expect(mainSource).not.toContain('pendingFollowupHandover')
+    expect(mainSource).not.toContain('تسليم البردية المفقودة')
+    expect(mainSource).not.toContain("record.id as string) === 'land-seal-fragment'")
+    expect(mainSource).toContain("interaction.activityId === 'scribe-confirm'")
+    expect(mainSource).toContain('اعتماد وتسليم سجل الزراعة المفقود')
+    expect(mainSource).toContain('showHandoverModal(')
+  })
 })

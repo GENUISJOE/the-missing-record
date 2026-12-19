@@ -7,17 +7,33 @@ export type EconomyProgress = { collected: string[]; activities: EconomyActivity
 const ACTIVITY_IDS: readonly EconomyActivityId[] = ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber', 'scribe-confirm']
 const PLOT_IDS = new Set(['furrow-west', 'furrow-centre', 'furrow-east'])
 const HARVEST_IDS = new Set(['crop-west', 'crop-centre', 'crop-east'])
-const BOOLEAN_STATE_KEYS = ['irrigationGatesOpen', 'irrigationCanalRepaired', 'fishingStarted', 'boatCargoLoaded', 'boatArrived', 'boatUnloaded', 'donkeyCargoLoaded', 'caravanArrived', 'donkeyUnloaded', 'grainWeighed', 'fishExchanged', 'tradeCompleted', 'stateAdminInspected', 'stateMapExamined', 'oldRecordViewed', 'stateRecordViewed', 'discrepancyIdentified', 'mechanismActivated', 'chamberOpen', 'chamberEntered', 'missingRecordCollected', 'scribeConfirmed'] as const
-const NUMBER_STATE_KEYS = ['produce', 'fishCaught', 'boatCargoProduce', 'boatCargoFish', 'boatJourneyProgress', 'donkeyCargoProduce', 'caravanJourneyProgress', 'marketGrain', 'marketFish'] as const
+const BOOLEAN_STATE_KEYS = ['irrigationGatesOpen', 'irrigationCanalRepaired', 'fishingStarted', 'boatCargoLoaded', 'boatDocked', 'boatArrived', 'boatUnloaded', 'donkeyCargoLoaded', 'caravanArrived', 'donkeyUnloaded', 'grainWeighed', 'fishExchanged', 'tradeCompleted', 'stateAdminInspected', 'stateMapExamined', 'oldRecordViewed', 'stateRecordViewed', 'discrepancyIdentified', 'mechanismActivated', 'chamberOpen', 'chamberEntered', 'missingRecordCollected', 'scribeConfirmed'] as const
+const INTEGER_STATE_KEYS = ['produce', 'fishCaught', 'boatCargoProduce', 'boatCargoFish', 'donkeyCargoProduce', 'marketGrain', 'marketFish'] as const
+const PROGRESS_STATE_KEYS = ['boatJourneyProgress', 'caravanJourneyProgress'] as const
 
 function validateState(value: unknown): Partial<EconomyActivityState> | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Record<string, unknown>
   const state: Partial<EconomyActivityState> = {}
   for (const key of BOOLEAN_STATE_KEYS) if (typeof raw[key] === 'boolean') state[key] = raw[key] as never
-  for (const key of NUMBER_STATE_KEYS) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) state[key] = (key.endsWith('Progress') ? Math.max(0, Math.min(1, raw[key] as number)) : Math.max(0, Math.floor(raw[key] as number))) as never
-  if (typeof raw.irrigationGatesOpen === 'boolean') state.irrigationGatesOpen = raw.irrigationGatesOpen
-  if (typeof raw.irrigationCanalRepaired === 'boolean') state.irrigationCanalRepaired = raw.irrigationCanalRepaired
+  for (const key of INTEGER_STATE_KEYS) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) state[key] = Math.max(0, Math.floor(raw[key] as number)) as never
+  for (const key of PROGRESS_STATE_KEYS) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) state[key] = Math.max(0, Math.min(1, raw[key] as number)) as never
+  if (typeof raw.boatSpeed === 'number' && Number.isFinite(raw.boatSpeed)) {
+    state.boatSpeed = Math.max(-1.25, Math.min(3.0, raw.boatSpeed))
+  }
+  if (typeof raw.boatHeading === 'number' && Number.isFinite(raw.boatHeading)) {
+    state.boatHeading = Math.atan2(Math.sin(raw.boatHeading), Math.cos(raw.boatHeading))
+  }
+  if (typeof raw.boatPosX === 'number' && Number.isFinite(raw.boatPosX)) {
+    state.boatPosX = Math.max(15.5, Math.min(29.8, raw.boatPosX))
+  }
+  if (typeof raw.boatPosZ === 'number' && Number.isFinite(raw.boatPosZ)) {
+    state.boatPosZ = Math.max(-33, Math.min(29, raw.boatPosZ))
+  }
+  // Never infer boatDocked from legacy boatJourneyProgress alone.
+  if (state.boatDocked === undefined && raw.boatArrived === true && raw.boatUnloaded !== true && raw.boatDocked !== true) {
+    state.boatArrived = false
+  }
   if (Array.isArray(raw.plantedPlots)) state.plantedPlots = [...new Set(raw.plantedPlots.filter((id): id is string => typeof id === 'string' && PLOT_IDS.has(id)))]
   if (Array.isArray(raw.harvestedSections)) state.harvestedSections = [...new Set(raw.harvestedSections.filter((id): id is string => typeof id === 'string' && HARVEST_IDS.has(id)))]
   if (typeof raw.produce === 'number' && Number.isFinite(raw.produce)) state.produce = Math.max(0, Math.floor(raw.produce))

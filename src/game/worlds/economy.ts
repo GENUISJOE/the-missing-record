@@ -7,32 +7,190 @@ import type { BoxCollider } from '../archive/types'
 import { ExplorerController } from './explorer-controller'
 import { ECONOMY_ACTIVITY_IDS, type EconomyActivityId } from './economy-types'
 import {
+  attachDonkeyRidingTack,
   buildAmphora,
+  buildAncientSluiceGate,
+  buildBoatFishingNet,
+  buildCanalRepairStaging,
+  buildDamagedCanalSection,
   buildDatePalm,
   buildGrainSack,
   buildNileBoat,
+  buildPierCastFishingNet,
+  buildPierDryingFishingNet,
+  buildRepairedCanalSection,
+  buildStylizedBird,
+  buildStylizedCattle,
   buildStylizedDonkey,
   buildStylizedGoat,
   buildStylizedScribe,
   buildVillageHouse,
   buildWickerBasket,
   buildWoodenBridge,
+  createAmbientDustMotes,
   createEconomyVisualResources,
   createSkyDome,
   populateWheatField,
+  stepBirdRig,
+  stepCattleRig,
   stepDonkeyRig,
   stepGoatRig,
   stepScribeRig,
+  stepSluiceGateRig,
+  updateDonkeyReins,
+  type BirdAnimRig,
+  type CattleAnimRig,
   type DonkeyAnimRig,
   type EconomyVisualResources,
   type GoatAnimRig,
   type ScribeAnimRig,
+  type SluiceGateRig,
 } from './economy-visuals'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
 
 export const ECONOMY_BOUNDS = { minX: -36, maxX: 36, minZ: -34, maxZ: 31 } as const
 export const ECONOMY_CAMERA_BOUNDS = { minX: -39, maxX: 39, minZ: -37, maxZ: 34, minY: -2.5, maxY: 18 } as const
 export const ECONOMY_SPAWN = { x: 0, y: 0, z: 14, yaw: Math.PI } as const
+
+export const BOAT_START_POS = { x: 22.8, z: 14.5 } as const
+export const BOAT_START_HEADING = Math.PI
+export const BOAT_DOCK_POS = { x: 19.3, z: -10.2 } as const
+export const BOAT_DOCK_HEADING = -Math.PI / 2
+export const BOAT_DOCK_ZONE = { minX: 18.2, maxX: 22.2, minZ: -11.4, maxZ: -9.0 } as const
+export const BOAT_UNLOAD_PIER = { x: 14.8, z: -10.2 } as const
+export const BOAT_MAX_FORWARD_SPEED = 3.0
+export const BOAT_MAX_REVERSE_SPEED = 1.25
+export const BOAT_ACCEL_FORWARD = 1.6
+export const BOAT_ACCEL_REVERSE = 1.3
+export const BOAT_BRAKE_DECEL = 2.4
+export const BOAT_WATER_DRAG = 0.85
+export const BOAT_TURN_RATE = 0.95
+export const BOAT_TURN_ACCEL = 3.2
+export const BOAT_IDLE_TURN_FACTOR = 0.65
+export const BOAT_DOCK_MAX_SPEED = 0.45
+export const BOAT_DOCK_MAX_ANGLE_RAD = 0.65
+export const BOAT_HULL_HALF_BEAM = 0.92
+export const BOAT_HULL_CHECK_OFFSET = 1.5
+const BOAT_SEAT_LOCAL = new THREE.Vector3(0.30, 0.38, -0.92)
+export const DONKEY_SEAT_LOCAL = new THREE.Vector3(0, 1.14, 0.02)
+
+export const BOAT_WATERWAY_NILE = { minX: 19.7, maxX: 28.9, minZ: -31.5, maxZ: 27.5 } as const
+export const BOAT_WATERWAY_BASIN = { minX: 17.6, maxX: 22.4, minZ: -11.3, maxZ: -9.1 } as const
+export const BOAT_PIER_OBSTACLE = { minX: 16.0, maxX: 21.7, minZ: 7.4, maxZ: 12.6 } as const
+
+export function normalizeBoatAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle))
+}
+
+export function isBoatAlignedWithDock(heading: number): boolean {
+  return Math.abs(normalizeBoatAngle(heading - BOAT_DOCK_HEADING)) <= BOAT_DOCK_MAX_ANGLE_RAD
+}
+
+export function isBoatInDockZone(x: number, z: number): boolean {
+  return x >= BOAT_DOCK_ZONE.minX && x <= BOAT_DOCK_ZONE.maxX && z >= BOAT_DOCK_ZONE.minZ && z <= BOAT_DOCK_ZONE.maxZ
+}
+
+export function computeBoatJourneyProgress(x: number, z: number): number {
+  const totalDist = Math.hypot(BOAT_START_POS.x - BOAT_DOCK_POS.x, BOAT_START_POS.z - BOAT_DOCK_POS.z)
+  const remaining = Math.hypot(x - BOAT_DOCK_POS.x, z - BOAT_DOCK_POS.z)
+  return THREE.MathUtils.clamp(1 - remaining / Math.max(0.01, totalDist), 0, 1)
+}
+
+function pointInWaterway(x: number, z: number): boolean {
+  const inNile =
+    x >= BOAT_WATERWAY_NILE.minX
+    && x <= BOAT_WATERWAY_NILE.maxX
+    && z >= BOAT_WATERWAY_NILE.minZ
+    && z <= BOAT_WATERWAY_NILE.maxZ
+  const inBasin =
+    x >= BOAT_WATERWAY_BASIN.minX
+    && x <= BOAT_WATERWAY_BASIN.maxX
+    && z >= BOAT_WATERWAY_BASIN.minZ
+    && z <= BOAT_WATERWAY_BASIN.maxZ
+  if (!inNile && !inBasin) return false
+  const hitsPier =
+    x >= BOAT_PIER_OBSTACLE.minX
+    && x <= BOAT_PIER_OBSTACLE.maxX
+    && z >= BOAT_PIER_OBSTACLE.minZ
+    && z <= BOAT_PIER_OBSTACLE.maxZ
+  return !hitsPier
+}
+
+export function clampBoatToWaterway(x: number, z: number, heading: number): { x: number; z: number; collided: boolean } {
+  let cx = x
+  let cz = z
+  let collided = false
+
+  // Clamp center into the nearest valid waterway rectangle (Nile main channel or Market Canal basin)
+  const inBasinBand = cz >= BOAT_WATERWAY_BASIN.minZ && cz <= BOAT_WATERWAY_BASIN.maxZ && cx < BOAT_WATERWAY_NILE.minX + 0.2
+  if (inBasinBand) {
+    const nx = THREE.MathUtils.clamp(cx, BOAT_WATERWAY_BASIN.minX, BOAT_WATERWAY_NILE.maxX)
+    const nz = THREE.MathUtils.clamp(cz, BOAT_WATERWAY_BASIN.minZ, BOAT_WATERWAY_BASIN.maxZ)
+    if (nx !== cx || nz !== cz) collided = true
+    cx = nx
+    cz = nz
+  } else {
+    const clampedNileX = THREE.MathUtils.clamp(cx, BOAT_WATERWAY_NILE.minX, BOAT_WATERWAY_NILE.maxX)
+    const clampedNileZ = THREE.MathUtils.clamp(cz, BOAT_WATERWAY_NILE.minZ, BOAT_WATERWAY_NILE.maxZ)
+    const clampedBasinX = THREE.MathUtils.clamp(cx, BOAT_WATERWAY_BASIN.minX, BOAT_WATERWAY_BASIN.maxX)
+    const clampedBasinZ = THREE.MathUtils.clamp(cz, BOAT_WATERWAY_BASIN.minZ, BOAT_WATERWAY_BASIN.maxZ)
+    const dNile = Math.hypot(cx - clampedNileX, cz - clampedNileZ)
+    const dBasin = Math.hypot(cx - clampedBasinX, cz - clampedBasinZ)
+    const nx = dBasin < dNile ? clampedBasinX : clampedNileX
+    const nz = dBasin < dNile ? clampedBasinZ : clampedNileZ
+    if (nx !== cx || nz !== cz) collided = true
+    cx = nx
+    cz = nz
+  }
+
+  // Keep hull clear of the fishermen's pier & cast fishing net on the west Nile bank
+  if (
+    cx > BOAT_PIER_OBSTACLE.minX
+    && cx < BOAT_PIER_OBSTACLE.maxX
+    && cz > BOAT_PIER_OBSTACLE.minZ
+    && cz < BOAT_PIER_OBSTACLE.maxZ
+  ) {
+    const pushEast = BOAT_PIER_OBSTACLE.maxX - cx
+    const pushNorth = cz - BOAT_PIER_OBSTACLE.minZ
+    const pushSouth = BOAT_PIER_OBSTACLE.maxZ - cz
+    if (pushEast <= pushNorth && pushEast <= pushSouth) cx = BOAT_PIER_OBSTACLE.maxX
+    else if (pushNorth <= pushSouth) cz = BOAT_PIER_OBSTACLE.minZ
+    else cz = BOAT_PIER_OBSTACLE.maxZ
+    collided = true
+  }
+
+  // Sample bow and stern along the actual heading so the long wooden hull stays inside navigable water
+  const fx = Math.sin(heading)
+  const fz = Math.cos(heading)
+  for (const sign of [1, -1] as const) {
+    const sx = cx + fx * BOAT_HULL_CHECK_OFFSET * sign
+    const sz = cz + fz * BOAT_HULL_CHECK_OFFSET * sign
+    if (!pointInWaterway(sx, sz)) {
+      collided = true
+      if (sx < BOAT_WATERWAY_BASIN.minX) cx += BOAT_WATERWAY_BASIN.minX - sx
+      else if (sx > BOAT_WATERWAY_NILE.maxX) cx -= sx - BOAT_WATERWAY_NILE.maxX
+      else if (sx < BOAT_WATERWAY_NILE.minX && (sz < BOAT_WATERWAY_BASIN.minZ || sz > BOAT_WATERWAY_BASIN.maxZ)) {
+        cx += BOAT_WATERWAY_NILE.minX - sx
+      }
+      if (sz < BOAT_WATERWAY_NILE.minZ) cz += BOAT_WATERWAY_NILE.minZ - sz
+      else if (sz > BOAT_WATERWAY_NILE.maxZ) cz -= sz - BOAT_WATERWAY_NILE.maxZ
+      else if (sx < BOAT_WATERWAY_NILE.minX - 0.1) {
+        if (sz < BOAT_WATERWAY_BASIN.minZ) cz += BOAT_WATERWAY_BASIN.minZ - sz
+        else if (sz > BOAT_WATERWAY_BASIN.maxZ) cz -= sz - BOAT_WATERWAY_BASIN.maxZ
+      }
+      if (
+        sx > BOAT_PIER_OBSTACLE.minX
+        && sx < BOAT_PIER_OBSTACLE.maxX
+        && sz > BOAT_PIER_OBSTACLE.minZ
+        && sz < BOAT_PIER_OBSTACLE.maxZ
+      ) {
+        cx += BOAT_PIER_OBSTACLE.maxX - sx
+      }
+    }
+  }
+
+  return { x: cx, z: cz, collided }
+}
 
 export function projectEconomyPoint(x: number, z: number): { x: number; z: number } {
   return {
@@ -53,6 +211,11 @@ export type EconomyActivityState = {
   boatCargoProduce: number
   boatCargoFish: number
   boatJourneyProgress: number
+  boatSpeed: number
+  boatHeading: number
+  boatPosX: number
+  boatPosZ: number
+  boatDocked: boolean
   boatArrived: boolean
   boatUnloaded: boolean
   donkeyCargoLoaded: boolean
@@ -88,7 +251,7 @@ export type EconomyWorldOptions = {
 
 const PLOT_IDS = ['furrow-west', 'furrow-centre', 'furrow-east'] as const
 const HARVEST_IDS = ['crop-west', 'crop-centre', 'crop-east'] as const
-const DEFAULT_STATE: EconomyActivityState = { irrigationGatesOpen: false, irrigationCanalRepaired: false, plantedPlots: [], harvestedSections: [], produce: 0, fishingStarted: false, fishCaught: 0, boatCargoLoaded: false, boatCargoProduce: 0, boatCargoFish: 0, boatJourneyProgress: 0, boatArrived: false, boatUnloaded: false, donkeyCargoLoaded: false, donkeyCargoProduce: 0, caravanJourneyProgress: 0, caravanArrived: false, donkeyUnloaded: false, marketGrain: 0, marketFish: 0, grainWeighed: false, fishExchanged: false, tradeCompleted: false, stateAdminInspected: false, stateMapExamined: false, oldRecordViewed: false, stateRecordViewed: false, discrepancyIdentified: false, mechanismActivated: false, chamberOpen: false, chamberEntered: false, missingRecordCollected: false, scribeConfirmed: false }
+const DEFAULT_STATE: EconomyActivityState = { irrigationGatesOpen: false, irrigationCanalRepaired: false, plantedPlots: [], harvestedSections: [], produce: 0, fishingStarted: false, fishCaught: 0, boatCargoLoaded: false, boatCargoProduce: 0, boatCargoFish: 0, boatJourneyProgress: 0, boatSpeed: 0, boatHeading: BOAT_START_HEADING, boatPosX: BOAT_START_POS.x, boatPosZ: BOAT_START_POS.z, boatDocked: false, boatArrived: false, boatUnloaded: false, donkeyCargoLoaded: false, donkeyCargoProduce: 0, caravanJourneyProgress: 0, caravanArrived: false, donkeyUnloaded: false, marketGrain: 0, marketFish: 0, grainWeighed: false, fishExchanged: false, tradeCompleted: false, stateAdminInspected: false, stateMapExamined: false, oldRecordViewed: false, stateRecordViewed: false, discrepancyIdentified: false, mechanismActivated: false, chamberOpen: false, chamberEntered: false, missingRecordCollected: false, scribeConfirmed: false }
 
 const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Vector3; prerequisite?: EconomyActivityId }> = {
   'scribe-briefing': { label: 'استمع إلى تكليف الكاتب داخل مخزن الحبوب', position: new THREE.Vector3(12, 0, 8) },
@@ -96,7 +259,7 @@ const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Ve
   sowing: { label: 'ازرع الأخاديد المحددة في الحقل', position: new THREE.Vector3(-10, 0, -3), prerequisite: 'irrigation' },
   harvest: { label: 'احصد أقسام الحقل الناضج', position: new THREE.Vector3(10, 0, -4), prerequisite: 'sowing' },
   fishing: { label: 'اسحب شبكة الصيد إلى القارب', position: new THREE.Vector3(19, 0, 10), prerequisite: 'harvest' },
-  'boat-transport': { label: 'حمّل البضائع وأبحر بها إلى المرسى', position: new THREE.Vector3(16, 0, 15), prerequisite: 'fishing' },
+  'boat-transport': { label: 'حمّل البضائع وأبحر يدويًا عبر قناة السوق حتى ترسو أمام الرصيف', position: new THREE.Vector3(19.0, 0, 14.5), prerequisite: 'fishing' },
   'donkey-transport': { label: 'حمّل الحمير وانضم إلى القافلة', position: new THREE.Vector3(4, 0, 4), prerequisite: 'boat-transport' },
   'market-trade': { label: 'قِس الحبوب وبادل السمك في السوق', position: new THREE.Vector3(4, 0, -13), prerequisite: 'donkey-transport' },
   'state-role': { label: 'استمع إلى شرح المشرف عند خريطة الزراعة', position: new THREE.Vector3(-20, 0, -16), prerequisite: 'market-trade' },
@@ -147,18 +310,33 @@ export class EconomyWorld implements PlayableWorld {
   private readonly harvestSections = new Map<string, THREE.Object3D>()
   private readonly plantedPlotPositions = new Map<string, THREE.Vector3>()
   private readonly harvestPositions = new Map<string, THREE.Vector3>()
-  private gateControl!: THREE.Object3D
+  private sluiceRig!: SluiceGateRig
+  private sluiceOpenAnim = 0
+  private repairFlowAnim = 0
+  private sluiceInitialized = false
+  private feederFlowMesh!: THREE.Mesh
+  private midFlowMesh!: THREE.Mesh
+  private breachPuddle!: THREE.Mesh
+  private flowStreaks: Array<{ mesh: THREE.Mesh; axis: 'x' | 'z'; start: number; span: number; dir: number; speed: number; phase: number; gateReq: 'routed' | 'repaired' | 'always' }> = []
   private damagedCanal!: THREE.Object3D
   private routedWater!: THREE.Object3D
   private repairedCanal!: THREE.Object3D
   private repairedFlowWater!: THREE.Object3D
   private fishingNet!: THREE.Object3D
+  private dryingFishingNet!: THREE.Object3D
+  private fishingNetSwayImpulse = 0
   private fishBasket!: THREE.Object3D
   private boat!: THREE.Group
   private boatHull!: THREE.Group
   private boatCargo!: THREE.Object3D
   private boatNet!: THREE.Object3D
-  private boatWake!: THREE.Mesh
+  private boatWake!: THREE.Group
+  private boatWakeMaterials: THREE.MeshBasicMaterial[] = []
+  private boatCollider!: BoxCollider
+  private boatAngularVelocity = 0
+  private boatColliding = false
+  private boatSaveTimer = 0
+  private readonly tempWorldPlayerPos = new THREE.Vector3()
   private donkeys!: THREE.Group
   private donkeyCargo!: THREE.Object3D
   private marketScale!: THREE.Group
@@ -185,6 +363,27 @@ export class EconomyWorld implements PlayableWorld {
     phase: number
     walkPhase: number
   }> = []
+  private readonly cattleEntries: Array<{
+    group: THREE.Group
+    cx: number
+    cz: number
+    rx: number
+    rz: number
+    phase: number
+    walkPhase: number
+  }> = []
+  private readonly birdEntries: Array<{
+    group: THREE.Group
+    cx: number
+    cz: number
+    rx: number
+    rz: number
+    alt: number
+    speed: number
+    phase: number
+  }> = []
+  private readonly palmCrowns: Array<{ obj: THREE.Object3D; phase: number }> = []
+  private readonly reedClumps: Array<{ obj: THREE.Object3D; phase: number }> = []
   private granaryHatchCollider!: BoxCollider
   private readonly chamberActiveColliders: BoxCollider[] = []
   private state: EconomyActivityState
@@ -200,6 +399,13 @@ export class EconomyWorld implements PlayableWorld {
   private disposed = false
   private returnCompletion?: () => void
   private mountedTransport: 'boat' | 'donkeys' | null = null
+  private donkeyTurnRate = 0
+  private donkeyGaitPhase = 0
+  private donkeySpeedRatio = 0
+  private readonly tempLeftHandLocal = new THREE.Vector3()
+  private readonly tempRightHandLocal = new THREE.Vector3()
+  private readonly tempDonkeyWorldPos = new THREE.Vector3()
+  private readonly tempDonkeyInv = new THREE.Matrix4()
 
   constructor(renderer: Renderer, controller: ExplorerController, input: Input, options: EconomyWorldOptions = {}) {
     this.renderer = renderer
@@ -228,6 +434,7 @@ export class EconomyWorld implements PlayableWorld {
       marketGrain: Math.max(0, Math.floor(options.initialState?.marketGrain ?? 0)),
       marketFish: Math.max(0, Math.floor(options.initialState?.marketFish ?? 0)),
     }
+    this.normalizeInitialBoatState(options.initialState)
     if (!options.initialState?.marketGrain && !options.initialState?.marketFish && !this.state.tradeCompleted) {
       if (this.state.boatUnloaded) {
         this.state.marketGrain += 1
@@ -247,14 +454,14 @@ export class EconomyWorld implements PlayableWorld {
       pmrem.dispose()
     }
 
-    this.scene.background = new THREE.Color('#dfbe8d')
-    this.scene.fog = new THREE.FogExp2('#e4c898', 0.0085)
+    this.scene.background = new THREE.Color('#e6cfa0')
+    this.scene.fog = new THREE.FogExp2('#e6cfa0', 0.0072)
     this.skyDome = createSkyDome(this.visualRes)
     this.scene.add(this.skyDome)
 
-    this.scene.add(new THREE.HemisphereLight('#cfe7ff', '#8f643e', 1.1))
-    const sun = new THREE.DirectionalLight('#fff2cf', 2.45)
-    sun.position.set(-28, 44, 18)
+    this.scene.add(new THREE.HemisphereLight('#c8e4ff', '#8e623c', 1.15))
+    const sun = new THREE.DirectionalLight('#fff1cb', 2.55)
+    sun.position.set(-30, 38, 20)
     sun.castShadow = true
     sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize)
     sun.shadow.camera.near = 2
@@ -277,6 +484,7 @@ export class EconomyWorld implements PlayableWorld {
     this.buildVillage()
     this.buildMarketAndHarbour()
     this.buildStateAdministration()
+    this.buildAmbientWildlifeAndAtmosphere()
     this.buildEvidenceMarkers()
     const gateway = this.buildReturnGateway()
     this.leftDoorPivot = gateway.left
@@ -397,21 +605,125 @@ export class EconomyWorld implements PlayableWorld {
     return true
   }
 
+  private normalizeInitialBoatState(initial?: Partial<EconomyActivityState>): void {
+    const rawSpeed = initial?.boatSpeed
+    this.state.boatSpeed = typeof rawSpeed === 'number' && Number.isFinite(rawSpeed)
+      ? THREE.MathUtils.clamp(rawSpeed, -BOAT_MAX_REVERSE_SPEED, BOAT_MAX_FORWARD_SPEED)
+      : 0
+
+    const rawHeading = initial?.boatHeading
+    let heading = typeof rawHeading === 'number' && Number.isFinite(rawHeading)
+      ? normalizeBoatAngle(rawHeading)
+      : BOAT_START_HEADING
+
+    const hasExplicitPos =
+      typeof initial?.boatPosX === 'number'
+      && Number.isFinite(initial.boatPosX)
+      && typeof initial?.boatPosZ === 'number'
+      && Number.isFinite(initial.boatPosZ)
+
+    if (this.state.boatUnloaded) {
+      this.state.boatDocked = true
+      this.state.boatArrived = true
+      this.state.boatSpeed = 0
+      this.state.boatPosX = BOAT_DOCK_POS.x
+      this.state.boatPosZ = BOAT_DOCK_POS.z
+      this.state.boatHeading = BOAT_DOCK_HEADING
+      this.state.boatJourneyProgress = 1
+      return
+    }
+
+    if (initial?.boatDocked === true) {
+      const dockCandidateX = hasExplicitPos ? initial!.boatPosX! : BOAT_DOCK_POS.x
+      const dockCandidateZ = hasExplicitPos ? initial!.boatPosZ! : BOAT_DOCK_POS.z
+      const dockHeading = typeof rawHeading === 'number' && Number.isFinite(rawHeading)
+        ? normalizeBoatAngle(rawHeading)
+        : BOAT_DOCK_HEADING
+      const clamped = clampBoatToWaterway(dockCandidateX, dockCandidateZ, dockHeading)
+      if (isBoatInDockZone(clamped.x, clamped.z) && isBoatAlignedWithDock(dockHeading) && !clamped.collided) {
+        this.state.boatPosX = clamped.x
+        this.state.boatPosZ = clamped.z
+        this.state.boatHeading = dockHeading
+      } else {
+        this.state.boatPosX = BOAT_DOCK_POS.x
+        this.state.boatPosZ = BOAT_DOCK_POS.z
+        this.state.boatHeading = BOAT_DOCK_HEADING
+      }
+      this.state.boatDocked = true
+      this.state.boatArrived = true
+      this.state.boatSpeed = 0
+      this.state.boatJourneyProgress = computeBoatJourneyProgress(this.state.boatPosX, this.state.boatPosZ)
+      return
+    }
+
+    // Legacy boatJourneyProgress must NEVER be treated as proof that the boat docked.
+    this.state.boatDocked = false
+    this.state.boatArrived = false
+
+    let px: number = BOAT_START_POS.x
+    let pz: number = BOAT_START_POS.z
+    if (hasExplicitPos) {
+      px = initial!.boatPosX!
+      pz = initial!.boatPosZ!
+    } else if (typeof initial?.boatJourneyProgress === 'number' && Number.isFinite(initial.boatJourneyProgress) && initial.boatJourneyProgress > 0) {
+      // Restore interrupted legacy journeys to a navigable spot on the Nile approach (capped shy of dock).
+      const t = THREE.MathUtils.clamp(initial.boatJourneyProgress, 0, 0.85)
+      px = 23.4
+      pz = THREE.MathUtils.lerp(BOAT_START_POS.z, -8.5, t)
+      heading = BOAT_START_HEADING
+      this.state.boatSpeed = 0
+    }
+    const safe = clampBoatToWaterway(px, pz, heading)
+    this.state.boatPosX = safe.x
+    this.state.boatPosZ = safe.z
+    this.state.boatHeading = heading
+    this.state.boatJourneyProgress = computeBoatJourneyProgress(safe.x, safe.z)
+  }
+
+  private getPlayerWorldPos(): THREE.Vector3 {
+    return this.controller.player.getWorldPosition(this.tempWorldPlayerPos)
+  }
+
+  private isBoatReadyToDock(): boolean {
+    return (
+      !this.state.boatUnloaded
+      && !this.collidingWithBankOrStructure()
+      && isBoatInDockZone(this.state.boatPosX, this.state.boatPosZ)
+      && isBoatAlignedWithDock(this.state.boatHeading)
+      && Math.abs(this.state.boatSpeed) <= BOAT_DOCK_MAX_SPEED
+    )
+  }
+
+  private collidingWithBankOrStructure(): boolean {
+    return this.boatColliding
+  }
+
+  private syncBoatCollider(): void {
+    if (!this.boatCollider) return
+    this.boatCollider.active = this.mountedTransport !== 'boat'
+    this.boatCollider.x = this.state.boatPosX
+    this.boatCollider.z = this.state.boatPosZ
+    this.boatCollider.cos = Math.cos(this.state.boatHeading)
+    this.boatCollider.sin = Math.sin(this.state.boatHeading)
+  }
+
   step(dt: number): void {
     if (this.disposed) return
-    this.elapsed += dt
+    const safeDt = Math.max(0, dt)
+    this.elapsed += safeDt
     this.visualRes.waterUniforms.uTime.value = this.elapsed
-    this.stepMountedTransport(dt)
-    const boatJustFinished = this.stepBoatJourney(dt)
-    const caravanJustFinished = this.stepCaravanJourney(dt)
-    this.controller.step(dt, this.getCollisionContext())
-    if (!this.mountedTransport && !boatJustFinished && this.state.boatCargoLoaded && !this.state.boatArrived && this.state.boatJourneyProgress > 0) {
-      this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
-    }
+    this.visualRes.skyUniforms.uTime.value = this.elapsed
+    this.visualRes.dustUniforms.uTime.value = this.elapsed
+    this.stepMountedTransport(safeDt)
+    this.stepBoatControls(safeDt)
+    this.visualRes.waterUniforms.uBoatPos.value.set(this.state.boatPosX, this.state.boatPosZ)
+    this.visualRes.waterUniforms.uBoatSpeed.value = Math.min(1, Math.abs(this.state.boatSpeed) / BOAT_MAX_FORWARD_SPEED)
+    const caravanJustFinished = this.stepCaravanJourney(safeDt)
+    this.controller.step(safeDt, this.getCollisionContext())
     if (!this.mountedTransport && !caravanJustFinished && this.state.donkeyCargoLoaded && !this.state.caravanArrived && this.state.caravanJourneyProgress > 0) {
       this.controller.player.position.set(this.donkeys.position.x + 1.4, 0, this.donkeys.position.z)
     }
-    const pos = this.controller.player.position
+    const pos = this.getPlayerWorldPos()
     if (
       this.state.chamberOpen
       && !this.state.chamberEntered
@@ -425,21 +737,67 @@ export class EconomyWorld implements PlayableWorld {
       this.applyVisualState()
       this.emitProgress()
     }
-    this.skyDome.position.set(this.controller.player.position.x, 0, this.controller.player.position.z)
-    this.boatHull.position.y = Math.sin(this.elapsed * 1.8) * 0.04
-    this.boatHull.rotation.z = Math.sin(this.elapsed * 1.2) * 0.015
+    this.skyDome.position.copy(this.camera.position)
+    const speedRatio = Math.min(1, Math.abs(this.state.boatSpeed) / BOAT_MAX_FORWARD_SPEED)
+    const heave = Math.sin(this.elapsed * 1.65) * 0.032 + Math.sin(this.elapsed * 0.8) * 0.012
+    const waveRoll = Math.sin(this.elapsed * 1.15) * 0.014
+    const wavePitch = Math.sin(this.elapsed * 1.35 + 0.7) * 0.009
+    const motionPitch = (this.state.boatSpeed / BOAT_MAX_FORWARD_SPEED) * 0.022
+    const motionRoll = THREE.MathUtils.clamp(-this.boatAngularVelocity * 0.055, -0.06, 0.06)
+    this.boatHull.position.y = -0.04 + heave
+    this.boatHull.rotation.x = wavePitch + motionPitch
+    this.boatHull.rotation.z = waveRoll + motionRoll
+    this.syncBoatCollider()
 
-    const donkeysWalking = this.state.donkeyCargoLoaded && !this.state.caravanArrived && this.state.caravanJourneyProgress > 0
-    stepDonkeyRig(this.donkeyLeft.userData.rig as DonkeyAnimRig | undefined, this.elapsed, 0, donkeysWalking)
-    stepDonkeyRig(this.donkeyRight.userData.rig as DonkeyAnimRig | undefined, this.elapsed, 1.4, donkeysWalking)
-    const donkeyAlert = THREE.MathUtils.clamp(1 - Math.hypot(this.controller.player.position.x - this.donkeys.position.x, this.controller.player.position.z - this.donkeys.position.z) / 6, 0, 1)
+    const ridingDonkey = this.mountedTransport === 'donkeys'
+    const manualDonkeyMove = ridingDonkey && Math.hypot(this.input.move.x, this.input.move.y) >= 0.02
+    const donkeySprinting = manualDonkeyMove && this.input.held('sprint')
+    const donkeysWalking = manualDonkeyMove || (this.state.donkeyCargoLoaded && !this.state.caravanArrived && this.state.caravanJourneyProgress > 0)
+    const donkeySpeedScale = donkeySprinting ? 1.4 : 1.0
+    const leftDonkeyRig = this.donkeyLeft.userData.rig as DonkeyAnimRig | undefined
+    const leftDonkeyBob = stepDonkeyRig(leftDonkeyRig, this.elapsed, 0, donkeysWalking, donkeySpeedScale)
+    stepDonkeyRig(this.donkeyRight.userData.rig as DonkeyAnimRig | undefined, this.elapsed, 1.4, donkeysWalking, donkeySpeedScale)
+
+    this.donkeySpeedRatio = THREE.MathUtils.damp(this.donkeySpeedRatio, donkeysWalking ? (donkeySprinting ? 1 : 0.72) : 0, 8, dt)
+    if (donkeysWalking) {
+      this.donkeyGaitPhase += dt * (5.6 * donkeySpeedScale)
+    }
+    if (!manualDonkeyMove) {
+      this.donkeyTurnRate = THREE.MathUtils.damp(this.donkeyTurnRate, 0, 8, dt)
+    }
+    if (ridingDonkey) {
+      this.controller.setRidingAnimationState({
+        walking: donkeysWalking,
+        sprinting: donkeySprinting,
+        speedRatio: this.donkeySpeedRatio,
+        turnRate: this.donkeyTurnRate,
+        gaitPhase: this.donkeyGaitPhase,
+        donkeyBob: leftDonkeyBob,
+      })
+      const hands = this.controller.playerVisual.userData.riderHands as
+        | { leftHand?: THREE.Object3D; rightHand?: THREE.Object3D }
+        | undefined
+      if (hands?.leftHand && hands?.rightHand) {
+        this.donkeyLeft.updateMatrixWorld(true)
+        this.tempDonkeyInv.copy(this.donkeyLeft.matrixWorld).invert()
+        hands.leftHand.getWorldPosition(this.tempLeftHandLocal).applyMatrix4(this.tempDonkeyInv)
+        hands.rightHand.getWorldPosition(this.tempRightHandLocal).applyMatrix4(this.tempDonkeyInv)
+        updateDonkeyReins(leftDonkeyRig, true, this.tempLeftHandLocal, this.tempRightHandLocal)
+      } else {
+        updateDonkeyReins(leftDonkeyRig, true)
+      }
+    } else {
+      updateDonkeyReins(leftDonkeyRig, false)
+    }
+
+    const donkeyAlert = THREE.MathUtils.clamp(1 - Math.hypot(pos.x - this.donkeys.position.x, pos.z - this.donkeys.position.z) / 6, 0, 1)
     if (!this.mountedTransport && donkeyAlert > 0) {
       for (const donkey of [this.donkeyLeft, this.donkeyRight]) {
         const rig = donkey.userData.rig as DonkeyAnimRig | undefined
         if (rig) {
-          const world = donkey.getWorldPosition(new THREE.Vector3())
-          const dx = this.controller.player.getWorldPosition(new THREE.Vector3()).x - world.x
-          const dz = this.controller.player.getWorldPosition(new THREE.Vector3()).z - world.z
+          const world = donkey.getWorldPosition(this.tempDonkeyWorldPos)
+          const dx = pos.x - world.x
+          const dz = pos.z - world.z
           rig.headPivot.rotation.x = -0.06 * donkeyAlert + Math.sin(this.elapsed * 2.4) * 0.025
           rig.headPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, -dz), -0.55, 0.55) * donkeyAlert
           rig.ears[0].rotation.z += 0.12 * donkeyAlert
@@ -449,23 +807,48 @@ export class EconomyWorld implements PlayableWorld {
         }
       }
     }
+    if (this.fishingNetSwayImpulse > 0.001) {
+      this.fishingNetSwayImpulse *= Math.exp(-safeDt * 1.45)
+    } else {
+      this.fishingNetSwayImpulse = 0
+    }
+    const netKick = Math.sin(this.elapsed * 5.2) * this.fishingNetSwayImpulse
+    if (this.dryingFishingNet) {
+      this.dryingFishingNet.rotation.z = Math.sin(this.elapsed * 1.15) * 0.024 + netKick * 0.065
+      this.dryingFishingNet.rotation.x = Math.cos(this.elapsed * 0.85) * 0.006
+    }
+    if (this.fishingNet && this.fishingNet.visible) {
+      this.fishingNet.position.y = 0.15 + Math.sin(this.elapsed * 1.55) * 0.012 + netKick * 0.028
+      this.fishingNet.rotation.z = Math.sin(this.elapsed * 1.25) * 0.008 + netKick * 0.022
+    }
     if (this.boatNet) {
-      this.boatNet.rotation.z = Math.sin(this.elapsed * 1.7) * 0.035
-      this.boatNet.position.y = 0.18 + Math.sin(this.elapsed * 1.4) * 0.025
+      // Pivot cleanly on the starboard gunwale rail so rope lashings remain seated on the wood
+      this.boatNet.rotation.x = Math.sin(this.elapsed * 1.55) * 0.042
+      this.boatNet.rotation.z = Math.sin(this.elapsed * 1.15) * 0.012
+      this.boatNet.position.y = 0.57 + Math.sin(this.elapsed * 1.4) * 0.004
     }
     if (this.boatWake) {
-      const moving = this.state.boatCargoLoaded && !this.state.boatArrived && this.state.boatJourneyProgress > 0
-      this.boatWake.visible = moving
-      this.boatWake.scale.set(1 + Math.sin(this.elapsed * 3) * 0.08, 1, 1 + Math.cos(this.elapsed * 2.7) * 0.05)
-      ;(this.boatWake.material as THREE.MeshBasicMaterial).opacity = moving ? 0.24 : 0
+      const wakeStrength = THREE.MathUtils.clamp((Math.abs(this.state.boatSpeed) - 0.06) / (BOAT_MAX_FORWARD_SPEED * 0.85), 0, 1)
+      this.boatWake.visible = wakeStrength > 0.02
+      const stretch = 0.45 + wakeStrength * 0.95 + Math.sin(this.elapsed * 3.4) * 0.04 * wakeStrength
+      const spread = 0.55 + wakeStrength * 0.65 + Math.cos(this.elapsed * 2.9) * 0.03 * wakeStrength
+      const reverseFlip = this.state.boatSpeed < -0.1 ? -1 : 1
+      this.boatWake.scale.set(spread, 1, stretch * reverseFlip)
+      this.boatWake.position.set(0, 0.075, reverseFlip > 0 ? -2.35 : 2.35)
+      const wakeOpacity = wakeStrength > 0.02 ? (0.06 + wakeStrength * 0.28) : 0
+      for (let i = 0; i < this.boatWakeMaterials.length; i += 1) {
+        this.boatWakeMaterials[i].opacity = i === 2 ? wakeOpacity * 0.65 : wakeOpacity
+      }
     }
+    void speedRatio
 
-    const p = this.controller.player.position
+    const p = pos
     for (const entry of this.goatEntries) {
-      const cycle = (this.elapsed * 0.36 + entry.phase) % (Math.PI * 2)
-      const walkWeight = THREE.MathUtils.clamp(Math.sin(cycle) * 1.4, 0, 1)
-      const grazingWeight = THREE.MathUtils.clamp(-Math.sin(cycle) * 1.4, 0, 1)
-      entry.walkPhase += dt * 0.48 * walkWeight
+      const cycle = (this.elapsed * 0.34 + entry.phase) % (Math.PI * 2)
+      // Three organic states: walk -> pause/look around -> graze
+      const walkWeight = THREE.MathUtils.clamp((Math.sin(cycle) - 0.22) * 1.85, 0, 1)
+      const grazingWeight = THREE.MathUtils.clamp((-Math.sin(cycle) - 0.22) * 1.85, 0, 1)
+      entry.walkPhase += safeDt * 0.48 * walkWeight
       const gx = entry.cx + Math.cos(entry.walkPhase) * entry.rx
       const gz = entry.cz + Math.sin(entry.walkPhase * 1.25) * entry.rz
       entry.group.position.set(gx, 0, gz)
@@ -475,7 +858,7 @@ export class EconomyWorld implements PlayableWorld {
         // Goat local head faces -Z, so facing velocity (vx, vz) uses atan2(-vx, -vz)
         const targetYaw = Math.atan2(-vx, -vz)
         const delta = Math.atan2(Math.sin(targetYaw - entry.group.rotation.y), Math.cos(targetYaw - entry.group.rotation.y))
-        entry.group.rotation.y += delta * Math.min(1, dt * 3.5)
+        entry.group.rotation.y += delta * Math.min(1, safeDt * 3.5)
       }
       stepGoatRig(entry.group.userData.rig as GoatAnimRig | undefined, this.elapsed, entry.phase, grazingWeight, walkWeight)
       const goatPlayerDistance = Math.hypot(p.x - gx, p.z - gz)
@@ -487,6 +870,109 @@ export class EconomyWorld implements PlayableWorld {
         goatRig.ears[0].rotation.z += 0.18 * goatAlert
         goatRig.ears[1].rotation.z -= 0.18 * goatAlert
         goatRig.tailPivot.rotation.z += Math.sin(this.elapsed * 4.2) * 0.12 * goatAlert
+      }
+    }
+
+    // Asynchronous cattle grazing, slow pasture wandering, and calm look-around pauses
+    for (const entry of this.cattleEntries) {
+      const cycle = (this.elapsed * 0.21 + entry.phase) % (Math.PI * 2)
+      const walkWeight = THREE.MathUtils.clamp((Math.sin(cycle) - 0.38) * 2.1, 0, 1)
+      const grazingWeight = THREE.MathUtils.clamp((-Math.sin(cycle) - 0.1) * 1.6, 0, 1)
+      entry.walkPhase += safeDt * 0.26 * walkWeight
+      const cx = entry.cx + Math.cos(entry.walkPhase) * entry.rx
+      const cz = entry.cz + Math.sin(entry.walkPhase * 0.9) * entry.rz
+      entry.group.position.set(cx, 0, cz)
+      if (walkWeight > 0.08) {
+        const vx = -Math.sin(entry.walkPhase) * entry.rx
+        const vz = Math.cos(entry.walkPhase * 0.9) * entry.rz * 0.9
+        const targetYaw = Math.atan2(-vx, -vz)
+        const delta = Math.atan2(Math.sin(targetYaw - entry.group.rotation.y), Math.cos(targetYaw - entry.group.rotation.y))
+        entry.group.rotation.y += delta * Math.min(1, safeDt * 1.8)
+      }
+      stepCattleRig(entry.group.userData.rig as CattleAnimRig | undefined, this.elapsed, entry.phase, grazingWeight, walkWeight)
+    }
+
+    // Gentle soaring Nile egrets / ibises circling above the river and fields
+    for (const bird of this.birdEntries) {
+      const a = this.elapsed * bird.speed + bird.phase
+      const bx = bird.cx + Math.cos(a) * bird.rx
+      const bz = bird.cz + Math.sin(a) * bird.rz
+      const by = bird.alt + Math.sin(a * 2.1 + bird.phase) * 0.55
+      const vx = -Math.sin(a) * bird.rx
+      const vz = Math.cos(a) * bird.rz
+      bird.group.position.set(bx, by, bz)
+      bird.group.rotation.y = Math.atan2(-vx, -vz)
+      bird.group.rotation.z = THREE.MathUtils.clamp(Math.sin(a) * 0.09, -0.14, 0.14)
+      stepBirdRig(bird.group.userData.rig as BirdAnimRig | undefined, this.elapsed, bird.phase)
+    }
+
+    // Subtle desert breeze swaying palm crowns and riverbank reeds
+    for (let i = 0; i < this.palmCrowns.length; i += 1) {
+      const crown = this.palmCrowns[i]
+      crown.obj.rotation.z = Math.sin(this.elapsed * 0.85 + crown.phase) * 0.042
+      crown.obj.rotation.x = Math.cos(this.elapsed * 0.65 + crown.phase * 1.3) * 0.032
+    }
+    for (let i = 0; i < this.reedClumps.length; i += 1) {
+      const clump = this.reedClumps[i]
+      clump.obj.rotation.z = Math.sin(this.elapsed * 1.35 + clump.phase) * 0.06
+      clump.obj.rotation.x = Math.cos(this.elapsed * 1.05 + clump.phase * 0.8) * 0.035
+    }
+
+    // Smoothly animate Ancient Egyptian sluice gate lifting, windlass wheel rotation, and water surges
+    const gateTarget = this.state.irrigationGatesOpen ? 1 : 0
+    if (Math.abs(this.sluiceOpenAnim - gateTarget) > 0.001) {
+      const stepAmt = Math.min(Math.abs(gateTarget - this.sluiceOpenAnim), safeDt * 1.15)
+      this.sluiceOpenAnim += Math.sign(gateTarget - this.sluiceOpenAnim) * stepAmt
+    } else {
+      this.sluiceOpenAnim = gateTarget
+    }
+    const repairTarget = this.state.irrigationGatesOpen && this.state.irrigationCanalRepaired ? 1 : 0
+    if (Math.abs(this.repairFlowAnim - repairTarget) > 0.001) {
+      const stepAmt = Math.min(Math.abs(repairTarget - this.repairFlowAnim), safeDt * 1.05)
+      this.repairFlowAnim += Math.sign(repairTarget - this.repairFlowAnim) * stepAmt
+    } else {
+      this.repairFlowAnim = repairTarget
+    }
+    if (this.sluiceRig) {
+      stepSluiceGateRig(this.sluiceRig, this.sluiceOpenAnim, this.elapsed)
+    }
+    if (this.feederFlowMesh && this.midFlowMesh) {
+      const feederT = THREE.MathUtils.clamp((this.sluiceOpenAnim - 0.08) / 0.48, 0, 1)
+      const midT = THREE.MathUtils.clamp((this.sluiceOpenAnim - 0.56) / 0.44, 0, 1)
+      const feederLen = Math.max(0.05, feederT * 3.11)
+      this.feederFlowMesh.visible = feederT > 0.02
+      this.feederFlowMesh.scale.y = feederLen / 3.11
+      this.feederFlowMesh.position.z = 5.80 - feederLen * 0.5
+      const midLen = Math.max(0.05, midT * 4.96)
+      this.midFlowMesh.visible = midT > 0.02
+      this.midFlowMesh.scale.x = midLen / 4.96
+      this.midFlowMesh.position.x = -18.66 + midLen * 0.5
+    }
+    if (this.repairedFlowWater) {
+      const repT = this.repairFlowAnim
+      const repLen = Math.max(0.05, repT * 3.40)
+      this.repairedFlowWater.scale.x = repLen / 3.40
+      this.repairedFlowWater.position.x = -13.70 + repLen * 0.5
+    }
+    if (this.breachPuddle) {
+      this.breachPuddle.visible = this.state.irrigationGatesOpen && !this.state.irrigationCanalRepaired && this.sluiceOpenAnim > 0.55
+    }
+    for (let i = 0; i < this.flowStreaks.length; i += 1) {
+      const s = this.flowStreaks[i]
+      const active =
+        s.gateReq === 'always'
+          ? true
+          : s.gateReq === 'routed'
+            ? s.axis === 'z'
+              ? this.sluiceOpenAnim > 0.50
+              : this.sluiceOpenAnim > 0.85
+            : this.repairFlowAnim > 0.55
+      s.mesh.visible = active
+      if (active) {
+        const u = (this.elapsed * s.speed + s.phase) % 1
+        const offset = s.start + u * s.span * s.dir
+        if (s.axis === 'z') s.mesh.position.z = offset
+        else s.mesh.position.x = offset
       }
     }
 
@@ -510,6 +996,15 @@ export class EconomyWorld implements PlayableWorld {
     for (const [id, marker] of this.stationMarkers) {
       marker.visible = !this.activities.has(id) && this.isStationAvailable(id)
       marker.rotation.y = this.elapsed * 0.65
+      if (id === 'irrigation') {
+        if (!this.state.irrigationGatesOpen) {
+          marker.position.x = -16.15
+          marker.position.z = 6.0
+        } else {
+          marker.position.x = -12.0
+          marker.position.z = 3.98
+        }
+      }
       const baseY = id === 'hidden-chamber' && this.state.chamberOpen ? -2.92 : 0.06
       marker.position.y = baseY + Math.sin(this.elapsed * 2.2) * 0.04
     }
@@ -534,16 +1029,19 @@ export class EconomyWorld implements PlayableWorld {
     }
   }
   render(): void {
+    this.skyDome.position.copy(this.camera.position)
     this.renderer.render(this.scene, this.camera)
   }
 
   getHudState(): WorldHudState {
-    const p = this.controller.player.position
+    const p = this.getPlayerWorldPos()
     const next = ECONOMY_ACTIVITY_IDS.find(id => !this.activities.has(id))
     const nearbyActivity =
-      next && this.isStationAvailable(next) && this.isNearActivity(next)
+      this.mountedTransport === 'boat' && next === 'boat-transport'
         ? { id: next, label: this.activityLabel(next), completed: false as const }
-        : undefined
+        : next && this.isStationAvailable(next) && this.isNearActivity(next)
+          ? { id: next, label: this.activityLabel(next), completed: false as const }
+          : undefined
     const finished = this.isWorldComplete()
     const playerMap = projectEconomyPoint(p.x, p.z)
     const boatMap = projectEconomyPoint(this.boat.position.x, this.boat.position.z)
@@ -568,7 +1066,7 @@ export class EconomyWorld implements PlayableWorld {
             : p.z < -10
               ? 'السوق ومبنى الإدارة'
               : 'القرية ومخزن الحبوب',
-      nearbyEvidence: this.getNearbyEvidence(),
+      nearbyEvidence: this.mountedTransport ? undefined : this.getNearbyEvidence(),
       nearbyActivity,
       nearbyGateway: this.isNearReturn()
         ? (finished ? 'العودة إلى الأرشيف' : 'بوابة العودة مغلقة حتى اكتمال المهام والقرائن')
@@ -586,7 +1084,7 @@ export class EconomyWorld implements PlayableWorld {
         total: ECONOMY_ACTIVITY_IDS.length,
         evidencePins,
         dynamicMarkers: [
-          { id: 'economy-boat', x: boatMap.x, z: boatMap.z, active: this.state.boatCargoLoaded || this.state.boatArrived },
+          { id: 'economy-boat', x: boatMap.x, z: boatMap.z, active: this.state.boatCargoLoaded || this.state.boatDocked || Math.abs(this.state.boatSpeed) > 0.05 },
           { id: 'economy-donkeys', x: donkeyMap.x, z: donkeyMap.z, active: this.state.donkeyCargoLoaded || this.state.caravanArrived },
         ],
         nextTarget: this.getNextMapTarget(next, finished),
@@ -629,9 +1127,9 @@ export class EconomyWorld implements PlayableWorld {
     }
     if (next === 'fishing') return { ...project(19, 10), label: 'مصيد النيل', kind: 'station' }
     if (next === 'boat-transport') {
-      if (!this.state.boatCargoLoaded) return { ...project(18, 15), label: 'تحميل القارب', kind: 'station' }
-      if (!this.state.boatArrived) return { ...project(this.boat.position.x, this.boat.position.z), label: 'رحلة القارب', kind: 'station' }
-      return { ...project(14.5, -10.2), label: 'تفريغ المرفأ الشرقي', kind: 'station' }
+      if (!this.state.boatCargoLoaded) return { ...project(19.0, 14.5), label: 'تحميل القارب', kind: 'station' }
+      if (!this.state.boatDocked) return { ...project(BOAT_DOCK_POS.x, BOAT_DOCK_POS.z), label: 'مرسى قناة السوق', kind: 'station' }
+      return { ...project(BOAT_UNLOAD_PIER.x, BOAT_UNLOAD_PIER.z), label: 'تفريغ المرفأ الشرقي', kind: 'station' }
     }
     if (next === 'donkey-transport') {
       if (!this.state.donkeyCargoLoaded) return { ...project(4, 4), label: 'تحميل قافلة الحمير', kind: 'station' }
@@ -656,7 +1154,11 @@ export class EconomyWorld implements PlayableWorld {
   consumeInteraction(): WorldInteraction | undefined {
     if (this.mountedTransport) {
       if (this.input.consume('interact') || this.input.consume('dash')) {
-        this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
+        if (this.mountedTransport === 'boat') {
+          this.dismountBoatSafely()
+        } else {
+          this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
+        }
       }
       return undefined
     }
@@ -761,7 +1263,7 @@ export class EconomyWorld implements PlayableWorld {
   }
 
   private emitProgress(): void {
-    const p = this.controller.player.position
+    const p = this.getPlayerWorldPos()
     this.onProgress?.({
       collected: [...this.collected],
       activities: [...this.activities],
@@ -769,13 +1271,23 @@ export class EconomyWorld implements PlayableWorld {
       playerPose: { x: p.x, y: p.y, z: p.z, yaw: this.controller.playerYaw },
     })
   }
+  private isNearBoat(): boolean {
+    const p = this.controller.player.position
+    const nearActualBoat = Math.hypot(p.x - this.state.boatPosX, p.z - this.state.boatPosZ) < 5.2
+    const nearStartBerth = Math.hypot(p.x - 19.0, p.z - 14.5) < 3.6 && Math.hypot(this.state.boatPosX - BOAT_START_POS.x, this.state.boatPosZ - BOAT_START_POS.z) < 6.5
+    return nearActualBoat || nearStartBerth
+  }
+  private isNearUnloadDock(): boolean {
+    const p = this.controller.player.position
+    return Math.hypot(p.x - BOAT_UNLOAD_PIER.x, p.z - BOAT_UNLOAD_PIER.z) < 4.5 || Math.hypot(p.x - 4, p.z + 12) < 4.5
+  }
   private isNearActivity(id: EconomyActivityId): boolean {
     const p = this.controller.player.position
     if (id === 'record-comparison') return Math.hypot(p.x + 20, p.z + 23) < 6
     if (id === 'hidden-chamber') return Math.hypot(p.x - 8, p.z - 8) < 6 || Math.hypot(p.x - 8, p.z - 4.5) < 6
     if (id === 'irrigation') return Math.hypot(p.x + 18, p.z - 6) < 4.5 || Math.hypot(p.x + 12, p.z - 2) < 4.5
     if (id === 'fishing') return this.isNearFishing()
-    if (id === 'boat-transport') return Math.hypot(p.x - 18, p.z - 15) < 4.5 || Math.hypot(p.x - 14.5, p.z + 10.2) < 4.8 || Math.hypot(p.x - 4, p.z + 12) < 4.5
+    if (id === 'boat-transport') return this.isNearBoat() || this.isNearUnloadDock()
     if (id === 'donkey-transport') return Math.hypot(p.x - 4, p.z - 4) < 4.5 || Math.hypot(p.x - 4, p.z + 12) < 4.5
     return Math.hypot(p.x - stationInfo[id].position.x, p.z - stationInfo[id].position.z) < 4.5
   }
@@ -812,8 +1324,17 @@ export class EconomyWorld implements PlayableWorld {
             : 'تأكيد العثور على سجل الزراعة المفقود'
     if (id === 'scribe-confirm') return 'سلّم سجل الزراعة إلى الكاتب'
     if (id === 'boat-transport') {
-      if (!this.state.boatCargoLoaded) return 'حمّل الحبوب والسمك على القارب'
-      if (!this.state.boatArrived) return 'أبحر بالقارب إلى مرسى السوق'
+      if (!this.state.boatCargoLoaded && !this.state.boatUnloaded) return 'حمّل الحبوب والسمك على القارب'
+      if (this.mountedTransport === 'boat') {
+        if (this.state.boatDocked) return 'تم رسوّ القارب أمام الرصيف — اضغط E للنزول'
+        if (isBoatInDockZone(this.state.boatPosX, this.state.boatPosZ)) {
+          if (!isBoatAlignedWithDock(this.state.boatHeading)) return 'عدّل توجيه القارب نحو الرصيف الغربي'
+          if (Math.abs(this.state.boatSpeed) > BOAT_DOCK_MAX_SPEED) return 'خفّف سرعة القارب لإتمام الرسوّ'
+          return 'ابتعد عن جدار القناة لإتمام الرسوّ'
+        }
+        return 'أبحر بـ W/S/A/D شمالًا ثم غربًا إلى مرسى قناة السوق (E للنزول)'
+      }
+      if (!this.state.boatDocked && !this.state.boatUnloaded) return 'اركب القارب وأبحر به إلى مرسى قناة السوق'
       if (!this.state.boatUnloaded) return 'أفرغ حمولة القارب في السوق'
     }
     if (id === 'donkey-transport') {
@@ -864,6 +1385,7 @@ export class EconomyWorld implements PlayableWorld {
   }
   private handleFishingInteraction(): void {
     if (!this.isNearFishing()) return
+    this.fishingNetSwayImpulse = 1
     if (!this.state.fishingStarted) {
       this.state.fishingStarted = true
       this.fishingNet.visible = true
@@ -876,15 +1398,14 @@ export class EconomyWorld implements PlayableWorld {
     this.emitProgress()
   }
   private handleBoatInteraction(): void {
-    const p = this.controller.player.position
-    const nearBoat = Math.hypot(p.x - 18, p.z - 15) < 4.5
-    const nearUnloadDock = Math.hypot(p.x - 14.5, p.z + 10.2) < 4.8 || Math.hypot(p.x - 4, p.z + 12) < 4.5
+    const nearBoat = this.isNearBoat()
+    const nearUnloadDock = this.isNearUnloadDock()
     if (
-      !this.state.boatUnloaded &&
-      !this.state.boatCargoLoaded &&
-      nearBoat &&
-      this.state.produce > 0 &&
-      this.state.fishCaught > 0
+      !this.state.boatUnloaded
+      && !this.state.boatCargoLoaded
+      && nearBoat
+      && this.state.produce > 0
+      && this.state.fishCaught > 0
     ) {
       this.state.boatCargoLoaded = true
       this.state.boatCargoProduce = Math.min(1, this.state.produce)
@@ -896,21 +1417,24 @@ export class EconomyWorld implements PlayableWorld {
       this.emitProgress()
       return
     }
-    if (this.state.boatCargoLoaded && !this.state.boatArrived && nearBoat) {
-      this.mountTransport('boat', new THREE.Vector3(0, 0.72, 0))
-      this.state.boatJourneyProgress = Math.max(this.state.boatJourneyProgress, 0.01)
-      this.emitProgress()
-      return
-    }
-    if (this.state.boatArrived && !this.state.boatUnloaded && nearUnloadDock) {
+    if (this.state.boatDocked && !this.state.boatUnloaded && nearUnloadDock) {
       this.state.boatUnloaded = true
       this.state.boatCargoLoaded = false
+      this.state.boatArrived = true
+      this.state.boatSpeed = 0
       this.state.marketGrain += this.state.boatCargoProduce
       this.state.marketFish += this.state.boatCargoFish
       this.state.boatCargoProduce = 0
       this.state.boatCargoFish = 0
       this.boatCargo.visible = false
       this.applyVisualState()
+      this.emitProgress()
+      return
+    }
+    if (this.state.boatCargoLoaded && !this.state.boatUnloaded && nearBoat) {
+      this.mountTransport('boat', BOAT_SEAT_LOCAL)
+      this.controller.setYaw(this.state.boatHeading)
+      this.controller.player.rotation.y = 0
       this.emitProgress()
     }
   }
@@ -927,7 +1451,7 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     if (this.state.donkeyCargoLoaded && !this.state.caravanArrived && nearDonkeys) {
-      this.mountTransport('donkeys', new THREE.Vector3(0, 1.3, 0.04))
+      this.mountTransport('donkeys', DONKEY_SEAT_LOCAL)
       this.state.caravanJourneyProgress = Math.max(this.state.caravanJourneyProgress, 0.01)
       this.emitProgress()
       return
@@ -1019,28 +1543,95 @@ export class EconomyWorld implements PlayableWorld {
       this.emitProgress()
     }
   }
-  private stepBoatJourney(dt: number): boolean {
-    if (!this.state.boatCargoLoaded || this.state.boatArrived || this.state.boatJourneyProgress <= 0) return false
-    this.state.boatJourneyProgress = Math.min(1, this.state.boatJourneyProgress + dt * 0.22)
-    const t = this.state.boatJourneyProgress
-    // Route stays strictly on the Nile river and eastern harbor basin quay, well east of the donkey road.
-    const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [16.8, -10.2]]
-    const scaled = t * (route.length - 1)
-    const segment = Math.min(route.length - 2, Math.floor(scaled))
-    const localT = Math.min(1, scaled - segment)
-    const [x0, z0] = route[segment]
-    const [x1, z1] = route[segment + 1]
-    this.boat.position.set(THREE.MathUtils.lerp(x0, x1, localT), 0, THREE.MathUtils.lerp(z0, z1, localT))
-    this.boat.rotation.y = Math.atan2(x1 - x0, z1 - z0)
-    if (this.mountedTransport !== 'boat') this.controller.player.position.set(this.boat.position.x, 0, this.boat.position.z + 1.2)
-    if (t >= 1) {
-      this.state.boatArrived = true
-      this.dismountTransport(new THREE.Vector3(14.5, 0, -10.2), Math.PI * 0.5)
-      this.emitProgress()
-      return true
+  private stepBoatControls(dt: number): void {
+    const safeDt = Math.max(0, Math.min(dt, 0.1))
+    const prevDocked = this.state.boatDocked
+    let stateChanged = false
+
+    if (this.mountedTransport === 'boat' && !this.inputLocked) {
+      const throttle = THREE.MathUtils.clamp(this.input.move.y, -1, 1)
+      const steer = THREE.MathUtils.clamp(this.input.move.x, -1, 1)
+
+      if (throttle > 0.02) {
+        const accel = this.state.boatSpeed < 0 ? BOAT_BRAKE_DECEL : BOAT_ACCEL_FORWARD
+        this.state.boatSpeed = Math.min(BOAT_MAX_FORWARD_SPEED, this.state.boatSpeed + accel * throttle * safeDt)
+      } else if (throttle < -0.02) {
+        const decel = this.state.boatSpeed > 0 ? BOAT_BRAKE_DECEL : BOAT_ACCEL_REVERSE
+        this.state.boatSpeed = Math.max(-BOAT_MAX_REVERSE_SPEED, this.state.boatSpeed + decel * throttle * safeDt)
+      } else {
+        const drag = Math.exp(-BOAT_WATER_DRAG * safeDt)
+        this.state.boatSpeed *= drag
+        if (Math.abs(this.state.boatSpeed) < 0.015) this.state.boatSpeed = 0
+      }
+
+      const speedFactor = Math.min(1, Math.abs(this.state.boatSpeed) / (BOAT_MAX_FORWARD_SPEED * 0.5))
+      const turnAuthority = THREE.MathUtils.lerp(BOAT_IDLE_TURN_FACTOR, 1, speedFactor)
+      const targetAngularVel = -steer * BOAT_TURN_RATE * turnAuthority
+      const turnLerp = 1 - Math.exp(-BOAT_TURN_ACCEL * safeDt)
+      this.boatAngularVelocity += (targetAngularVel - this.boatAngularVelocity) * turnLerp
+      if (Math.abs(this.boatAngularVelocity) < 0.002 && Math.abs(steer) < 0.02) this.boatAngularVelocity = 0
+      const prevHeading = this.state.boatHeading
+      this.state.boatHeading = normalizeBoatAngle(this.state.boatHeading + this.boatAngularVelocity * safeDt)
+      const headingDelta = normalizeBoatAngle(this.state.boatHeading - prevHeading)
+      if (Math.abs(headingDelta) > 1e-6) {
+        this.controller.rotateViewYaw(headingDelta)
+      }
+    } else {
+      // Unmounted or locked: natural water drag slows boat smoothly until parked
+      this.boatAngularVelocity *= Math.exp(-5 * safeDt)
+      if (Math.abs(this.boatAngularVelocity) < 0.002) this.boatAngularVelocity = 0
+      if (Math.abs(this.state.boatSpeed) > 0) {
+        this.state.boatSpeed *= Math.exp(-BOAT_WATER_DRAG * 1.6 * safeDt)
+        if (Math.abs(this.state.boatSpeed) < 0.015) this.state.boatSpeed = 0
+      }
     }
-    this.emitProgress()
-    return false
+
+    const nx = this.state.boatPosX + Math.sin(this.state.boatHeading) * this.state.boatSpeed * safeDt
+    const nz = this.state.boatPosZ + Math.cos(this.state.boatHeading) * this.state.boatSpeed * safeDt
+    const clamped = clampBoatToWaterway(nx, nz, this.state.boatHeading)
+    this.boatColliding = clamped.collided
+    if (clamped.collided) {
+      // Lose momentum when scraping riverbanks, canal walls, or pier
+      this.state.boatSpeed *= Math.abs(this.state.boatSpeed) > 0.5 ? 0.25 : 0
+    }
+    if (clamped.x !== this.state.boatPosX || clamped.z !== this.state.boatPosZ) {
+      stateChanged = true
+    }
+    this.state.boatPosX = clamped.x
+    this.state.boatPosZ = clamped.z
+    this.boat.position.set(this.state.boatPosX, 0, this.state.boatPosZ)
+    this.boat.rotation.y = this.state.boatHeading
+    this.state.boatJourneyProgress = computeBoatJourneyProgress(this.state.boatPosX, this.state.boatPosZ)
+
+    if (!this.state.boatUnloaded) {
+      const canDock = this.isBoatReadyToDock()
+      if (canDock) {
+        this.state.boatDocked = true
+        this.state.boatArrived = true
+      } else if (
+        this.state.boatDocked
+        && (!isBoatInDockZone(this.state.boatPosX, this.state.boatPosZ)
+          || !isBoatAlignedWithDock(this.state.boatHeading)
+          || Math.abs(this.state.boatSpeed) > BOAT_DOCK_MAX_SPEED)
+      ) {
+        this.state.boatDocked = false
+        this.state.boatArrived = false
+      }
+    }
+
+    if (this.state.boatDocked !== prevDocked) {
+      stateChanged = true
+      this.emitProgress()
+      this.boatSaveTimer = 0
+      return
+    }
+    if (stateChanged || Math.abs(this.state.boatSpeed) > 0.02 || Math.abs(this.boatAngularVelocity) > 0.01) {
+      this.boatSaveTimer += safeDt
+      if (this.boatSaveTimer >= 0.4) {
+        this.boatSaveTimer = 0
+        this.emitProgress()
+      }
+    }
   }
   private stepCaravanJourney(dt: number): boolean {
     if (!this.state.donkeyCargoLoaded || this.state.caravanArrived || this.state.caravanJourneyProgress <= 0) return false
@@ -1061,39 +1652,116 @@ export class EconomyWorld implements PlayableWorld {
   private stepMountedTransport(dt: number): void {
     if (this.mountedTransport !== 'donkeys') return
     const move = this.input.move
-    if (Math.hypot(move.x, move.y) < 0.02) return
+    if (Math.hypot(move.x, move.y) < 0.02) {
+      this.donkeyTurnRate = THREE.MathUtils.damp(this.donkeyTurnRate, 0, 8, dt)
+      return
+    }
     const speed = this.input.held('sprint') ? 5.2 : 2.8
     this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + move.x * speed * dt, -28, 17.8)
     this.donkeys.position.z = THREE.MathUtils.clamp(this.donkeys.position.z + move.y * speed * dt, -27, 20)
     resolveCircleBoxCollisions(this.donkeys.position, 0.92, this.colliders, ECONOMY_BOUNDS, 0)
-    this.donkeys.rotation.y = Math.atan2(move.x, move.y)
+    // Donkey nose points locally along -Z, so align -Z with (move.x, move.y)
+    const targetHeading = Math.atan2(-move.x, -move.y)
+    const delta = Math.atan2(Math.sin(targetHeading - this.donkeys.rotation.y), Math.cos(targetHeading - this.donkeys.rotation.y))
+    const step = delta * (1 - Math.exp(-8.5 * dt))
+    this.donkeys.rotation.y += step
+    this.donkeyTurnRate = dt > 0.0001 ? THREE.MathUtils.clamp(step / dt, -3.5, 3.5) : 0
+  }
+
+  private findSafeBoatDismountPose(): { position: THREE.Vector3; yaw: number } {
+    const candidates: Array<{ x: number; z: number; yaw: number }> = []
+    if (this.state.boatDocked || isBoatInDockZone(this.state.boatPosX, this.state.boatPosZ)) {
+      candidates.push(
+        { x: BOAT_UNLOAD_PIER.x, z: BOAT_UNLOAD_PIER.z, yaw: Math.PI * 0.5 },
+        { x: 13.8, z: -10.2, yaw: Math.PI * 0.5 },
+        { x: 14.8, z: -11.2, yaw: Math.PI * 0.5 },
+      )
+    }
+    if (Math.abs(this.state.boatPosZ - 10) < 4.5) {
+      candidates.push({ x: 16.3, z: 10.0, yaw: Math.PI * 0.5 })
+    }
+    if (Math.abs(this.state.boatPosZ - 14.5) < 5.5) {
+      candidates.push(
+        { x: 18.0, z: 14.5, yaw: Math.PI * 0.5 },
+        { x: 16.8, z: 14.5, yaw: Math.PI * 0.5 },
+      )
+    }
+    candidates.push(
+      { x: 16.6, z: THREE.MathUtils.clamp(this.state.boatPosZ, -20, 22), yaw: Math.PI * 0.5 },
+      { x: 15.2, z: THREE.MathUtils.clamp(this.state.boatPosZ, -20, 22), yaw: Math.PI * 0.5 },
+      { x: 18.0, z: 14.5, yaw: Math.PI * 0.5 },
+    )
+    for (const c of candidates) {
+      const testPos = new THREE.Vector3(c.x, 0, c.z)
+      resolveCircleBoxCollisions(testPos, 0.34, this.colliders, ECONOMY_BOUNDS, 0)
+      if (testPos.x <= 18.6 && Math.hypot(testPos.x - c.x, testPos.z - c.z) < 0.75) {
+        return { position: testPos, yaw: c.yaw }
+      }
+    }
+    return { position: new THREE.Vector3(14.8, 0, -10.2), yaw: Math.PI * 0.5 }
+  }
+
+  private dismountBoatSafely(): void {
+    const safe = this.findSafeBoatDismountPose()
+    this.dismountTransport(safe.position, safe.yaw)
+    this.syncBoatCollider()
+    this.emitProgress()
   }
 
   private mountTransport(kind: 'boat' | 'donkeys', localSeat: THREE.Vector3): void {
     if (this.mountedTransport === kind) return
-    if (this.mountedTransport) this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
-    const carrier = kind === 'boat' ? this.boatHull : this.donkeyLeft
+    if (this.mountedTransport) {
+      if (this.mountedTransport === 'boat') this.dismountBoatSafely()
+      else this.dismountTransport(this.controller.player.getWorldPosition(new THREE.Vector3()), this.controller.playerYaw)
+    }
+    const carrier = kind === 'boat' ? this.boat : this.donkeyLeft
     carrier.attach(this.controller.player)
     this.controller.player.position.copy(localSeat)
-    this.controller.player.rotation.y = kind === 'boat' ? 0 : Math.PI
+    // Both boat bow and donkey nose align with explorer's local -Z forward axis
+    this.controller.player.rotation.y = 0
     this.mountedTransport = kind
-    this.controller.setMountedMode(true)
+    this.donkeyTurnRate = 0
+    this.controller.setMountedMode(true, kind)
+    if (kind === 'donkeys') {
+      this.donkeyLeft.rotation.y = 0
+      this.donkeyGaitPhase = this.elapsed * 5.6
+      this.controller.setYaw(this.donkeys.rotation.y + Math.PI)
+      this.controller.player.rotation.y = 0
+    }
+    if (kind === 'boat') this.syncBoatCollider()
   }
 
   private dismountTransport(position: THREE.Vector3, yaw: number): void {
     if (!this.mountedTransport) return
+    const wasDonkey = this.mountedTransport === 'donkeys'
     this.scene.attach(this.controller.player)
     this.controller.setMountedMode(false)
     this.controller.setPose(position, yaw)
     this.mountedTransport = null
+    this.donkeyTurnRate = 0
+    if (wasDonkey) {
+      updateDonkeyReins(this.donkeyLeft.userData.rig as DonkeyAnimRig | undefined, false)
+    }
+    this.syncBoatCollider()
   }
 
   private applyVisualState(): void {
-    this.gateControl.rotation.y = this.state.irrigationGatesOpen ? -0.35 : 0
+    // Stone sluice frame stays stationary; moving wooden gate/wheel/ropes animate smoothly in step(dt)
+    const gateTarget = this.state.irrigationGatesOpen ? 1 : 0
+    const repairTarget = this.state.irrigationGatesOpen && this.state.irrigationCanalRepaired ? 1 : 0
+    if (!this.sluiceInitialized) {
+      this.sluiceOpenAnim = gateTarget
+      this.repairFlowAnim = repairTarget
+      this.sluiceInitialized = true
+      if (this.sluiceRig) stepSluiceGateRig(this.sluiceRig, this.sluiceOpenAnim, this.elapsed)
+    }
     this.routedWater.visible = this.state.irrigationGatesOpen
     this.damagedCanal.visible = !this.state.irrigationCanalRepaired
     this.repairedCanal.visible = this.state.irrigationCanalRepaired
     this.repairedFlowWater.visible = this.state.irrigationGatesOpen && this.state.irrigationCanalRepaired
+    if (this.breachPuddle) {
+      this.breachPuddle.visible = this.state.irrigationGatesOpen && !this.state.irrigationCanalRepaired && this.sluiceOpenAnim > 0.55
+    }
     for (const [id, group] of this.plantedPlots) group.visible = this.state.plantedPlots.includes(id)
     for (const [id, group] of this.harvestSections)
       group.visible = this.activities.has('sowing') && !this.state.harvestedSections.includes(id)
@@ -1120,20 +1788,9 @@ export class EconomyWorld implements PlayableWorld {
     if (chamberMarker) {
       chamberMarker.position.set(8, this.state.chamberOpen ? -2.92 : 0.06, this.state.chamberOpen ? 8 : 4.5)
     }
-    if (this.state.boatArrived) {
-      this.boat.position.set(16.8, 0, -10.2)
-      this.boat.rotation.y = -Math.PI * 0.5
-    } else if (this.state.boatCargoLoaded && this.state.boatJourneyProgress > 0) {
-      const t = this.state.boatJourneyProgress
-      const route: Array<[number, number]> = [[19.2, 13.0], [24.0, 7.5], [24.0, -7.5], [20.5, -9.2], [16.8, -10.2]]
-      const scaled = t * (route.length - 1)
-      const segment = Math.min(route.length - 2, Math.floor(scaled))
-      const localT = Math.min(1, scaled - segment)
-      const [x0, z0] = route[segment]
-      const [x1, z1] = route[segment + 1]
-      this.boat.position.set(THREE.MathUtils.lerp(x0, x1, localT), 0, THREE.MathUtils.lerp(z0, z1, localT))
-      this.boat.rotation.y = Math.atan2(x1 - x0, z1 - z0)
-    }
+    this.boat.position.set(this.state.boatPosX, 0, this.state.boatPosZ)
+    this.boat.rotation.y = this.state.boatHeading
+    this.syncBoatCollider()
     if (this.state.caravanArrived) this.donkeys.position.set(4, 0, -12)
     else if (this.state.donkeyCargoLoaded && this.state.caravanJourneyProgress > 0) {
       const t = this.state.caravanJourneyProgress
@@ -1287,7 +1944,7 @@ export class EconomyWorld implements PlayableWorld {
     const avenue = this.box(5.2, 0.06, 46, 0, 0.015, 4, mats.sandPath)
     const adminPlazaRoad = this.box(22, 0.06, 4.4, -10.5, 0.015, -16, mats.sandPath)
     const caravanLane = this.box(2.6, 0.05, 19, 4, 0.012, -4, mats.sandPath)
-    const villageCrossRoad = this.box(20, 0.05, 3.2, 8.5, 0.014, 8, mats.sandPath)
+    const villageCrossRoad = this.box(19.5, 0.05, 3.2, 8.25, 0.014, 8, mats.sandPath)
     const harborPath = this.box(8, 0.05, 3.4, 15, 0.014, 12.5, mats.sandPath)
     const quayRoad = this.box(10.5, 0.05, 3.2, 9.8, 0.014, -10.2, mats.sandPath)
     terrain.add(avenue, adminPlazaRoad, caravanLane, villageCrossRoad, harborPath, quayRoad)
@@ -1317,26 +1974,34 @@ export class EconomyWorld implements PlayableWorld {
     waterGroup.add(nilePlane)
     banksGroup.add(riverBed)
 
-    // Eastern Nile harbor unloading basin (x = 15.8..21.4, z = -12.4..-8.0) keeping market & donkey road completely clear
-    const basinBed = this.box(6.2, 0.12, 4.4, 18.6, -0.18, -10.2, mats.soilMoist)
-    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 4.2, 8, 8), mats.waterNile)
+    // Market canal & eastern Nile harbor unloading basin (x = 15.5..22.2, z = -12.3..-8.1) connected seamlessly into the Nile
+    const basinBed = this.box(7.0, 0.12, 4.4, 18.9, -0.18, -10.2, mats.soilMoist)
+    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 4.2, 10, 8), mats.waterNile)
     basinWater.rotation.x = -Math.PI / 2
-    basinWater.position.set(18.6, 0.055, -10.2)
+    basinWater.position.set(18.9, 0.055, -10.2)
     waterGroup.add(basinWater)
     banksGroup.add(
       basinBed,
-      this.box(0.42, 0.24, 4.6, 15.7, 0.08, -10.2, mats.limestone),
-      this.box(5.6, 0.24, 0.36, 18.5, 0.08, -12.4, mats.limestone),
-      // Wooden harbor unloading pier at (14.8, -10.2) beside the harbor basin
-      this.box(2.4, 0.14, 2.8, 14.8, 0.07, -10.2, mats.wood),
+      this.box(0.42, 0.24, 4.6, 15.65, 0.08, -10.2, mats.limestone),
+      this.box(5.8, 0.24, 0.36, 18.5, 0.08, -12.4, mats.limestone),
+      this.box(3.2, 0.22, 0.32, 17.2, 0.08, -8.1, mats.limestone),
+      // Wooden harbor unloading pier at (14.8, -10.2) beside the market canal dock slip
+      this.box(2.4, 0.14, 3.2, 14.7, 0.07, -10.2, mats.wood),
+      // Timber mooring bollards framing the dock slip & canal entrance posts for clear visual navigation
+      this.cyl(0.11, 0.13, 0.72, 8, 15.45, 0.36, -11.35, mats.woodDark),
+      this.cyl(0.11, 0.13, 0.72, 8, 15.45, 0.36, -9.05, mats.woodDark),
+      this.cyl(0.14, 0.16, 1.35, 8, 18.7, 0.68, -12.35, mats.woodDark),
+      this.cyl(0.14, 0.16, 1.35, 8, 18.7, 0.68, -8.05, mats.woodDark),
+      this.cyl(0.17, 0.17, 0.22, 8, 18.7, 1.4, -12.35, mats.gold),
+      this.cyl(0.17, 0.17, 0.22, 8, 18.7, 1.4, -8.05, mats.gold),
     )
-    this.collider(18.6, -10.2, 2.8, 2.25, 0, -0.5, 2.5)
+    this.collider(18.6, -10.2, 2.8, 2.25, 0, -0.5, 1.4)
 
-    // Mud & stone riverbank terrace edging along x = 18.6
+    // Mud & stone riverbank terrace edging along x = 18.5 (closing the bare gap beside the scribe pavilion and framing the fishing pier cleanly)
     for (const seg of [
       [-68, -14.5],
-      [-7.5, 5],
-      [12.5, 68],
+      [-7.5, 8.1],
+      [11.9, 68],
     ] as const) {
       const len = seg[1] - seg[0]
       const cz = (seg[0] + seg[1]) * 0.5
@@ -1373,37 +2038,96 @@ export class EconomyWorld implements PlayableWorld {
         clump.add(stem, plume)
       }
       banksGroup.add(clump)
+      this.reedClumps.push({ obj: clump, phase: i * 0.9 })
     }
 
-    // Three stone-lined E-W irrigation canals (z = -8, z = 2, z = 11.2) + sluice feeder arm (x = -18, z = 2..7.2)
+    // Three stone-lined E-W irrigation canals (z = -8, z = 2, z = 11.2)
+    // Middle canal (z = 2) carves a REAL 3.4m breach at x = -13.7..-10.3 and opens south at x = -18 for the feeder arm
     for (const z of [-8, 2, 11.2]) {
       const length = 41
       const cx = -2.2
-      banksGroup.add(
-        this.box(length, 0.08, 1.5, cx, -0.06, z, mats.soilMoist),
-        this.box(length, 0.2, 0.24, cx, 0.08, z - 0.85, mats.limestone),
-        this.box(length, 0.2, 0.24, cx, 0.08, z + 0.85, mats.limestone),
-      )
-      // Animated canal water ribbon (skip dry segment x = -18..-11 on middle canal until gate & repair)
       if (z === 2) {
-        const eastWater = new THREE.Mesh(new THREE.PlaneGeometry(29, 1.35, 16, 4), mats.waterCanal)
+        // West intact canal bed & north/south walls (-22.7 .. -13.7) with south junction notch at x = -18
+        banksGroup.add(
+          this.box(9.0, 0.08, 1.5, -18.2, -0.06, 2, mats.soilMoist),
+          this.box(9.0, 0.2, 0.24, -18.2, 0.08, 2 - 0.85, mats.limestone),
+          this.box(4.05, 0.2, 0.24, -20.675, 0.08, 2 + 0.85, mats.limestone),
+          this.box(3.65, 0.2, 0.24, -15.525, 0.08, 2 + 0.85, mats.limestone),
+          // East intact canal bed & walls (-10.3 .. 18.3)
+          this.box(28.6, 0.08, 1.5, 4.0, -0.06, 2, mats.soilMoist),
+          this.box(28.6, 0.2, 0.24, 4.0, 0.08, 2 - 0.85, mats.limestone),
+          this.box(28.6, 0.2, 0.24, 4.0, 0.08, 2 + 0.85, mats.limestone),
+        )
+        const eastWater = new THREE.Mesh(new THREE.PlaneGeometry(28.6, 1.38, 16, 4), mats.waterCanal)
         eastWater.rotation.x = -Math.PI / 2
-        eastWater.position.set(3.8, 0.05, 2)
+        eastWater.position.set(4.0, 0.05, 2)
         waterGroup.add(eastWater)
+      } else if (z === 11.2) {
+        // South canal notched at x = -18 on its north wall so it feeds water straight into the sluice intake channel
+        banksGroup.add(
+          this.box(length, 0.08, 1.5, cx, -0.06, z, mats.soilMoist),
+          this.box(length, 0.2, 0.24, cx, 0.08, z + 0.85, mats.limestone),
+          this.box(4.05, 0.2, 0.24, -20.675, 0.08, z - 0.85, mats.limestone),
+          this.box(35.65, 0.2, 0.24, 0.475, 0.08, z - 0.85, mats.limestone),
+        )
+        const cWater = new THREE.Mesh(new THREE.PlaneGeometry(length - 0.4, 1.38, 20, 4), mats.waterCanal)
+        cWater.rotation.x = -Math.PI / 2
+        cWater.position.set(cx, 0.05, z)
+        waterGroup.add(cWater)
       } else {
-        const cWater = new THREE.Mesh(new THREE.PlaneGeometry(length - 0.4, 1.35, 20, 4), mats.waterCanal)
+        banksGroup.add(
+          this.box(length, 0.08, 1.5, cx, -0.06, z, mats.soilMoist),
+          this.box(length, 0.2, 0.24, cx, 0.08, z - 0.85, mats.limestone),
+          this.box(length, 0.2, 0.24, cx, 0.08, z + 0.85, mats.limestone),
+        )
+        const cWater = new THREE.Mesh(new THREE.PlaneGeometry(length - 0.4, 1.38, 20, 4), mats.waterCanal)
         cWater.rotation.x = -Math.PI / 2
         cWater.position.set(cx, 0.05, z)
         waterGroup.add(cWater)
       }
     }
 
-    // Feeder arm channel from sluice gate (-18, 6) north into middle canal (-18, 2)
+    // North discharge feeder channel from sluice gate (-18, 6) terminating flush at south wall of middle canal (z = 2.73)
     banksGroup.add(
-      this.box(1.3, 0.08, 5.2, -18, -0.05, 4.5, mats.soilMoist),
-      this.box(0.22, 0.2, 5.2, -18.75, 0.08, 4.5, mats.limestone),
-      this.box(0.22, 0.2, 5.2, -17.25, 0.08, 4.5, mats.limestone),
+      this.box(1.36, 0.08, 3.22, -18, -0.055, 4.29, mats.soilMoist),
+      this.box(0.22, 0.2, 3.12, -18.75, 0.08, 4.29, mats.limestone),
+      this.box(0.22, 0.2, 3.12, -17.25, 0.08, 4.29, mats.limestone),
     )
+
+    // South supply intake channel connecting south canal north wall (z = 10.47) straight up to the closed sluice gate (z = 6.2)
+    banksGroup.add(
+      this.box(1.36, 0.08, 4.27, -18, -0.055, 8.335, mats.soilMoist),
+      this.box(0.22, 0.2, 4.27, -18.75, 0.08, 8.335, mats.limestone),
+      this.box(0.22, 0.2, 4.27, -17.25, 0.08, 8.335, mats.limestone),
+    )
+    const supplyWater = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 4.56, 4, 8), mats.waterCanal)
+    supplyWater.rotation.x = -Math.PI / 2
+    supplyWater.position.set(-18, 0.05, 8.23)
+    waterGroup.add(supplyWater)
+
+    // Lush irrigated reed clumps flanking the feeder channel and canal banks (clear of walk paths)
+    for (const [rx, rz, ph] of [
+      [-19.15, 3.6, 0.2],
+      [-16.85, 3.4, 1.4],
+      [-19.15, 7.6, 2.5],
+      [-16.85, 8.2, 3.7],
+      [-13.85, 0.88, 4.8],
+      [-10.15, 0.86, 5.6],
+    ] as const) {
+      const clump = new THREE.Group()
+      clump.position.set(rx, 0, rz)
+      for (let j = 0; j < 4; j += 1) {
+        const ang = (j / 4) * Math.PI * 2 + ph
+        const ox = Math.cos(ang) * 0.14
+        const oz = Math.sin(ang) * 0.14
+        const h = 0.72 + (j % 2) * 0.26
+        const stem = this.cyl(0.02, 0.028, h, 5, ox, h * 0.5, oz, mats.reedStem)
+        const plume = this.cyl(0.04, 0.022, 0.20, 5, ox, h + 0.06, oz, mats.reedPlume)
+        clump.add(stem, plume)
+      }
+      banksGroup.add(clump)
+      this.reedClumps.push({ obj: clump, phase: ph })
+    }
 
     // Wooden footbridges over canals along main road (x = 0) & caravan lane (x = 4)
     for (const [bx, bz, w] of [
@@ -1418,69 +2142,101 @@ export class EconomyWorld implements PlayableWorld {
       banksGroup.add(bridge)
     }
 
-    // Operable irrigation sluice gate structure at (-18, 0, 6)
-    const gate = new THREE.Group()
-    gate.position.set(-18, 0, 6)
-    gate.name = 'operable irrigation gate controls'
-    gate.add(
-      this.box(1.9, 0.22, 1.2, 0, 0.11, 0, mats.limestone),
-      this.box(0.38, 2.45, 0.55, -0.78, 1.25, 0, mats.limestone),
-      this.box(0.38, 2.45, 0.55, 0.78, 1.25, 0, mats.limestone),
-      this.box(2.1, 0.34, 0.65, 0, 2.55, 0, mats.sandstone),
-      this.box(1.18, 1.5, 0.14, 0, 0.95, 0, mats.woodDark),
-      // Bronze control wheel & handle bar
-      new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 8, 16), mats.bronze),
-      this.box(0.14, 1.2, 0.14, 0, 1.55, 0.36, mats.gold),
-    )
-    gate.children[gate.children.length - 2].position.set(0, 1.85, 0.34)
-    this.add(gate)
+    // Operable Ancient Egyptian stone-and-timber sluice gate at (-18, 0, 6)
+    this.sluiceRig = buildAncientSluiceGate(this.visualRes)
+    this.sluiceRig.root.position.set(-18, 0, 6)
+    this.add(this.sluiceRig.root)
     this.collider(-18, 6, 0.95, 0.8)
-    this.gateControl = gate
 
-    // Routed water when sluice gate is opened (-18, 6 -> -18, 2 -> -13.2, 2)
+    // Routed water when sluice gate is opened (-18, 5.8 -> -18, 2.69 -> -13.70, 2), abutting flush with zero double-alpha seams
     const routed = new THREE.Group()
     routed.name = 'routed irrigation water'
-    const feederFlow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 4.8, 4, 8), mats.waterCanal)
+    const feederFlow = new THREE.Mesh(new THREE.PlaneGeometry(1.30, 3.11, 4, 8), mats.waterCanal)
     feederFlow.rotation.x = -Math.PI / 2
-    feederFlow.position.set(-18, 0.08, 4.2)
-    const midFlow = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 1.25, 8, 4), mats.waterCanal)
+    feederFlow.position.set(-18, 0.05, 4.245)
+    this.feederFlowMesh = feederFlow
+    const midFlow = new THREE.Mesh(new THREE.PlaneGeometry(4.96, 1.38, 8, 4), mats.waterCanal)
     midFlow.rotation.x = -Math.PI / 2
-    midFlow.position.set(-15.5, 0.08, 2)
+    midFlow.position.set(-16.18, 0.05, 2)
+    this.midFlowMesh = midFlow
     routed.add(feederFlow, midFlow)
+
+    // Translucent directional flow streak ribbons so current direction reads unmistakably
+    const streakMat = new THREE.MeshBasicMaterial({
+      color: '#e6f6f2',
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    this.visualRes.materials.push(streakMat)
+    const streakGeoZ = new THREE.PlaneGeometry(0.11, 0.56)
+    const streakGeoX = new THREE.PlaneGeometry(0.56, 0.11)
+    this.visualRes.geometries.push(streakGeoZ, streakGeoX)
+    const addStreak = (
+      axis: 'x' | 'z',
+      fixed: number,
+      start: number,
+      span: number,
+      dir: number,
+      speed: number,
+      phase: number,
+      gateReq: 'routed' | 'repaired' | 'always',
+    ) => {
+      const mesh = new THREE.Mesh(axis === 'z' ? streakGeoZ : streakGeoX, streakMat)
+      mesh.rotation.x = -Math.PI / 2
+      if (axis === 'z') mesh.position.set(fixed, 0.062, start)
+      else mesh.position.set(start, 0.062, fixed)
+      waterGroup.add(mesh)
+      this.flowStreaks.push({ mesh, axis, start, span, dir, speed, phase, gateReq })
+    }
+    // Always-visible gentle supply current entering south face of gate
+    for (let i = 0; i < 3; i += 1) addStreak('z', -18 + (i - 1) * 0.28, 10.6, 3.8, -1, 0.34, i * 0.33, 'always')
+    // Active routed feeder flow heading north from sluice gate into middle canal
+    for (let i = 0; i < 4; i += 1) addStreak('z', -18 + (i % 2 === 0 ? -0.26 : 0.26), 5.3, 3.4, -1, 0.58, i * 0.25, 'routed')
+    // Active middle canal flow heading east toward breach
+    for (let i = 0; i < 4; i += 1) addStreak('x', 2 + (i % 2 === 0 ? -0.26 : 0.26), -18.0, 4.3, 1, 0.52, i * 0.26, 'routed')
+    // Active flow surging through repaired canal section
+    for (let i = 0; i < 3; i += 1) addStreak('x', 2 + (i - 1) * 0.28, -13.6, 3.4, 1, 0.58, i * 0.33, 'repaired')
+
     this.routedWater = routed
     this.add(this.routedWater, false, true)
 
-    // Damaged canal section (-12, 2)
-    const damaged = new THREE.Group()
-    damaged.name = 'damaged irrigation canal section'
-    damaged.position.set(-12, 0, 2)
-    damaged.add(
-      this.box(2.4, 0.12, 1.75, 0, 0.04, 0, mats.waterDryBed),
-      this.box(0.75, 0.28, 0.36, -0.5, 0.16, -0.82, mats.mudbrickDark),
-      this.box(0.65, 0.22, 0.34, 0.45, 0.12, 0.78, mats.mudbrickDark),
-      this.box(0.5, 0.18, 0.42, 0.1, 0.1, -0.1, mats.chamberStone),
-      this.box(0.42, 0.14, 0.35, -0.35, 0.09, 0.2, mats.limestone),
-    )
-    this.damagedCanal = damaged
+    // Subtle seepage pool backing up at the western lip of the broken canal while unrepaired
+    const puddleGeo = new THREE.CircleGeometry(0.58, 16)
+    const puddleMat = new THREE.MeshStandardMaterial({
+      color: '#3e7f8f',
+      roughness: 0.25,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    })
+    this.visualRes.geometries.push(puddleGeo)
+    this.visualRes.materials.push(puddleMat)
+    const breachPuddle = new THREE.Mesh(puddleGeo, puddleMat)
+    breachPuddle.rotation.x = -Math.PI / 2
+    breachPuddle.scale.set(1.05, 0.92, 1)
+    breachPuddle.position.set(-13.28, 0.025, 2.02)
+    breachPuddle.visible = false
+    this.breachPuddle = breachPuddle
+    this.add(breachPuddle, false, true)
+
+    // Detailed broken canal breach sitting inside the carved 3.4m wall gap at (-12, 2)
+    this.damagedCanal = buildDamagedCanalSection(this.visualRes)
     this.add(this.damagedCanal)
 
-    // Repaired canal section (-12, 2) with dressed limestone & carved keystone mark
-    const repaired = new THREE.Group()
-    repaired.name = 'repaired irrigation canal section'
-    repaired.position.set(-12, 0, 2)
-    repaired.add(
-      this.box(2.5, 0.14, 1.5, 0, 0.01, 0, mats.limestone),
-      this.box(2.5, 0.26, 0.26, 0, 0.13, -0.85, mats.limestoneTrim),
-      this.box(2.5, 0.26, 0.26, 0, 0.13, 0.85, mats.limestoneTrim),
-      this.box(0.45, 0.06, 0.32, 0, 0.28, -0.85, mats.gold),
-    )
-    this.repairedCanal = repaired
+    // Dressed limestone repaired canal masonry locking seamlessly flush into both intact wall ends
+    this.repairedCanal = buildRepairedCanalSection(this.visualRes)
     this.add(this.repairedCanal)
 
-    // Flowing water through repaired segment when both gate is open and canal is repaired
-    const repairedFlow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.25, 6, 4), mats.waterCanal)
+    // Nearby stacked repair materials & wooden tools tucked south-east of breach (unobstructed approach)
+    this.add(buildCanalRepairStaging(this.visualRes))
+
+    // Flowing water through repaired segment spanning exact breach gap (-13.70 .. -10.30) with zero overlap seams
+    const repairedFlow = new THREE.Mesh(new THREE.PlaneGeometry(3.40, 1.38, 8, 4), mats.waterCanal)
     repairedFlow.rotation.x = -Math.PI / 2
-    repairedFlow.position.set(-12, 0.085, 2)
+    repairedFlow.position.set(-12.0, 0.05, 2)
     this.repairedFlowWater = repairedFlow
     this.add(this.repairedFlowWater, false, true)
 
@@ -1510,22 +2266,25 @@ export class EconomyWorld implements PlayableWorld {
       const palm = buildDatePalm(this.visualRes, h, idx + 1)
       palm.position.set(px, 0, pz)
       palms.add(palm)
+      if (palm.userData.crown) {
+        this.palmCrowns.push({ obj: palm.userData.crown as THREE.Object3D, phase: idx * 1.15 })
+      }
       if (Math.abs(pz) <= 32) this.collider(px, pz, 0.28, 0.28)
     })
     this.add(palms)
-    // Water-blocking colliders: prevent walking or riding donkeys onto the Nile river or irrigation canals (while keeping bridge crossings open)
-    this.collider(24.4, -23.5, 5.4, 11.0, 0, -0.5, 2.5)
-    this.collider(24.8, -10.2, 4.6, 2.3, 0, -0.5, 2.5)
-    this.collider(24.4, 0.1, 5.4, 7.9, 0, -0.5, 2.5)
-    this.collider(25.8, 10.0, 5.0, 2.1, 0, -0.5, 2.5)
-    this.collider(24.4, 22.8, 5.4, 10.6, 0, -0.5, 2.5)
+    // Water-blocking colliders: prevent walking or riding donkeys onto the Nile river or irrigation canals (while keeping bridge crossings open and allowing the elevated boat camera clear sightlines)
+    this.collider(24.4, -23.5, 5.4, 11.0, 0, -0.5, 1.4)
+    this.collider(24.8, -10.2, 4.6, 2.3, 0, -0.5, 1.4)
+    this.collider(24.4, 0.1, 5.4, 7.9, 0, -0.5, 1.4)
+    this.collider(25.8, 10.0, 5.0, 2.1, 0, -0.5, 1.4)
+    this.collider(24.4, 22.8, 5.4, 10.6, 0, -0.5, 1.4)
     // Canal water colliders between bridges (player walks over wooden bridges at x = 0 and x = 4)
-    this.collider(-12.6, -8.0, 10.0, 0.65, 0, -0.5, 2.5)
-    this.collider(11.8, -8.0, 6.4, 0.65, 0, -0.5, 2.5)
-    this.collider(-12.6, 2.0, 10.0, 0.65, 0, -0.5, 2.5)
-    this.collider(11.8, 2.0, 6.4, 0.65, 0, -0.5, 2.5)
-    this.collider(-12.6, 11.2, 10.0, 0.65, 0, -0.5, 2.5)
-    this.collider(10.6, 11.2, 7.8, 0.65, 0, -0.5, 2.5)
+    this.collider(-12.6, -8.0, 10.0, 0.65, 0, -0.5, 1.4)
+    this.collider(11.8, -8.0, 6.4, 0.65, 0, -0.5, 1.4)
+    this.collider(-12.6, 2.0, 10.0, 0.65, 0, -0.5, 1.4)
+    this.collider(11.8, 2.0, 6.4, 0.65, 0, -0.5, 1.4)
+    this.collider(-12.6, 11.2, 10.0, 0.65, 0, -0.5, 1.4)
+    this.collider(10.6, 11.2, 7.8, 0.65, 0, -0.5, 1.4)
   }
 
   private buildFields(): void {
@@ -1679,6 +2438,16 @@ export class EconomyWorld implements PlayableWorld {
     jar.position.set(9.8, 0.14, 6.2)
     granary.add(jar)
 
+    // Solid dressed-limestone masonry embankment carrying the south canal cleanly beneath the granary's rear wall so no brick wall sits inside open water
+    granary.add(
+      this.box(8.2, 0.22, 2.08, 8, -0.02, 11.18, mats.limestone),
+      this.box(0.24, 0.16, 2.12, 3.9, 0.01, 11.18, mats.chamberStone),
+      this.box(0.24, 0.16, 2.12, 12.1, 0.01, 11.18, mats.chamberStone),
+      // Recessed stone culvert headers framing where the canal enters/exits under the granary terrace
+      this.box(0.16, 0.12, 1.38, 3.84, -0.03, 11.2, mats.soilMoist),
+      this.box(0.16, 0.12, 1.38, 12.16, -0.03, 11.2, mats.soilMoist),
+    )
+
     this.add(granary)
     // Permanent granary walls, twin silos, portico columns (keeping north entrance & stairwell path open)
     this.collider(4.5, 8.2, 0.3, 3.0)
@@ -1801,7 +2570,7 @@ export class EconomyWorld implements PlayableWorld {
     this.missingRecord = registerGroup
     this.add(this.missingRecord)
 
-    // Village Scribe NPC at (12, 0, 8) + scribe writing table
+    // Village Scribe NPC at (12, 0, 8) + grounded dry-land scribe pavilion at (13.6, 0, 8.05) clear of the granary wall and Nile shoreline
     this.scribeGroup = buildStylizedScribe(this.visualRes)
     this.scribeGroup.position.set(12, 0, 8)
     this.scribeGroup.rotation.y = -0.65
@@ -1810,24 +2579,30 @@ export class EconomyWorld implements PlayableWorld {
 
     const scribeDesk = new THREE.Group()
     scribeDesk.name = 'scribe station pavilion'
-    scribeDesk.position.set(13.1, 0, 8.4)
+    scribeDesk.position.set(13.6, 0, 8.05)
     scribeDesk.add(
-      this.box(2.3, 0.06, 2.3, -0.05, 0.03, -0.1, mats.thatch),
-      this.box(0.85, 0.72, 0.62, 0, 0.36, 0, mats.wood),
-      this.cyl(0.045, 0.045, 0.5, 8, 0.1, 0.76, 0, mats.linen),
+      // Grounded dressed limestone foundation plinth seated solidly into dry ground (y = -0.08 .. +0.05)
+      this.box(2.68, 0.13, 2.68, 0, -0.015, -0.1, mats.limestone),
+      this.box(2.76, 0.08, 2.76, 0, -0.04, -0.1, mats.chamberStone),
+      // Woven floor mat, wooden writing desk, scroll, ink palette & amphora resting flush on the plinth
+      this.box(2.26, 0.04, 2.26, 0, 0.07, -0.1, mats.thatch),
+      this.box(0.85, 0.72, 0.62, 0, 0.45, 0, mats.wood),
+      this.cyl(0.045, 0.045, 0.5, 8, 0.1, 0.85, 0, mats.linen),
       buildAmphora(mats.terracotta, 0.75),
-      // Shaded linen canopy over the Scribe station (clear of the granary east wall at x = 11.7)
-      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.27, -1.15, mats.woodDark),
-      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.27, -1.15, mats.woodDark),
-      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.27, 0.95, mats.woodDark),
-      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.27, 0.95, mats.woodDark),
-      this.box(2.35, 0.08, 2.35, 0.0, 2.56, -0.1, mats.awningCream),
-      this.box(0.28, 0.05, 0.22, -0.2, 0.75, 0.15, mats.lapis),
+      // Shaded linen canopy anchored firmly into the limestone plinth (west edge x = 12.425 clears granary wall at x = 11.7)
+      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.32, -1.15, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.32, -1.15, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.32, 0.95, mats.woodDark),
+      this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.32, 0.95, mats.woodDark),
+      this.box(2.35, 0.08, 2.35, 0.0, 2.62, -0.1, mats.awningCream),
+      this.box(0.28, 0.05, 0.22, -0.2, 0.84, 0.15, mats.lapis),
+      // Low stepping stone connecting the NPC standing spot directly onto the pavilion terrace
+      this.box(0.86, 0.06, 1.45, -1.45, 0.01, -0.05, mats.limestoneTrim),
     )
-    scribeDesk.children[2].rotation.z = Math.PI / 2
-    scribeDesk.children[3].position.set(-0.62, 0, -0.1)
+    scribeDesk.children[4].rotation.z = Math.PI / 2
+    scribeDesk.children[5].position.set(-0.62, 0.09, -0.1)
     this.add(scribeDesk)
-    this.collider(13.1, 8.4, 0.45, 0.35)
+    this.collider(13.6, 8.05, 0.45, 0.35)
 
     // Dedicated livestock paddock safely west of caravan lane at (-5.8, 0, 7.2)
     const livestock = new THREE.Group()
@@ -1901,6 +2676,7 @@ export class EconomyWorld implements PlayableWorld {
     this.donkeyLeft = buildStylizedDonkey(this.visualRes, mats.donkeyGrey)
     this.donkeyLeft.name = 'rideable grey donkey'
     this.donkeyLeft.position.set(-1.15, 0, 0)
+    attachDonkeyRidingTack(this.visualRes, this.donkeyLeft)
     this.donkeyRight = buildStylizedDonkey(this.visualRes, mats.donkeyTan)
     this.donkeyRight.name = 'rideable tan donkey'
     this.donkeyRight.position.set(1.15, 0, 0.35)
@@ -1908,18 +2684,32 @@ export class EconomyWorld implements PlayableWorld {
 
     const cargoGroup = new THREE.Group()
     cargoGroup.name = 'donkey grain panniers'
-    for (const [cx, cz] of [
-      [-1.15, 0],
-      [1.15, 0.35],
+    for (const [cx, cz, isRiderMount] of [
+      [-1.15, 0, true],
+      [1.15, 0.35, false],
     ] as const) {
+      const pannierZ = isRiderMount ? cz + 0.28 : cz
       for (const side of [-0.42, 0.42]) {
-        const sack = buildGrainSack(mats.linen, mats.netRope, 0.34, 0.44, 0.3)
-        sack.position.set(cx + side, 0.85, cz)
+        const sack = buildGrainSack(
+          mats.linen,
+          mats.netRope,
+          isRiderMount ? 0.26 : 0.34,
+          isRiderMount ? 0.36 : 0.44,
+          isRiderMount ? 0.24 : 0.3,
+        )
+        sack.position.set(cx + (isRiderMount ? side * 0.92 : side), isRiderMount ? 0.80 : 0.85, pannierZ)
         sack.rotation.z = side < 0 ? 0.25 : -0.25
         cargoGroup.add(sack)
       }
-      const topSack = buildGrainSack(mats.thatch, mats.netRope, 0.38, 0.42, 0.32)
-      topSack.position.set(cx, 1.12, cz)
+      const topSack = buildGrainSack(
+        mats.thatch,
+        mats.netRope,
+        isRiderMount ? 0.30 : 0.38,
+        isRiderMount ? 0.28 : 0.42,
+        isRiderMount ? 0.24 : 0.32,
+      )
+      topSack.position.set(cx, isRiderMount ? 1.07 : 1.12, isRiderMount ? cz + 0.36 : cz)
+      topSack.name = isRiderMount ? 'rider donkey rear grain roll' : 'pack donkey top sack'
       cargoGroup.add(topSack)
     }
     this.donkeyCargo = cargoGroup
@@ -2040,6 +2830,10 @@ export class EconomyWorld implements PlayableWorld {
       this.box(0.08, 1.75, 0.08, 1.35, 0.95, 0.9, mats.woodDark),
       this.box(0.08, 0.08, 2.0, 1.35, 1.75, 0, mats.wood),
     )
+    const dryingNet = buildPierDryingFishingNet(this.visualRes)
+    dryingNet.position.set(1.35, 1.76, -0.14)
+    this.dryingFishingNet = dryingNet
+    harbour.add(dryingNet)
     const pierJar = buildAmphora(mats.terracotta, 0.9)
     pierJar.position.set(-1.0, 0.17, -0.8)
     harbour.add(pierJar)
@@ -2048,15 +2842,9 @@ export class EconomyWorld implements PlayableWorld {
     this.collider(17.2, 11.2, 0.16, 0.16)
     this.collider(19.75, 10, 0.18, 0.95)
 
-    // Cast fishing net spread from pier into river
-    const netGroup = new THREE.Group()
-    netGroup.name = 'traditional fishing net'
+    // Cast 3D woven fishing net spread from pier tie-stakes out into the Nile
+    const netGroup = buildPierCastFishingNet(this.visualRes)
     netGroup.position.set(19.6, 0.15, 10)
-    netGroup.add(
-      this.box(2.4, 0.04, 1.7, 0.5, 0, 0, mats.netRope),
-      this.cyl(0.06, 0.06, 0.25, 6, 1.6, 0.03, -0.75, mats.wood),
-      this.cyl(0.06, 0.06, 0.25, 6, 1.6, 0.03, 0.75, mats.wood),
-    )
     this.fishingNet = netGroup
     this.add(this.fishingNet)
 
@@ -2067,51 +2855,58 @@ export class EconomyWorld implements PlayableWorld {
     this.fishBasket = fBasket
     this.add(this.fishBasket)
 
-    // Nile transport boat group (logical root follows (18-14t, 0, 15-27t); child boatHull offsets into water)
+    // Nile transport boat group: centered boatHull (0,0,0) rotated +PI/2 so local +Z is the bow and heading matches ExplorerController yaw
     this.boat = new THREE.Group()
     this.boat.name = 'traditional wooden Nile transport boat'
-    this.boat.position.set(18, 0, 15)
+    this.boat.position.set(this.state.boatPosX, 0, this.state.boatPosZ)
+    this.boat.rotation.y = this.state.boatHeading
     this.boatHull = buildNileBoat(this.visualRes)
-    this.boatHull.position.set(3.2, 0, 0)
-    this.boatHull.rotation.y = Math.PI / 2 + 0.12
+    this.boatHull.position.set(0, -0.04, 0)
+    this.boatHull.rotation.y = Math.PI / 2
 
     const boatCargoGroup = new THREE.Group()
     boatCargoGroup.name = 'boat agricultural cargo and fish'
     const bSack = buildGrainSack(mats.linen, mats.netRope, 0.42, 0.56, 0.36)
-    bSack.position.set(-0.6, 0.28, 0)
+    bSack.position.set(-0.95, 0.28, 0)
     const bFish = buildWickerBasket(mats.wicker, mats.fishSilver, 0.42, 0.36)
-    bFish.position.set(0.6, 0.28, 0)
+    bFish.position.set(-0.35, 0.28, 0.15)
     boatCargoGroup.add(bSack, bFish)
     boatCargoGroup.visible = false
     this.boatCargo = boatCargoGroup
     this.boatHull.add(this.boatCargo)
-    const boatNet = new THREE.Group()
-    boatNet.name = 'boat-mounted fishing net'
-    const netTop = this.cyl(0.045, 0.045, 1.9, 8, 0, 0.62, 0, mats.netRope)
-    netTop.rotation.z = Math.PI / 2
-    boatNet.add(netTop)
-    for (const x of [-0.82, -0.41, 0, 0.41, 0.82]) {
-      const strand = this.cyl(0.018, 0.018, 0.72, 6, x, 0.28, 0, mats.netRope)
-      strand.rotation.z = (x * 0.22)
-      boatNet.add(strand)
-    }
-    for (const y of [0.42, 0.23]) {
-      const strand = this.cyl(0.015, 0.015, 1.75 - (0.62 - y) * 0.65, 6, 0, y, 0, mats.netRope)
-      strand.rotation.z = Math.PI / 2
-      boatNet.add(strand)
-    }
-    boatNet.position.set(0, 0.18, 0.38)
+    const boatNet = buildBoatFishingNet(this.visualRes)
+    boatNet.position.set(0.35, 0.57, -0.82)
     this.boatNet = boatNet
     this.boatHull.add(this.boatNet)
-    const wakeMaterial = new THREE.MeshBasicMaterial({ color: '#d8f1e5', transparent: true, opacity: 0, depthWrite: false })
-    this.boatWake = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), wakeMaterial)
-    this.boatWake.name = 'subtle Nile boat wake'
-    this.boatWake.rotation.x = -Math.PI / 2
-    this.boatWake.position.set(0, 0.07, 0.9)
+
+    // V-shaped stern wake ribbons + trailing foam sheen driven smoothly by boat speed
+    const wakeGroup = new THREE.Group()
+    wakeGroup.name = 'subtle Nile boat wake'
+    wakeGroup.position.set(0, 0.075, -2.35)
+    this.boatWakeMaterials = []
+    for (const side of [-1, 1] as const) {
+      const mat = new THREE.MeshBasicMaterial({ color: '#e2f4ec', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
+      const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 2.5), mat)
+      ribbon.rotation.x = -Math.PI / 2
+      ribbon.rotation.z = side * -0.28
+      ribbon.position.set(side * 0.62, 0, -1.05)
+      wakeGroup.add(ribbon)
+      this.boatWakeMaterials.push(mat)
+    }
+    const foamMat = new THREE.MeshBasicMaterial({ color: '#d8f1e5', transparent: true, opacity: 0, depthWrite: false })
+    const foam = new THREE.Mesh(new THREE.CircleGeometry(0.68, 20), foamMat)
+    foam.rotation.x = -Math.PI / 2
+    foam.scale.set(0.95, 1.85, 1)
+    foam.position.set(0, -0.002, -0.75)
+    wakeGroup.add(foam)
+    this.boatWakeMaterials.push(foamMat)
+    wakeGroup.visible = false
+    this.boatWake = wakeGroup
+
     this.boat.add(this.boatWake)
     this.boat.add(this.boatHull)
     this.add(this.boat)
-    this.collider(20.6, 15, 1.4, 1.6)
+    this.boatCollider = this.collider(this.state.boatPosX, this.state.boatPosZ, BOAT_HULL_HALF_BEAM, 2.4, this.state.boatHeading, -0.5, 1.4, true)
   }
 
   private buildStateAdministration(): void {
@@ -2206,6 +3001,59 @@ export class EconomyWorld implements PlayableWorld {
     this.add(this.stateRecord)
   }
 
+  private buildAmbientWildlifeAndAtmosphere(): void {
+    const { mats } = this.visualRes
+
+    // Pasture cattle grazing safely on open green meadows clear of fields, roads, canals, and colliders
+    const cattleGroup = new THREE.Group()
+    cattleGroup.name = 'EgyptianPastureCattle'
+    const cattleSpecs: ReadonlyArray<{ x: number; z: number; rx: number; rz: number; rot: number; phase: number; mat: THREE.Material }> = [
+      { x: -20.2, z: -4.2, rx: 0.85, rz: 0.65, rot: 0.7, phase: 4.3, mat: mats.donkeyTan },
+      { x: -19.2, z: -2.1, rx: 0.75, rz: 0.55, rot: -1.9, phase: 1.5, mat: mats.donkeyMuzzle },
+      { x: 32.8, z: 2.5, rx: 0.85, rz: 1.4, rot: 2.4, phase: 3.1, mat: mats.donkeyGrey },
+    ]
+    cattleSpecs.forEach((spec, idx) => {
+      const ox = buildStylizedCattle(this.visualRes, spec.mat)
+      ox.name = `Egyptian longhorn ox ${idx + 1}`
+      ox.position.set(spec.x, 0, spec.z)
+      ox.rotation.y = spec.rot
+      cattleGroup.add(ox)
+      this.cattleEntries.push({
+        group: ox,
+        cx: spec.x,
+        cz: spec.z,
+        rx: spec.rx,
+        rz: spec.rz,
+        phase: spec.phase,
+        walkPhase: idx * 1.4,
+      })
+    })
+    this.add(cattleGroup, true, true)
+
+    // Soaring Nile egrets / ibises circling gently above the river corridor and agricultural fields
+    const birdGroup = new THREE.Group()
+    birdGroup.name = 'NileSoaringBirds'
+    const birdSpecs: ReadonlyArray<{ cx: number; cz: number; rx: number; rz: number; alt: number; speed: number; phase: number }> = [
+      { cx: 23.6, cz: 3.0, rx: 6.2, rz: 12.5, alt: 9.2, speed: 0.22, phase: 0.0 },
+      { cx: 24.4, cz: -8.0, rx: 5.0, rz: 10.0, alt: 10.6, speed: 0.19, phase: 2.2 },
+      { cx: 22.8, cz: 10.5, rx: 5.8, rz: 9.0, alt: 8.6, speed: 0.25, phase: 4.1 },
+      { cx: -7.5, cz: -5.5, rx: 8.5, rz: 7.0, alt: 11.2, speed: 0.16, phase: 1.3 },
+      { cx: -11.0, cz: 8.0, rx: 7.5, rz: 6.5, alt: 10.1, speed: 0.18, phase: 3.7 },
+    ]
+    birdSpecs.forEach((spec, idx) => {
+      const bird = buildStylizedBird(this.visualRes)
+      bird.name = `Nile bird ${idx + 1}`
+      bird.position.set(spec.cx + spec.rx, spec.alt, spec.cz)
+      birdGroup.add(bird)
+      this.birdEntries.push({ group: bird, ...spec })
+    })
+    this.add(birdGroup, false, false)
+
+    // Lightweight GPU-animated sunlit dust motes drifting across the Nile settlement
+    const motes = createAmbientDustMotes(this.visualRes, 84)
+    this.add(motes, false, false)
+  }
+
   private buildEvidenceMarkers(): void {
     const { mats } = this.visualRes
     for (const record of ECONOMY_EVIDENCE) {
@@ -2225,14 +3073,21 @@ export class EconomyWorld implements PlayableWorld {
     const p = stationInfo[id].position
     const root = new THREE.Group()
     root.name = `economy station ${id}`
-    root.position.set(p.x, 0.06, p.z)
+    if (id === 'irrigation') {
+      // Positioned cleanly beside the bronze handwheel on the east bank so it never clips the sluice wing walls
+      root.position.set(-16.15, 0.06, 6.0)
+    } else {
+      root.position.set(p.x, 0.06, p.z)
+    }
     const ringMat = new THREE.MeshStandardMaterial({
       color: '#42c3a2',
       emissive: '#105d4e',
       emissiveIntensity: 0.75,
       roughness: 0.35,
     })
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.075, 8, 24), ringMat)
+    const radius = id === 'irrigation' ? 0.62 : id === 'scribe-briefing' || id === 'scribe-confirm' ? 0.27 : 1.15
+    const tube = id === 'irrigation' ? 0.055 : id === 'scribe-briefing' || id === 'scribe-confirm' ? 0.036 : 0.075
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 8, 24), ringMat)
     ring.rotation.x = Math.PI / 2
     root.add(ring)
     this.add(root, false, false)

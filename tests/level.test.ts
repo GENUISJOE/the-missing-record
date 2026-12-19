@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
 import { ArchiveScene, computeCameraArmFraction, EVIDENCE, NARMER_PALETTE_DISPLAY, PLAYER_COLLISION_RADIUS, STATUE_INFOS, STATUE_PLACEMENTS, VESSEL_STAND_POSITIONS, normalizeModelTemplate, resolveCircleBoxCollisions, type BoxCollider } from '../src/game/archive'
+import { ARCHIVE_RETURN_SPAWN, ARCHIVE_ROOM_BOUNDS } from '../src/game/archive/types'
 import { applyNarmerMissingSectionFracture, cloneHoremhebOriginalMaterial, getNarmerPlinthTopY, getStatuePlinthTopY } from '../src/game/archive/statues'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
@@ -382,12 +383,39 @@ describe('ArchiveScene solid environment collisions', () => {
     expect(scene.consumeWorldInteraction()).toEqual({ type: 'enter-world', worldId: 'land' })
     expect(scene.consumeWorldInteraction()).toBeUndefined()
 
-    // Returning from LAND (attachPlayer) resets portal trigger so player can re-enter on a future walk-through
+    // Returning from LAND (attachPlayer) places player at the safe hall spawn facing +Z away from all portals
     scene.attachPlayer()
-    player.position.set(15.3, 0, -10.9)
+    scene.getController().setPose(new THREE.Vector3(ARCHIVE_RETURN_SPAWN.x, ARCHIVE_RETURN_SPAWN.y, ARCHIVE_RETURN_SPAWN.z), ARCHIVE_RETURN_SPAWN.yaw)
+    expect(scene.consumeWorldInteraction()).toBeUndefined()
+    expect(scene.getNearbyGateway()).toBeUndefined()
+    expect(scene.getNearbyEvidence()).toBeUndefined()
+    expect(scene.getNearbyDeposit()).toBeUndefined()
+    expect(scene.getNearbyStatue()).toBeUndefined()
+    expect(scene.getZoneLabel()).toBe('القاعة المركزية ومنصة السجل')
+    expect(player.position.x).toBeGreaterThan(ARCHIVE_ROOM_BOUNDS.minX + 1)
+    expect(player.position.x).toBeLessThan(ARCHIVE_ROOM_BOUNDS.maxX - 1)
+    expect(player.position.z).toBeGreaterThan(ARCHIVE_ROOM_BOUNDS.minZ + 1)
+    expect(player.position.z).toBeLessThan(ARCHIVE_ROOM_BOUNDS.maxZ - 1)
+    const colliders = scene.getCollisionContext().colliders
+    const overlapsAnyCollider = colliders.some(c => {
+      if (c.active === false) return false
+      const dx = player.position.x - c.x
+      const dz = player.position.z - c.z
+      const localX = dx * c.cos - dz * c.sin
+      const localZ = dx * c.sin + dz * c.cos
+      return Math.abs(localX) < c.hx + PLAYER_COLLISION_RADIUS && Math.abs(localZ) < c.hz + PLAYER_COLLISION_RADIUS
+    })
+    expect(overlapsAnyCollider).toBe(false)
+    const lookDir = new THREE.Vector3()
+    scene.getController().camera.getWorldDirection(lookDir)
+    expect(lookDir.z).toBeGreaterThan(0.9)
+    // Walking forward moves further into the Archive Hall away from the north portals
+    walkSteps(0, 1, 20)
+    expect(player.position.z).toBeGreaterThan(ARCHIVE_RETURN_SPAWN.z + 1)
     expect(scene.consumeWorldInteraction()).toBeUndefined()
 
     // Locked Economy and Kingdom gates, plus the rest of the north wall, remain impassable even while LAND is open.
+    scene.getController().setYaw(Math.PI)
     for (const testX of [-15.3, 0, -19.5]) {
       player.position.set(testX, 0, -11.5)
       walkSteps(0, 1, 60)

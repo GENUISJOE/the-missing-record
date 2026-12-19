@@ -263,6 +263,7 @@ export type BoxCollider = {
 
 export const PLAYER_COLLISION_RADIUS = 0.28
 export const ARCHIVE_ROOM_BOUNDS = { minX: -21.3, maxX: 21.3, minZ: -12.6, maxZ: 13.1 } as const
+export const ARCHIVE_RETURN_SPAWN = { x: 0, y: 0, z: -7.2, yaw: 0 } as const
 export const LAND_PORTAL_PASSAGE = { minX: 14.05, maxX: 16.55, minZ: -14.55, maxZ: -12.0 } as const
 export const LAND_PORTAL_THRESHOLD_Z = -13.85
 export const LAND_GATEWAY_CENTER_X = 15.3

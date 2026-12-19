@@ -84,4 +84,43 @@ describe('Kingdom progress compatibility', () => {
     expect(values.get(KINGDOM_LEGACY_SAVE_KEY)).toBe(legacy)
     expect(loadKingdomProgress(storage)).toMatchObject({ missions: [], state: { pharaohBriefed: true } })
   })
+
+  it('migrates legacy pharaohPaletteHandover saves safely into pharaohPaletteInspected without persisting the deprecated key', () => {
+    const { values, storage } = createStorage({
+      [KINGDOM_SAVE_KEY]: JSON.stringify({
+        missions: ['pharaoh-governor', 'vizier-grain', 'craftsman-bricks', 'worker-textiles'],
+        state: {
+          officeInspected: true,
+          unfinishedRecordCollected: true,
+          palettePieceCollected: true,
+          pharaohPaletteHandover: true,
+        },
+      }),
+    })
+
+    const loaded = loadKingdomProgress(storage)
+    expect(loaded.state?.palettePieceCollected).toBe(true)
+    expect(loaded.state?.pharaohPaletteInspected).toBe(true)
+    expect(loaded.state && 'pharaohPaletteHandover' in loaded.state).toBe(false)
+
+    saveKingdomProgress(storage, loaded)
+    const persisted = JSON.parse(values.get(KINGDOM_SAVE_KEY) ?? '{}') as { state?: Record<string, unknown> }
+    expect(persisted.state?.pharaohPaletteInspected).toBe(true)
+    expect(persisted.state?.pharaohPaletteHandover).toBeUndefined()
+
+    const uninspected = createStorage({
+      [KINGDOM_SAVE_KEY]: JSON.stringify({
+        missions: ['pharaoh-governor', 'vizier-grain', 'craftsman-bricks', 'worker-textiles'],
+        state: {
+          officeInspected: true,
+          unfinishedRecordCollected: true,
+          palettePieceCollected: true,
+          pharaohPaletteHandover: false,
+        },
+      }),
+    })
+    const loadedFalse = loadKingdomProgress(uninspected.storage)
+    expect(loadedFalse.state?.palettePieceCollected).toBe(true)
+    expect(loadedFalse.state?.pharaohPaletteInspected).toBeUndefined()
+  })
 })

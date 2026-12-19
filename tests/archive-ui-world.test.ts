@@ -550,17 +550,17 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(nextEl.hidden).toBe(true)
 
     ui.showHandoverModal({
-      kicker: 'المملكة — التسليم الملكي',
-      title: 'تسليم قطعة صلاية نعرمر',
-      badge: 'تسليم رسمي',
-      pill: 'مكتمل · بوابة الأرشيف مفتوحة',
-      description: 'تسلّم الفرعون القطعة بنجاح.',
-      nextStep: 'توجه شمالًا عبر بوابة العودة لإيداعها في آلية الأرشيف.',
+      kicker: 'مقر الكاتب · القرية',
+      title: 'اعتماد وتسليم سجل الزراعة المفقود',
+      badge: 'تسليم الكاتب',
+      pill: 'افتُتحت بوابة العودة إلى الأرشيف',
+      description: 'عاين الكاتب سجل الزراعة المفقود وقارنه بأختام المخزن.',
+      nextStep: 'توجه نحو بوابة العودة لإيداع سجل الزراعة في آلية الأرشيف.',
     })
     expect(ui.isBlockingInput).toBe(true)
-    expect(root.querySelector('.inspection-modal').querySelector('.inspection-mode-badge').textContent).toBe('تسليم رسمي')
-    expect(root.querySelector('.inspection-modal').querySelector('.inspection-title').textContent).toBe('تسليم قطعة صلاية نعرمر')
-    expect(root.querySelector('.inspection-modal').querySelector('.inspection-body').innerHTML).toContain('توجه شمالًا عبر بوابة العودة')
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-mode-badge').textContent).toBe('تسليم الكاتب')
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-title').textContent).toBe('اعتماد وتسليم سجل الزراعة المفقود')
+    expect(root.querySelector('.inspection-modal').querySelector('.inspection-body').innerHTML).toContain('توجه نحو بوابة العودة')
   })
 
   it('synchronizes LAND map nodes, routes, legend, and objective stages across progression states', () => {
@@ -773,5 +773,43 @@ describe('ArchiveUi multi-world presentation', () => {
     expect(body.innerHTML).toContain('اجتاز المتوفّى المحاكمة بنجاح كامل. بوابة حقل القصب مفتوحة الآن.')
     expect(body.innerHTML).not.toContain('data-judgment-retry')
   })
-})
 
+  it('shows LAND missing papyrus ownership and direct return to Archive inside the discovery panel without handover wording', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+
+    ui.showDiscovery(LAND_EVIDENCE, 'land')
+    const modal = root.querySelector('.inspection-modal')
+    const panel = modal.querySelector('.inspection-panel')
+    const body = modal.querySelector('.inspection-body')
+
+    expect(panel.dataset.mode).toBe('discovery')
+    expect(modal.querySelector('.inspection-mode-badge').textContent).toBe('اكتشاف جديد')
+    expect(modal.querySelector('.inspection-saved-pill').textContent).toBe('تم الحفظ تلقائيًا في سجل الأرض')
+    expect(body.innerHTML).toContain('البردية في حوزتك')
+    expect(body.innerHTML).toContain('دون تسليمها لأي شخصية')
+    expect(body.innerHTML).toContain('قاعة الأرشيف')
+    expect(body.innerHTML).not.toContain('تسليم البردية المفقودة')
+
+    ui.showDiscovery(EVIDENCE[0], 'archive')
+    expect(modal.querySelector('.inspection-body').innerHTML).not.toContain('البردية في حوزتك')
+  })
+
+  it('shows Pharaoh Narmer Palette inspection dialogue clarifying player retains ownership without royal handover wording', () => {
+    const root = new ElementStub()
+    const ui = makeUi(root)
+
+    ui.showKingdomDialogue('worker-textiles', 'pharaoh', 'complete', true)
+    const modal = root.querySelector('.inspection-modal')
+    const body = modal.querySelector('.inspection-body')
+
+    expect(ui.isBlockingInput).toBe(true)
+    expect(modal.querySelector('.inspection-mode-badge').textContent).toBe('معاينة ومناقشة تاريخية')
+    expect(modal.querySelector('.inspection-saved-pill').textContent).toContain('القطعة ما تزال بحوزتك')
+    expect(modal.querySelector('.inspection-title').textContent).toBe('مناقشة قطعة صلاية نعرمر مع الفرعون')
+    expect(body.innerHTML).toContain('دون أن يتسلّمها أو يحتفظ بها')
+    expect(body.innerHTML).toContain('ما تزال بحوزتك وحدك')
+    expect(modal.querySelector('.inspection-mode-badge').textContent).not.toContain('تسليم ملكي')
+    expect(body.innerHTML).not.toContain('أعادها إليك')
+  })
+})

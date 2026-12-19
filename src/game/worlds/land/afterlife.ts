@@ -731,7 +731,7 @@ export type AfterlifeRig = {
   getReturnRoutePosition: () => THREE.Vector3
   getAssessorsCount: () => number
   getFocusPose: (focus: JudgmentFocus) => { pos: THREE.Vector3; target: THREE.Vector3 }
-  step: (dt: number, elapsed: number) => void
+  step: (dt: number, elapsed: number, playerPos?: THREE.Vector3, playerYaw?: number) => void
 }
 
 export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials): AfterlifeRig {
@@ -1267,6 +1267,7 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
   ctx.addCollider(18, -311, 0.9, 0.75)
 
   const papyrusGroup = new THREE.Group()
+  papyrusGroup.name = 'LAND Missing Papyrus'
   papyrusGroup.position.copy(LAND_EVIDENCE_RECORD.position)
   const scrollBody = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.92, 16), mats.sandstoneLight)
   scrollBody.rotation.z = Math.PI / 2
@@ -1520,6 +1521,9 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
   let papyrusCollected = false
   let collectAnim = 0
   let returnRouteActive = false
+  const collectDuration = 0.65
+  const collectStartPos = LAND_EVIDENCE_RECORD.position.clone()
+  const collectHandTarget = new THREE.Vector3()
 
   const scalePos = new THREE.Vector3(0, 0.25, -208)
   const returnRoutePos = new THREE.Vector3(28, 0.26, -296)
@@ -1571,6 +1575,7 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
         papyrusGroup.scale.setScalar(1)
         papyrusLight.intensity = 1.6
       } else if (animate) {
+        collectStartPos.copy(papyrusGroup.position)
         collectAnim = 0.01
       } else {
         papyrusGroup.visible = false
@@ -1616,7 +1621,7 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
         target: new THREE.Vector3(0.0, 2.15, -210.5),
       }
     },
-    step(dt: number, elapsed: number): void {
+    step(dt: number, elapsed: number, playerPos?: THREE.Vector3, playerYaw?: number): void {
       const sway = scaleMood === 'weighing'
         ? Math.sin(elapsed * 3.8) * 0.09
         : judgmentSolved || scaleMood === 'balanced'
@@ -1646,14 +1651,28 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
       if (!papyrusCollected) {
         papyrusGroup.position.y = LAND_EVIDENCE_RECORD.position.y + Math.sin(elapsed * 2.2) * 0.06
         papyrusGroup.rotation.y = elapsed * 0.7
-      } else if (collectAnim > 0 && collectAnim < 1.2) {
-        collectAnim = Math.min(1.2, collectAnim + dt)
-        const p = collectAnim / 1.2
-        papyrusGroup.position.y = LAND_EVIDENCE_RECORD.position.y + p * 1.15
-        papyrusGroup.rotation.y += dt * 6
-        papyrusGroup.scale.setScalar(Math.max(0.01, 1 - p))
+      } else if (collectAnim > 0 && collectAnim < collectDuration) {
+        collectAnim = Math.min(collectDuration, collectAnim + dt)
+        const p = collectAnim / collectDuration
+        const ease = 1 - Math.pow(1 - p, 3)
+        if (playerPos) {
+          const yaw = playerYaw ?? 0
+          collectHandTarget.set(
+            playerPos.x + Math.sin(yaw) * 0.45 + Math.cos(yaw) * 0.24,
+            playerPos.y + 1.18,
+            playerPos.z + Math.cos(yaw) * 0.45 - Math.sin(yaw) * 0.24,
+          )
+          papyrusGroup.position.lerpVectors(collectStartPos, collectHandTarget, ease)
+          papyrusGroup.position.y += Math.sin(p * Math.PI) * 0.35
+          papyrusGroup.rotation.y += dt * 6.5
+          papyrusGroup.scale.setScalar(THREE.MathUtils.lerp(1, 0.28, ease))
+        } else {
+          papyrusGroup.position.y = LAND_EVIDENCE_RECORD.position.y + p * 1.15
+          papyrusGroup.rotation.y += dt * 6
+          papyrusGroup.scale.setScalar(Math.max(0.01, 1 - p))
+        }
         papyrusLight.intensity = 2.6 * (1 - p)
-        if (collectAnim >= 1.2) {
+        if (collectAnim >= collectDuration) {
           papyrusGroup.visible = false
           papyrusLight.intensity = 0.3
         }

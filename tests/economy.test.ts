@@ -1,10 +1,24 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { ArchiveScene } from '../src/game/archive'
 import { resolveCircleBoxCollisions } from '../src/game/archive/collision'
 import { PLAYER_COLLISION_RADIUS } from '../src/game/archive/types'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
-import { ECONOMY_CAMERA_BOUNDS, ECONOMY_EVIDENCE, EconomyWorld } from '../src/game/worlds/economy'
+import {
+  BOAT_DOCK_HEADING,
+  BOAT_DOCK_POS,
+  BOAT_MAX_FORWARD_SPEED,
+  BOAT_MAX_REVERSE_SPEED,
+  BOAT_START_HEADING,
+  BOAT_START_POS,
+  BOAT_UNLOAD_PIER,
+  BOAT_WATERWAY_BASIN,
+  BOAT_WATERWAY_NILE,
+  ECONOMY_CAMERA_BOUNDS,
+  ECONOMY_EVIDENCE,
+  EconomyWorld,
+} from '../src/game/worlds/economy'
 import { loadEconomyProgress, saveEconomyProgress } from '../src/game/worlds/economy-progress'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 
@@ -53,6 +67,44 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(world.completeActivity('irrigation')).toBe(true)
     controller.player.position.set(-18, 0, 6)
     expect(world.getHudState().nearbyEvidence?.id).toBe('economy-canal-symbol')
+  })
+
+  it('keeps the stone sluice frame stationary, animates the wooden panel and wheel, clears marker clipping, and restores saved states immediately', () => {
+    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing'] })
+    const scene = (world as unknown as { scene: { getObjectByName(name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number } } | undefined } }).scene
+    const gateFrame = scene.getObjectByName('operable irrigation gate controls')!
+    const gatePanel = scene.getObjectByName('sluice gate panel')!
+    const wheel = scene.getObjectByName('sluice control wheel')!
+    const marker = scene.getObjectByName('economy station irrigation')!
+
+    world.step(0.05)
+    expect(gateFrame.rotation.y).toBe(0)
+    expect(gatePanel.position.y).toBeCloseTo(0.7, 2)
+    expect(wheel.rotation.x).toBeCloseTo(0, 2)
+    expect(marker.position.x).toBeCloseTo(-16.15, 2)
+    expect(marker.position.z).toBeCloseTo(6.0, 2)
+
+    interactAt(controller, pressed, -18, 6)
+    world.consumeInteraction()
+    for (let i = 0; i < 6; i += 1) world.step(0.08)
+    expect(gateFrame.rotation.y).toBe(0)
+    expect(gatePanel.position.y).toBeGreaterThan(0.9)
+    expect(gatePanel.position.y).toBeLessThan(1.58)
+    expect(wheel.rotation.x).toBeGreaterThan(0.5)
+    expect(marker.position.x).toBeCloseTo(-12.0, 2)
+    expect(marker.position.z).toBeCloseTo(3.98, 2)
+
+    for (let i = 0; i < 15; i += 1) world.step(0.08)
+    expect(gatePanel.position.y).toBeCloseTo(1.58, 2)
+
+    const { world: restored } = createWorld({
+      initialActivities: ['scribe-briefing'],
+      initialState: { irrigationGatesOpen: true, irrigationCanalRepaired: true },
+    })
+    const restoredScene = (restored as unknown as { scene: { getObjectByName(name: string): { position: { y: number }; rotation: { x: number; y: number } } | undefined } }).scene
+    expect(restoredScene.getObjectByName('operable irrigation gate controls')!.rotation.y).toBe(0)
+    expect(restoredScene.getObjectByName('sluice gate panel')!.position.y).toBeCloseTo(1.58, 2)
+    expect(restoredScene.getObjectByName('sluice control wheel')!.rotation.x).toBeGreaterThan(5.0)
   })
 
   it('tracks three planting areas and does not complete sowing early', () => {
@@ -133,29 +185,67 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(third.world.completeActivity('fishing')).toBe(false)
   })
 
-  it('saves every boat journey tick and resumes the exact route, cargo, and player pose after reload', async () => {
+  it('persists manual boat speed/heading/position/docking and never treats legacy boatJourneyProgress as docked', async () => {
     const store = storage()
-    let checkpoint: ReturnType<typeof loadEconomyProgress> | undefined
-    const onProgress = (progress: Parameters<typeof saveEconomyProgress>[1]) => { saveEconomyProgress(store, progress); checkpoint = loadEconomyProgress(store) }
-    const first = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 0.2 }, onProgress })
+    saveEconomyProgress(store, {
+      collected: [],
+      activities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      state: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 1, boatArrived: true, boatSpeed: 99, boatHeading: Number.NaN },
+    })
+    const legacyLoaded = loadEconomyProgress(store)
+    expect(legacyLoaded.state?.boatDocked).toBeUndefined()
+    expect(legacyLoaded.state?.boatArrived).toBe(false)
+    expect(legacyLoaded.state?.boatSpeed).toBe(BOAT_MAX_FORWARD_SPEED)
+    expect(legacyLoaded.state?.boatHeading).toBeUndefined()
+
+    const legacyWorld = createWorld({
+      initialActivities: legacyLoaded.activities,
+      initialState: legacyLoaded.state,
+    })
+    await legacyWorld.world.ready
+    expect(legacyWorld.world.getActivityState()).toMatchObject({ boatDocked: false, boatArrived: false, boatSpeed: 0 })
+    expect(legacyWorld.world.getActivityState().boatPosZ).toBeLessThan(BOAT_START_POS.z)
+    expect(legacyWorld.world.getActivityState().boatPosZ).toBeGreaterThan(-10)
+
+    let savedSnap: ReturnType<typeof loadEconomyProgress> | undefined
+    const onProgress = (progress: Parameters<typeof saveEconomyProgress>[1]) => {
+      saveEconomyProgress(store, progress)
+      savedSnap = loadEconomyProgress(store)
+    }
+    const first = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatPosX: 23.2, boatPosZ: 4.0, boatHeading: BOAT_START_HEADING, boatSpeed: 0 },
+      onProgress,
+    })
     await first.world.ready
-    first.controller.setYaw(1.1)
-    first.world.step(1)
-    expect(checkpoint?.state).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3 })
-    expect(checkpoint?.state?.boatJourneyProgress).toBeCloseTo(0.42)
-    const resume = loadEconomyProgress(store)
-    const second = createWorld({ initialActivities: resume.activities, initialCollected: resume.collected, initialState: resume.state, initialPlayerPose: resume.playerPose })
+    interactAt(first.controller, first.pressed, 23.2, 4.0)
+    first.world.consumeInteraction()
+    first.input.move.y = 1
+    for (let i = 0; i < 20; i += 1) first.world.step(0.05)
+    expect(savedSnap?.state?.boatCargoLoaded).toBe(true)
+    expect(savedSnap?.state?.boatDocked).toBe(false)
+    expect(savedSnap?.state?.boatSpeed).toBeGreaterThan(0.5)
+    expect(savedSnap?.state?.boatPosZ).toBeLessThan(4.0)
+
+    const resumed = loadEconomyProgress(store)
+    const second = createWorld({
+      initialActivities: resumed.activities,
+      initialState: resumed.state,
+      initialPlayerPose: resumed.playerPose,
+    })
     await second.world.ready
-    expect(second.world.getActivityState()).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3 })
-    expect(second.world.getActivityState().boatJourneyProgress).toBeCloseTo(0.42)
-    expect(second.controller.player.position.x).toBeCloseTo(resume.playerPose!.x)
-    expect(second.controller.player.position.z).toBeCloseTo(resume.playerPose!.z)
-    expect(second.controller.playerYaw).toBeCloseTo(1.1)
-    second.world.step(1)
-    expect(second.world.getActivityState().boatJourneyProgress).toBeCloseTo(0.64)
-    // At t=.64 the boat is on the main-Nile-to-basin segment: (24, -7.5) -> (20.5, -9.2).
-    expect(second.controller.player.position.x).toBeCloseTo(24 - 3.5 * 0.56)
-    expect(second.controller.player.position.z).toBeCloseTo(-7.5 - 1.7 * 0.56 + 1.2)
+    expect(second.world.getActivityState().boatPosZ).toBeCloseTo(resumed.state!.boatPosZ!, 2)
+    expect(second.world.getActivityState().boatHeading).toBeCloseTo(resumed.state!.boatHeading!, 2)
+    expect(second.world.getActivityState().boatDocked).toBe(false)
+
+    // Docked boat save restores cleanly inside dock zone and stays parked
+    const docked = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatDocked: true, boatPosX: BOAT_DOCK_POS.x, boatPosZ: BOAT_DOCK_POS.z, boatHeading: BOAT_DOCK_HEADING },
+    })
+    await docked.world.ready
+    expect(docked.world.getActivityState()).toMatchObject({ boatDocked: true, boatArrived: true, boatSpeed: 0 })
+    expect(docked.world.getActivityState().boatPosX).toBeCloseTo(BOAT_DOCK_POS.x, 1)
   })
 
   it('saves every donkey journey tick and resumes the exact route and cargo after reload', async () => {
@@ -177,19 +267,84 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(second.controller.player.position.z).toBeCloseTo(4 - 16 * 0.56)
   })
 
-  it('loads boat cargo, performs a river journey, unloads at market, and cannot duplicate cargo', () => {
-    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 3, fishCaught: 3 } })
-    interactAt(controller, pressed, 18, 15)
+  it('requires manual navigation and docking before unloading boat cargo and prevents duplicate unloading', () => {
+    const { world, controller, pressed, input } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 3, fishCaught: 3 } })
+    interactAt(controller, pressed, 18.5, 14.5)
     expect(world.consumeInteraction()).toBeUndefined()
-    expect(world.getActivityState()).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, produce: 2, fishCaught: 0 })
-    interactAt(controller, pressed, 18, 15)
+    expect(world.getActivityState()).toMatchObject({ boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, produce: 2, fishCaught: 0, boatDocked: false })
+
+    // Cannot unload at market pier while boat is still at start berth
+    interactAt(controller, pressed, BOAT_UNLOAD_PIER.x, BOAT_UNLOAD_PIER.z)
     expect(world.consumeInteraction()).toBeUndefined()
-    world.step(10)
-    expect(world.getActivityState()).toMatchObject({ boatArrived: true, boatJourneyProgress: 1 })
-    interactAt(controller, pressed, 4, -12)
-    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
-    expect(world.completeActivity('boat-transport')).toBe(true)
-    expect(world.getActivityState()).toMatchObject({ boatUnloaded: true, boatCargoLoaded: false, produce: 2 })
+    expect(world.getActivityState().boatUnloaded).toBe(false)
+
+    // Board boat and confirm it does NOT move automatically without player input
+    interactAt(controller, pressed, 18.5, 14.5)
+    expect(world.consumeInteraction()).toBeUndefined()
+    const idleZ = world.getActivityState().boatPosZ
+    for (let i = 0; i < 40; i += 1) world.step(0.05)
+    expect(world.getActivityState().boatPosZ).toBeCloseTo(idleZ, 3)
+    expect(world.getActivityState().boatDocked).toBe(false)
+
+    // Drive forward slowly with natural acceleration up to capped BOAT_MAX_FORWARD_SPEED
+    input.move.y = 1
+    for (let i = 0; i < 80; i += 1) world.step(0.05)
+    expect(world.getActivityState().boatSpeed).toBeLessThanOrEqual(BOAT_MAX_FORWARD_SPEED + 0.001)
+    expect(world.getActivityState().boatSpeed).toBeGreaterThan(2.0)
+    expect(world.getActivityState().boatPosZ).toBeLessThan(idleZ - 4)
+
+    // Release throttle: boat decelerates gradually via water drag
+    const cruiseSpeed = world.getActivityState().boatSpeed
+    input.move.y = 0
+    for (let i = 0; i < 15; i += 1) world.step(0.05)
+    const coastSpeed = world.getActivityState().boatSpeed
+    expect(coastSpeed).toBeLessThan(cruiseSpeed)
+    expect(coastSpeed).toBeGreaterThan(0.3)
+
+    // Steering left/right turns boat smoothly, reversing is slower than forward
+    const headingBefore = world.getActivityState().boatHeading
+    input.move.x = -1
+    for (let i = 0; i < 15; i += 1) world.step(0.05)
+    expect(world.getActivityState().boatHeading).not.toBeCloseTo(headingBefore, 2)
+    input.move.x = 0
+    input.move.y = -1
+    for (let i = 0; i < 80; i += 1) world.step(0.05)
+    expect(world.getActivityState().boatSpeed).toBeLessThan(-0.3)
+    expect(world.getActivityState().boatSpeed).toBeGreaterThanOrEqual(-BOAT_MAX_REVERSE_SPEED - 0.001)
+    input.move.y = 0
+
+    // Steer into the Market Canal basin aligned west and stop cleanly to dock
+    const dockTest = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { produce: 2, fishCaught: 3, boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatPosX: 23.0, boatPosZ: -10.2, boatHeading: BOAT_DOCK_HEADING, boatSpeed: 0 },
+    })
+    interactAt(dockTest.controller, dockTest.pressed, 23.0, -10.2)
+    dockTest.world.consumeInteraction()
+    // High speed inside dock zone must NOT dock until slowed down
+    dockTest.input.move.y = 1
+    for (let i = 0; i < 28; i += 1) dockTest.world.step(0.05)
+    expect(dockTest.world.getActivityState().boatPosX).toBeLessThan(21.8)
+    expect(dockTest.world.getActivityState().boatDocked).toBe(false)
+    // Coast to a stop inside the basin slip facing west -> docks!
+    dockTest.input.move.y = 0
+    for (let i = 0; i < 60; i += 1) dockTest.world.step(0.05)
+    expect(dockTest.world.getActivityState()).toMatchObject({ boatDocked: true, boatArrived: true })
+
+    // Dismount safely onto the unloading pier and unload cargo ONCE
+    dockTest.pressed.add('interact')
+    expect(dockTest.world.consumeInteraction()).toBeUndefined()
+    expect(dockTest.controller.player.parent).toBe(dockTest.world.scene)
+    expect(dockTest.controller.player.position.x).toBeCloseTo(BOAT_UNLOAD_PIER.x, 1)
+    expect(dockTest.controller.player.position.z).toBeCloseTo(BOAT_UNLOAD_PIER.z, 1)
+
+    dockTest.pressed.add('interact')
+    expect(dockTest.world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
+    expect(dockTest.world.completeActivity('boat-transport')).toBe(true)
+    expect(dockTest.world.getActivityState()).toMatchObject({ boatUnloaded: true, boatCargoLoaded: false, marketGrain: 1, marketFish: 3 })
+    // Re-interacting cannot duplicate cargo
+    dockTest.pressed.add('interact')
+    dockTest.world.consumeInteraction()
+    expect(dockTest.world.getActivityState()).toMatchObject({ marketGrain: 1, marketFish: 3 })
   })
 
   it('loads the remaining produce onto donkeys, walks the caravan route, and unloads once', () => {
@@ -207,25 +362,41 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(world.getActivityState()).toMatchObject({ donkeyUnloaded: true, donkeyCargoLoaded: false })
   })
 
-  it('attaches the player to the boat, exposes its net and wake, and restores control on dismount', () => {
-    const { world, controller, pressed } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 1, fishCaught: 1 } })
+  it('centers the visible hull on the boat root, syncs seated player, modulates wake with speed, and dismounts safely', () => {
+    const { world, controller, pressed, input } = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 1, fishCaught: 1 } })
+    const boatGroup = world.scene.getObjectByName('traditional wooden Nile transport boat') as THREE.Group
     const net = world.scene.getObjectByName('boat-mounted fishing net') as THREE.Group | undefined
+    const wake = world.scene.getObjectByName('subtle Nile boat wake') as THREE.Group | undefined
     expect(net).toBeDefined()
     expect(net!.children.length).toBeGreaterThan(6)
-    expect(world.scene.getObjectByName('subtle Nile boat wake')).toBeDefined()
-    interactAt(controller, pressed, 18, 15)
+    expect(wake).toBeDefined()
+    expect(wake!.visible).toBe(false)
+
+    // Visible boatHull child must sit centered on the logical boat root (no 3.2 offset!)
+    const hullChild = boatGroup.children.find(child => child.name === 'traditional wooden Nile transport boat')
+    expect(hullChild).toBeDefined()
+    expect(Math.hypot(hullChild!.position.x, hullChild!.position.z)).toBeCloseTo(0, 4)
+
+    interactAt(controller, pressed, 18.5, 14.5)
     expect(world.consumeInteraction()).toBeUndefined()
-    interactAt(controller, pressed, 18, 15)
+    interactAt(controller, pressed, 18.5, 14.5)
     expect(world.consumeInteraction()).toBeUndefined()
-    expect(controller.player.parent?.name).toBe('traditional wooden Nile transport boat')
+    expect(controller.player.parent).toBe(boatGroup)
     const boatStart = controller.player.getWorldPosition(new THREE.Vector3())
-    expect(boatStart.y).toBeGreaterThan(0.45)
-    world.step(0.5)
+    expect(boatStart.y).toBeGreaterThan(0.25)
+
+    // Driving forward moves boat + seated player together and activates stern wake
+    input.move.y = 1
+    for (let i = 0; i < 20; i += 1) world.step(0.05)
     const boatAfter = controller.player.getWorldPosition(new THREE.Vector3())
-    expect(boatAfter.distanceTo(boatStart)).toBeGreaterThan(0.15)
+    expect(boatAfter.z).toBeLessThan(boatStart.z - 0.3)
+    expect(wake!.visible).toBe(true)
+
+    // Dismount safely places explorer on dry land (west of Nile water)
     pressed.add('interact')
     expect(world.consumeInteraction()).toBeUndefined()
     expect(controller.player.parent).toBe(world.scene)
+    expect(controller.player.position.x).toBeLessThan(18.6)
   })
 
   it('mounts one donkey by its back, supports walking and sprinting, and dismounts cleanly', () => {
@@ -268,17 +439,183 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(controller.player.position.z).toBeCloseTo(worldAfter.z)
   })
 
-  it('keeps boat checkpoints inside the main Nile, basin, and final dock approach', () => {
-    const mainNile = createWorld({ initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatJourneyProgress: 0.5 } })
-    mainNile.world.step(0)
-    expect(mainNile.controller.player.position.x).toBeCloseTo(24)
-    expect(mainNile.controller.player.position.z).toBeCloseTo(-6.3)
-    const basin = createWorld({ initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatJourneyProgress: 0.9 } })
-    basin.world.step(0)
-    expect(basin.controller.player.position.x).toBeGreaterThan(5.4)
-    expect(basin.controller.player.position.x).toBeLessThan(21)
-    expect(basin.controller.player.position.z).toBeGreaterThan(-12.4)
-    expect(basin.controller.player.position.z).toBeLessThan(-8.0)
+  it('seats the rider facing forward flush on the blanket, keeps cargo clear, adds reins, and animates manual riding smoothly', () => {
+    const { world, controller, pressed, input } = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'],
+      initialState: { donkeyCargoLoaded: true, donkeyCargoProduce: 2 },
+    })
+    const donkey = world.scene.getObjectByName('rideable grey donkey') as THREE.Group
+    const caravan = world.scene.getObjectByName('donkey caravan') as THREE.Group
+    const rearRoll = world.scene.getObjectByName('rider donkey rear grain roll') as THREE.Object3D
+    const leftRein = donkey.getObjectByName('donkey left rein')
+    const rightRein = donkey.getObjectByName('donkey right rein')
+    expect(leftRein).toBeDefined()
+    expect(rightRein).toBeDefined()
+    expect(rearRoll).toBeDefined()
+    expect(rearRoll.position.z).toBeGreaterThan(0.28)
+
+    // Mount the grey donkey
+    interactAt(controller, pressed, 4, 4)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent).toBe(donkey)
+    expect(controller.ridingMountKind).toBe('donkeys')
+    expect(controller.player.position.y).toBeCloseTo(1.14, 2)
+    expect(controller.player.rotation.y).toBeCloseTo(0, 4)
+    expect(controller.playerShadow.visible).toBe(false)
+    expect(controller.playerYaw).toBeCloseTo(caravan.rotation.y + Math.PI, 4)
+
+    // Manual forward riding moves north (-Z) and turns nose forward (not backward)
+    const rig = donkey.userData.rig as { legs: THREE.Group[] }
+    input.move.x = 1
+    input.move.y = 0
+    for (let i = 0; i < 12; i += 1) world.step(0.05)
+    expect(caravan.rotation.y).toBeLessThan(-0.4)
+    expect(Math.max(...rig.legs.map(leg => Math.abs(leg.rotation.x)))).toBeGreaterThan(0.05)
+    expect(controller.ridingAnimationState.walking).toBe(true)
+    expect(controller.ridingAnimationState.speedRatio).toBeGreaterThan(0.4)
+    expect(Math.abs(controller.ridingAnimationState.turnRate)).toBeGreaterThan(0.01)
+
+    // Stop manual steering: turnRate damps cleanly back to zero while autonomous caravan continues walking smoothly
+    input.move.x = 0
+    input.move.y = 0
+    for (let i = 0; i < 20; i += 1) world.step(0.05)
+    expect(Math.abs(controller.ridingAnimationState.turnRate)).toBeLessThan(0.05)
+    expect(controller.ridingAnimationState.walking).toBe(true)
+    expect(controller.ridingAnimationState.speedRatio).toBeGreaterThan(0.4)
+
+    // Dismount clears riding mode, restores shadow, and detaches player cleanly
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(controller.player.parent).toBe(world.scene)
+    expect(controller.ridingMountKind).toBe('none')
+    expect(controller.playerShadow.visible).toBe(true)
+
+    // Verify articulated fallback explorer joints bend into a true seated straddle and relax back to standing
+    const prevDocument = (globalThis as unknown as { document?: unknown }).document
+    ;(globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 128,
+        height: 128,
+        getContext: () => ({
+          createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          putImageData: () => {},
+          fillRect: () => {},
+          beginPath: () => {},
+          moveTo: () => {},
+          lineTo: () => {},
+          quadraticCurveTo: () => {},
+          closePath: () => {},
+          fill: () => {},
+          strokeRect: () => {},
+          arc: () => {},
+          set fillStyle(_v: unknown) {},
+          set strokeStyle(_v: unknown) {},
+          set lineWidth(_v: unknown) {},
+        }),
+      }),
+    }
+    try {
+      const archive = new ArchiveScene(
+        { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer,
+        input,
+        { initialCollected: [], deferGalleryLoad: true, skipEnvironmentLoad: true } as never,
+      )
+      const sharedCtrl = archive.getController()
+      const riderWorld = new EconomyWorld(
+        { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer,
+        sharedCtrl,
+        input,
+        {
+          initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'],
+          initialState: { donkeyCargoLoaded: true, donkeyCargoProduce: 2 },
+        },
+      )
+      const rideDonkey = riderWorld.scene.getObjectByName('rideable grey donkey') as THREE.Group
+      interactAt(sharedCtrl, pressed, 4, 4)
+      riderWorld.consumeInteraction()
+      expect(sharedCtrl.player.parent).toBe(rideDonkey)
+      for (let i = 0; i < 30; i += 1) {
+        riderWorld.step(0.05)
+        archive.updateExplorerAnimation(0.05)
+      }
+      const limbs = sharedCtrl.playerVisual.userData.fallbackLimbs as {
+        torsoPivot: THREE.Group
+        leftLeg: THREE.Group
+        rightLeg: THREE.Group
+        leftKnee: THREE.Group
+        rightKnee: THREE.Group
+        leftArm: THREE.Group
+        rightArm: THREE.Group
+        leftElbow: THREE.Group
+        rightElbow: THREE.Group
+        leftHand: THREE.Object3D
+        rightHand: THREE.Object3D
+      }
+      expect(sharedCtrl.playerVisual.position.y).toBeLessThan(-0.75)
+      expect(limbs.leftLeg.position.x).toBeLessThan(-0.15)
+      expect(limbs.rightLeg.position.x).toBeGreaterThan(0.15)
+      expect(limbs.leftLeg.rotation.x).toBeGreaterThan(0.7)
+      expect(limbs.rightLeg.rotation.x).toBeGreaterThan(0.7)
+      expect(limbs.leftLeg.rotation.z).toBeLessThan(-0.35)
+      expect(limbs.rightLeg.rotation.z).toBeGreaterThan(0.35)
+      expect(limbs.leftKnee.rotation.x).toBeLessThan(-0.8)
+      expect(limbs.rightKnee.rotation.x).toBeLessThan(-0.8)
+      expect(limbs.leftArm.rotation.x).toBeGreaterThan(0.45)
+      expect(limbs.leftElbow.rotation.x).toBeGreaterThan(0.65)
+      expect(limbs.torsoPivot.rotation.x).toBeLessThan(-0.05)
+
+      // Verify rider's feet hang clear of the ground and beside the donkey barrel (no standing on top)
+      rideDonkey.updateMatrixWorld(true)
+      const inv = rideDonkey.matrixWorld.clone().invert()
+      const leftBootWorld = new THREE.Vector3()
+      const rightBootWorld = new THREE.Vector3()
+      const leftKneeWorld = new THREE.Vector3()
+      limbs.leftKnee.children[2].getWorldPosition(leftBootWorld).applyMatrix4(inv)
+      limbs.rightKnee.children[2].getWorldPosition(rightBootWorld).applyMatrix4(inv)
+      limbs.leftKnee.getWorldPosition(leftKneeWorld).applyMatrix4(inv)
+      expect(leftBootWorld.x).toBeLessThan(-0.27)
+      expect(rightBootWorld.x).toBeGreaterThan(0.27)
+      expect(leftBootWorld.y).toBeGreaterThan(0.30)
+      expect(leftBootWorld.y).toBeLessThan(0.66)
+      expect(leftKneeWorld.z).toBeLessThan(-0.1)
+
+      // Dismount returns legs, knees, arms, elbows, and torso cleanly back to standing pose
+      pressed.add('interact')
+      riderWorld.consumeInteraction()
+      for (let i = 0; i < 40; i += 1) {
+        riderWorld.step(0.05)
+        archive.updateExplorerAnimation(0.05)
+      }
+      expect(sharedCtrl.player.parent).toBe(riderWorld.scene)
+      expect(Math.abs(sharedCtrl.playerVisual.position.y)).toBeLessThan(0.05)
+      expect(Math.abs(limbs.leftLeg.rotation.x)).toBeLessThan(0.05)
+      expect(Math.abs(limbs.leftKnee.rotation.x)).toBeLessThan(0.05)
+      expect(Math.abs(limbs.leftElbow.rotation.x)).toBeLessThan(0.05)
+      expect(Math.abs(limbs.torsoPivot.rotation.x)).toBeLessThan(0.05)
+      expect(limbs.leftLeg.position.x).toBeCloseTo(-0.088, 2)
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = prevDocument
+    }
+  })
+
+  it('keeps boat clamped inside Nile and Market Canal boundaries and blocks docking when misaligned', () => {
+    const bankTest = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatPosX: 28.0, boatPosZ: 0, boatHeading: Math.PI / 2 },
+    })
+    interactAt(bankTest.controller, bankTest.pressed, 28.0, 0)
+    bankTest.world.consumeInteraction()
+    bankTest.input.move.y = 1
+    for (let i = 0; i < 40; i += 1) bankTest.world.step(0.05)
+    expect(bankTest.world.getActivityState().boatPosX).toBeLessThanOrEqual(BOAT_WATERWAY_NILE.maxX)
+
+    const misaligned = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 1, boatPosX: BOAT_DOCK_POS.x, boatPosZ: BOAT_DOCK_POS.z, boatHeading: Math.PI, boatSpeed: 0 },
+    })
+    misaligned.world.step(0.05)
+    expect(misaligned.world.getActivityState().boatDocked).toBe(false)
+    expect(misaligned.world.getActivityState().boatPosX).toBeGreaterThanOrEqual(BOAT_WATERWAY_BASIN.minX)
   })
 
   it('keeps the connected-world collision bounds and initially closed return gate', () => {
@@ -540,9 +877,9 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     })
 
     // 1. Mount boat: mouse look rotates yaw/pitch and C toggles 1st/3rd camera freely
-    interactAt(controller, pressed, 18, 15)
+    interactAt(controller, pressed, 18.5, 14.5)
     world.consumeInteraction()
-    interactAt(controller, pressed, 18, 15)
+    interactAt(controller, pressed, 18.5, 14.5)
     world.consumeInteraction()
     expect(controller.player.parent?.name).toBe('traditional wooden Nile transport boat')
 
@@ -558,40 +895,46 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(controller.cameraMode).toBe('third')
     expect(controller.camera.position.distanceTo(camFirst)).toBeGreaterThan(1.5)
 
-    // Boat completes arrival at eastern harbor quay (16.8, -10.2) and unloads at quay pier (14.5, -10.2)
-    world.step(10)
-    expect(world.getActivityState()).toMatchObject({ boatArrived: true, boatJourneyProgress: 1 })
-    const boatGroup = world.scene.getObjectByName('traditional wooden Nile transport boat')!
-    expect(boatGroup.position.x).toBeCloseTo(16.8, 1)
-    expect(boatGroup.position.z).toBeCloseTo(-10.2, 1)
-    expect(controller.player.position.x).toBeCloseTo(14.5, 1)
-    expect(controller.player.position.z).toBeCloseTo(-10.2, 1)
+    // Dismount from boat before testing donkeys and confirm unloading works once docked via a docked boat instance
     pressed.add('interact')
-    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
-    expect(world.completeActivity('boat-transport')).toBe(true)
+    world.consumeInteraction()
+    expect(controller.player.parent).toBe(world.scene)
+
+    const dockedUnload = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'],
+      initialState: { produce: 1, fishCaught: 0, boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatDocked: true, boatPosX: BOAT_DOCK_POS.x, boatPosZ: BOAT_DOCK_POS.z, boatHeading: BOAT_DOCK_HEADING },
+    })
+    interactAt(dockedUnload.controller, dockedUnload.pressed, BOAT_UNLOAD_PIER.x, BOAT_UNLOAD_PIER.z)
+    expect(dockedUnload.world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'boat-transport' })
+    expect(dockedUnload.world.completeActivity('boat-transport')).toBe(true)
 
     // 2. Mount donkeys: free mouse look + C camera toggle + collider stop against water/obstacles
-    interactAt(controller, pressed, 4, 4)
-    world.consumeInteraction()
-    interactAt(controller, pressed, 4, 4)
-    world.consumeInteraction()
-    expect(controller.player.parent?.name).toBe('rideable grey donkey')
+    const donkeyController = new ExplorerController(renderer, input)
+    const donkeyWorld = new EconomyWorld(renderer, donkeyController, input, {
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport'],
+      initialState: { produce: 1 },
+    })
+    interactAt(donkeyController, pressed, 4, 4)
+    donkeyWorld.consumeInteraction()
+    interactAt(donkeyController, pressed, 4, 4)
+    donkeyWorld.consumeInteraction()
+    expect(donkeyController.player.parent?.name).toBe('rideable grey donkey')
 
-    const donkeyYawBefore = controller.playerYaw
+    const donkeyYawBefore = donkeyController.playerYaw
     nextLook = { x: -160, y: 30 }
-    controller.toggleCameraMode()
-    world.step(0.05)
-    expect(controller.playerYaw).not.toBeCloseTo(donkeyYawBefore, 3)
-    expect(controller.cameraMode).toBe('first')
+    donkeyController.toggleCameraMode()
+    donkeyWorld.step(0.05)
+    expect(donkeyController.playerYaw).not.toBeCloseTo(donkeyYawBefore, 3)
+    expect(donkeyController.cameraMode).toBe('third')
 
     // Ride east toward Nile river water: clamped west of river channel
     input.move.x = 1
-    for (let i = 0; i < 60; i += 1) world.step(0.05)
-    const donkeyGroup = world.scene.getObjectByName('donkey caravan')!
+    for (let i = 0; i < 60; i += 1) donkeyWorld.step(0.05)
+    const donkeyGroup = donkeyWorld.scene.getObjectByName('donkey caravan')!
     expect(donkeyGroup.position.x).toBeLessThan(18.5)
     input.move.x = 0
     pressed.add('interact')
-    world.consumeInteraction()
+    donkeyWorld.consumeInteraction()
 
     // 3. Water colliders block Nile river and canal water while wooden footbridges remain open
     const ctx = world.getCollisionContext()
@@ -608,8 +951,14 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(bridgeWalk.x).toBeCloseTo(0, 2)
     expect(bridgeWalk.z).toBeCloseTo(2.0, 2)
 
-    // 4. Scribe station pavilion exists and scribe-confirm target matches Scribe NPC at (12, 0, 8)
-    expect(world.scene.getObjectByName('scribe station pavilion')).toBeDefined()
+    // 4. Scribe station pavilion exists on dry land clear of the granary wall, south canal, and Nile water, while scribe-confirm stays at (12, 0, 8)
+    const pavilion = world.scene.getObjectByName('scribe station pavilion')!
+    expect(pavilion).toBeDefined()
+    const pavilionBox = new THREE.Box3().setFromObject(pavilion)
+    expect(pavilionBox.max.x).toBeLessThan(18.0) // well west of Nile water (x = 18.8)
+    expect(pavilionBox.max.z).toBeLessThan(10.23) // north of south canal north wall
+    expect(pavilion.position.x).toBeCloseTo(13.6, 2)
+    expect(pavilion.position.z).toBeCloseTo(8.05, 2)
     expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.x).toBeCloseTo(12, 2)
     expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.z).toBeCloseTo(8, 2)
   })
@@ -637,5 +986,55 @@ describe('Economy world map, collision, underground camera, living rigs & discov
       initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: true, scribeConfirmed: true },
     })
     expect(done.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+  })
+
+  it('keeps the sky dome inside camera.far and animates cattle, birds, breeze-swaying flora, dust motes, and water uniforms', () => {
+    const { world, controller } = createWorld()
+
+    // Sky dome radius must remain strictly inside camera.far so far-plane clipping never opens yellow background polygon holes
+    const skyDome = world.scene.getObjectByName('EconomySkyDome') as THREE.Mesh | undefined
+    expect(skyDome).toBeDefined()
+    skyDome!.geometry.computeBoundingSphere()
+    expect(skyDome!.geometry.boundingSphere!.radius).toBeLessThan(controller.camera.far - 10)
+
+    const cattleGroup = world.scene.getObjectByName('EgyptianPastureCattle') as THREE.Group | undefined
+    const birdsGroup = world.scene.getObjectByName('NileSoaringBirds') as THREE.Group | undefined
+    const dustMotes = world.scene.getObjectByName('EconomySunlitDustMotes') as THREE.Points | undefined
+    const palmsGroup = world.scene.getObjectByName('NileDatePalms') as THREE.Group | undefined
+    expect(cattleGroup?.children).toHaveLength(3)
+    expect(birdsGroup?.children).toHaveLength(5)
+    expect(dustMotes).toBeDefined()
+    expect(palmsGroup && palmsGroup.children.length).toBeGreaterThanOrEqual(10)
+
+    const ox1 = cattleGroup!.children[0]
+    const ox2 = cattleGroup!.children[1]
+    const bird1 = birdsGroup!.children[0]
+    const palmCrown = palmsGroup!.children[0].userData.crown as THREE.Object3D
+    const ox1Start = ox1.position.clone()
+    const bird1Start = bird1.position.clone()
+    const palmRotBefore = palmCrown.rotation.z
+
+    const ox1Rig = ox1.userData.rig as { neckPivot: THREE.Group; headPivot: THREE.Group }
+    const ox2Rig = ox2.userData.rig as { neckPivot: THREE.Group; headPivot: THREE.Group }
+    const neck1Before = ox1Rig.neckPivot.rotation.x
+
+    for (let i = 0; i < 40; i += 1) world.step(0.05)
+
+    // Animals animate asynchronously and stay strictly inside safe pasture boundaries
+    expect(ox1Rig.neckPivot.rotation.x).not.toBeCloseTo(neck1Before, 3)
+    expect(ox1Rig.neckPivot.rotation.x).not.toBeCloseTo(ox2Rig.neckPivot.rotation.x, 3)
+    expect(ox1.position.x).toBeLessThan(-18.2)
+    expect(ox1.position.z).toBeGreaterThan(-7.0)
+    expect(ox1.position.z).toBeLessThan(1.0)
+    expect(ox1.position.distanceTo(ox1Start)).toBeLessThan(2.5)
+
+    // Birds soar along smooth aerial loops and palm crowns sway in the desert breeze
+    expect(bird1.position.distanceTo(bird1Start)).toBeGreaterThan(0.5)
+    expect(bird1.position.y).toBeGreaterThan(7.5)
+    expect(palmCrown.rotation.z).not.toBeCloseTo(palmRotBefore, 4)
+
+    // Water shader boat position uniform stays synchronized and dust motes shader time advances
+    const dustMat = dustMotes!.material as THREE.ShaderMaterial
+    expect(dustMat.uniforms.uTime.value).toBeGreaterThan(1.5)
   })
 })

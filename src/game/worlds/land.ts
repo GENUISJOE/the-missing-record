@@ -1115,7 +1115,7 @@ export class LandWorld {
     for (let i = 0; i < this.atenRayEmblems.length; i += 1) {
       this.atenRayEmblems[i].position.y = 2.95 + Math.sin(this.elapsed * 1.5 + i * 0.4) * 0.05
     }
-    this.afterlife.step(safeDt, this.elapsed)
+    this.afterlife.step(safeDt, this.elapsed, this.controller.player.position, this.controller.playerYaw)
 
     // Gradual zone lighting, SkyDome & shadow follow (fixed time of day, atmosphere shifts smoothly)
     _playerPos.copy(this.controller.player.position)

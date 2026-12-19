@@ -7,7 +7,7 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 export type KingdomProgress = { missions?: KingdomMissionId[]; state?: Partial<KingdomProgressState>; playerPose?: KingdomPlayerPose }
 
 const BOOLEAN_KEYS = [
-  'pharaohBriefed', 'officeInspected', 'unfinishedRecordCollected', 'palettePieceCollected', 'pharaohPaletteHandover', 'pharaohReported',
+  'pharaohBriefed', 'officeInspected', 'unfinishedRecordCollected', 'palettePieceCollected', 'pharaohPaletteInspected', 'pharaohReported',
   'grainStoreVisited', 'grainRecordInspected', 'grainRecordsCorrected', 'vizierReported',
   'craftsmanBriefed', 'brickMixPrepared', 'buildingRepaired', 'craftsmanReported',
   'workerBriefed', 'loomPrepared', 'clothCompleted', 'workerReported',
@@ -19,6 +19,11 @@ function validateState(value: unknown): Partial<KingdomProgressState> | undefine
   const raw = value as Record<string, unknown>
   const state: Partial<KingdomProgressState> = {}
   for (const key of BOOLEAN_KEYS) if (typeof raw[key] === 'boolean') state[key] = raw[key] as never
+  // Backward compatibility: migrate legacy saved handover flag into the non-surrender inspection flag
+  const legacyKey = 'pharaohPaletteHandover'
+  if (typeof raw[legacyKey] === 'boolean' && raw[legacyKey] && state.pharaohPaletteInspected === undefined) {
+    state.pharaohPaletteInspected = true
+  }
   for (const key of NUMBER_KEYS) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) state[key] = Math.max(0, Math.floor(raw[key] as number)) as never
   return Object.keys(state).length ? state : undefined
 }

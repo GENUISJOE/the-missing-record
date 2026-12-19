@@ -580,6 +580,11 @@ export class ArchiveUi {
         <h3>المرجع في الكتاب المدرسي</h3>
         <p>${this.escape(d.reference)}</p>
       </section>
+      ${world === 'land' && record.id === LAND_EVIDENCE.id ? `
+      <section class="edu-section edu-significance">
+        <h3>البردية في حوزتك · الخطوة التالية</h3>
+        <p>أصبحت البردية المفقودة الآن بحوزتك — ستحتفظ بها معك دون تسليمها لأي شخصية. عُد مباشرة إلى قاعة الأرشيف لاستكمال السجل التاريخي.</p>
+      </section>` : ''}
       <div class="clue-card">
         <span>التمييز بين التاريخ واللعبة</span>
         <p class="inspection-fiction">${this.escape(d.fictionalNote)}</p>
@@ -606,7 +611,12 @@ export class ArchiveUi {
     this.inspectionPanel.scrollTop = 0
   }
 
-  showKingdomDialogue(missionId: KingdomMissionId, speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker', stage: 'briefing' | 'progress' | 'complete'): void {
+  showKingdomDialogue(
+    missionId: KingdomMissionId,
+    speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker',
+    stage: 'briefing' | 'progress' | 'complete',
+    paletteInspection = false,
+  ): void {
     const names = { pharaoh: 'الفرعون', vizier: 'الوزير', craftsman: 'الحرفي الماهر', worker: 'العامل الصناعي' } as const
     const classes = {
       pharaoh: 'الطبقة الأولى: الفرعون وأسرته. تمثل هذه الطبقة قمة المجتمع والسلطة الملكية في الدرس.',
@@ -620,23 +630,36 @@ export class ArchiveUi {
       'craftsman-bricks': 'مهمتك (٣ خطوات في ورشة الطوب): لن تتكرر نافذة الشرح أثناء العمل — نفّذ مباشرة بالمفتاح (E): ١) اخلط طين النيل بالقش، ٢) اكبس ٣ لبنات من الطوب (١/٣، ٢/٣، ٣/٣)، ٣) رمّم الجدار المتضرر ثم أبلغ الحرفي.',
       'worker-textiles': 'مهمتك (٣ خطوات في دار النسيج): نفّذ العمل مباشرة بالمفتاح (E) دون توقف: ١) جهّز خيوط السدى على النول، ٢) مرّر المكوك ٣ مرات (١/٣، ٢/٣، ٣/٣)، ٣) أتمّ نسج الكتان ثم أبلغ العامل.',
     }
-    const stageText = stage === 'briefing'
-      ? `${classes[speaker]}\n\n${missionText[missionId]}`
-      : stage === 'complete'
-        ? 'أحسنت. اكتملت المهمة التعليمية بنجاح، وسُجل تقدمك تلقائيًا.'
-        : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة.'
+    const stageText = paletteInspection
+      ? 'عاين الفرعون قطعة صلاية نعرمر المنحوتة التي احتفظت بها، وأكّد ارتباطها برموز توحيد مصر المبكر دون أن يتسلّمها أو يحتفظ بها.\n\nالقطعة المادية ما تزال بحوزتك وحدك. اتجه نحو بوابة العودة شمالًا واعبرها إلى قاعة الأرشيف لاستكمال صلاية نعرمر في الآلية المركزية.'
+      : stage === 'briefing'
+        ? `${classes[speaker]}\n\n${missionText[missionId]}`
+        : stage === 'complete'
+          ? 'أحسنت. اكتملت المهمة التعليمية بنجاح، وسُجل تقدمك تلقائيًا.'
+          : 'تابع الخطوة التالية في الهدف الظاهر أعلى الشاشة.'
     if (this.settingsOpen) this.closeSettings()
     this.inspectionOpen = true
     this.setInert(this.inspection, false)
     this.inspection.classList.remove('is-judgment')
     this.inspection.classList.add('is-open')
     this.inspection.setAttribute('aria-hidden', 'false')
-    this.inspectionPanel.dataset.mode = 'briefing'
-    this.inspectionModeBadge.textContent = stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'
-    this.inspectionSavedPill.textContent = 'يُحفظ التقدم تلقائيًا في سجل المملكة'
-    this.inspection.querySelector('.inspection-kicker')!.textContent = 'المملكة — الحياة الاجتماعية في مصر الفرعونية'
-    this.inspection.querySelector('.inspection-title')!.textContent = `${names[speaker]} · ${missionId === 'pharaoh-governor' ? 'الحاكم المهمل' : missionId === 'vizier-grain' ? 'مخازن الغلال' : missionId === 'craftsman-bricks' ? 'الطوب اللبن' : 'صناعة النسيج'}`
-    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(stageText).replace(/\n/g, '<br><br>')}</p><div class="clue-card"><span>تمييز التاريخ عن اللعبة</span><p class="inspection-fiction">معلومات الطبقات مستندة إلى الدرس المدرسي، أما المهمة والأحداث المحددة فهي سيناريو تعليمي متخيّل داخل اللعبة.</p></div>`
+    this.inspectionPanel.dataset.mode = paletteInspection ? 'discovery' : 'briefing'
+    this.inspectionModeBadge.textContent = paletteInspection
+      ? 'معاينة ومناقشة تاريخية'
+      : stage === 'complete' ? 'اكتملت المهمة' : 'حوار تعليمي'
+    this.inspectionSavedPill.textContent = paletteInspection
+      ? 'القطعة ما تزال بحوزتك · سجل المملكة'
+      : 'يُحفظ التقدم تلقائيًا في سجل المملكة'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = paletteInspection
+      ? 'القصر الملكي · الفرعون'
+      : 'المملكة — الحياة الاجتماعية في مصر الفرعونية'
+    this.inspection.querySelector('.inspection-title')!.textContent = paletteInspection
+      ? 'مناقشة قطعة صلاية نعرمر مع الفرعون'
+      : `${names[speaker]} · ${missionId === 'pharaoh-governor' ? 'الحاكم المهمل' : missionId === 'vizier-grain' ? 'مخازن الغلال' : missionId === 'craftsman-bricks' ? 'الطوب اللبن' : 'صناعة النسيج'}`
+    const noteText = paletteInspection
+      ? 'تستند فكرة صلاية نعرمر إلى أثر تاريخي حقيقي يوثّق توحيد مصر المبكر، بينما يظل هذا اللقاء الحواري والجزء المفقود عناصر قصصية متخيّلة داخل اللعبة.'
+      : 'معلومات الطبقات مستندة إلى الدرس المدرسي، أما المهمة والأحداث المحددة فهي سيناريو تعليمي متخيّل داخل اللعبة.'
+    this.inspectionBody.innerHTML = `<p class="inspection-description">${this.escape(stageText).replace(/\n/g, '<br><br>')}</p><div class="clue-card"><span>تمييز التاريخ عن اللعبة</span><p class="inspection-fiction">${this.escape(noteText)}</p></div>`
     this.backToNotebookBtn.hidden = true
     this.inspectionPanel.scrollTop = 0
   }

@@ -195,25 +195,8 @@ async function boot(): Promise<void> {
     } else {
       audio?.play('ui')
     }
-      ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
-    if (collectedNow && (record.id as string) === 'land-seal-fragment') {
-      pendingFollowupHandover = () => {
-        input.unlockPointer()
-        worlds?.setInputLocked(true)
-        audio?.play('win')
-        ui?.showHandoverModal({
-          kicker: 'حقل القصب (يارو) · إتمام البحث',
-          title: 'تسليم البردية المفقودة',
-          badge: 'توثيق القرينة النهائية',
-          pill: 'بوابة العودة مفتوحة للعبور',
-          description: 'تثبتت البردية المفقودة أمام شواهد حقل القصب وقاعة الحساب، وأُعيدت أمانتها إليك كاملة لتحملها خارج عالم الأرض.',
-          nextStep: 'اسلك طريق العودة المباشر جنوبًا، ثم اعبر بوابة العودة إلى قاعة الأرشيف وأودع البردية في الآلية المركزية.',
-        })
-      }
-    }
+    ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
   }
-
-  let pendingFollowupHandover: (() => void) | undefined
 
   const openStatueInfo = (statue: StatueInfo) => {
     if (!ui || !scene) return
@@ -268,12 +251,6 @@ async function boot(): Promise<void> {
     worlds?.setJudgmentFocus(null)
     worlds?.setJudgmentScaleMood('idle')
     syncWorldHud()
-    if (pendingFollowupHandover) {
-      const followup = pendingFollowupHandover
-      pendingFollowupHandover = undefined
-      followup()
-      return
-    }
     if (worlds) worlds.setInputLocked(false)
     else scene?.setInputLocked(false)
   }
@@ -610,18 +587,11 @@ async function boot(): Promise<void> {
       if (interaction.stage === 'progress') {
         audio?.play('pickup')
         ui?.showRestorationBanner(interaction.statusText ?? 'أُنجزت خطوة من المهمة — تابع الهدف الظاهر أعلى الشاشة.')
-      } else if (interaction.statusText === 'royal-handover') {
+      } else if (interaction.statusText === 'palette-inspection') {
         input.unlockPointer()
         worlds?.setInputLocked(true)
-        audio?.play('win')
-        ui?.showHandoverModal({
-          kicker: 'القصر الملكي · الفرعون',
-          title: 'تحقق الفرعون من قطعة صلاية نعرمر',
-          badge: 'تسليم ملكي موثق',
-          pill: 'بوابة العودة مفتوحة للعبور',
-          description: 'تفحّص الفرعون القطعة المنحوتة من صلاية نعرمر، وتحقّق من نقوشها الملكية، ثم أعادها إليك لتكتمل بها الصلاية غير المكتملة في قاعة الأرشيف.',
-          nextStep: 'اتجه إلى بوابة العودة شمالًا واعبرها نحو قاعة الأرشيف، ثم أودع القطعة في الآلية المركزية.',
-        })
+        audio?.play('ui')
+        ui?.showKingdomDialogue(interaction.missionId, interaction.speaker, interaction.stage, true)
       } else {
         input.unlockPointer()
         worlds?.setInputLocked(true)

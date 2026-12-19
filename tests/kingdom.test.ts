@@ -236,7 +236,7 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     expect(prop.visible).toBe(false)
   })
 
-  it('tracks active nextTarget across Kingdom missions, Pharaoh royal handover, and Return Gate', () => {
+  it('tracks active nextTarget across Kingdom missions directly to the Return Gate while offering optional non-surrender Pharaoh palette inspection', () => {
     const start = createWorld()
     expect(start.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'الفرعون' })
 
@@ -261,14 +261,52 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     })
     expect(paletteStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'evidence', label: 'قطعة صلاية نعرمر' })
 
-    const handoverStage = createWorld({
+    // After collecting the Narmer Palette piece, Kingdom is immediately complete and points directly to the Return Gate without requiring Pharaoh handover
+    const inspectionStage = createWorld({
       initialMissions: [...KINGDOM_MISSION_IDS],
-      initialState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: true, pharaohPaletteHandover: false },
+      initialState: { officeInspected: true, unfinishedRecordCollected: true, palettePieceCollected: true },
     })
-    expect(handoverStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'npc', label: 'سلّم الصلاية للفرعون' })
+    expect(inspectionStage.world.isWorldComplete()).toBe(true)
+    expect(inspectionStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+    expect(inspectionStage.world.getHudState().objective).toContain('احتفظ بقطعة صلاية نعرمر معك')
 
-    const res = action(handoverStage.world, handoverStage.controller, handoverStage.pressed, 18, 13)
-    expect(res).toMatchObject({ type: 'kingdom-dialogue', speaker: 'pharaoh', stage: 'complete', statusText: 'royal-handover' })
-    expect(handoverStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+    // Optional Pharaoh interaction inspects/discusses the palette while keeping it in player possession
+    inspectionStage.controller.player.position.set(18, 0, 13)
+    expect(inspectionStage.world.getHudState().nearbyActivity?.label).toContain('تبقى بحوزتك')
+    const res = action(inspectionStage.world, inspectionStage.controller, inspectionStage.pressed, 18, 13)
+    expect(res).toMatchObject({ type: 'kingdom-dialogue', speaker: 'pharaoh', stage: 'complete', statusText: 'palette-inspection' })
+    expect(inspectionStage.world.isEvidenceCollected('kingdom-palette-piece')).toBe(true)
+    expect(inspectionStage.world.getActivityState().palettePieceCollected).toBe(true)
+    expect(inspectionStage.world.getActivityState().pharaohPaletteInspected).toBe(true)
+    expect('pharaohPaletteHandover' in inspectionStage.world.getActivityState()).toBe(false)
+    expect(inspectionStage.world.getHudState().collected).toContain('kingdom-palette-piece')
+    expect(inspectionStage.world.scene.getObjectByName('Physical Narmer Palette fragment from existing model')?.visible).toBe(false)
+    expect(inspectionStage.world.getHudState().objective).toContain('مع احتفاظك الكامل بها')
+    expect(inspectionStage.world.getHudState().map?.nextTarget).toMatchObject({ kind: 'gate', label: 'بوابة العودة للأرشيف' })
+
+    // Subsequent discussion stays available and never transfers or removes the piece
+    const repeat = action(inspectionStage.world, inspectionStage.controller, inspectionStage.pressed, 18, 13)
+    expect(repeat).toMatchObject({ type: 'kingdom-dialogue', speaker: 'pharaoh', stage: 'complete', statusText: 'palette-inspection' })
+    expect(inspectionStage.world.isEvidenceCollected('kingdom-palette-piece')).toBe(true)
+  })
+
+  it('removes royal-handover and surrender wording from Kingdom runtime code while preserving ECONOMY scribe handover', async () => {
+    const fsModuleId: string = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      readFileSync(fileUrl: URL, encoding: 'utf8'): string
+    }
+    const mainSource = fs.readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+    const kingdomSource = fs.readFileSync(new URL('../src/game/worlds/kingdom.ts', import.meta.url), 'utf8')
+    const kingdomTypesSource = fs.readFileSync(new URL('../src/game/worlds/kingdom-types.ts', import.meta.url), 'utf8')
+
+    for (const source of [mainSource, kingdomSource, kingdomTypesSource]) {
+      expect(source).not.toContain('royal-handover')
+      expect(source).not.toContain('pharaohPaletteHandover')
+      expect(source).not.toContain('تسليم ملكي موثق')
+      expect(source).not.toContain('سلّم الصلاية للفرعون')
+    }
+    expect(mainSource).toContain("interaction.statusText === 'palette-inspection'")
+    expect(mainSource).toContain("interaction.activityId === 'scribe-confirm'")
+    expect(mainSource).toContain('اعتماد وتسليم سجل الزراعة المفقود')
   })
 })

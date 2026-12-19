@@ -289,11 +289,20 @@ export class ArchiveScene {
   private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
   private explorerState: ExplorerState = 'idle'
   private fallbackLimbs?: {
+    torsoPivot: THREE.Group
+    headPivot: THREE.Group
     leftLeg: THREE.Group
     rightLeg: THREE.Group
+    leftKnee: THREE.Group
+    rightKnee: THREE.Group
     leftArm: THREE.Group
     rightArm: THREE.Group
+    leftElbow: THREE.Group
+    rightElbow: THREE.Group
+    leftHand: THREE.Object3D
+    rightHand: THREE.Object3D
   }
+  private rideBlend = 0
   private readonly options: ArchiveOptions
   private elapsed = 0
   private explorerElapsed = 0
@@ -1170,27 +1179,99 @@ export class ArchiveScene {
   }
 
   private updateExplorer(dt: number): void {
+    const ridingDonkey = this.controller.ridingMountKind === 'donkeys'
     const moving = this.controller.moving
     const sprinting = this.controller.sprinting
     const grounded = this.controller.groundedState
-    const state: ExplorerState = !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
+    const state: ExplorerState = ridingDonkey ? 'idle' : !grounded ? 'jump' : moving ? sprinting ? 'run' : 'walk' : 'idle'
     this.playExplorerState(state)
-    const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.03 : 0.018) : 0
-    this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 12, dt)
+
+    const targetRide = ridingDonkey ? 1 : 0
+    this.rideBlend = THREE.MathUtils.damp(this.rideBlend, targetRide, ridingDonkey ? 9.5 : 14, dt)
+    this.playerVisual.userData.rideBlend = this.rideBlend
     this.explorerMixer?.update(dt)
 
-    if (!this.explorerMixer && this.fallbackLimbs) {
-      const targetSwing = !grounded
-        ? 0.42
-        : moving
-          ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.62 : 0.40)
-          : 0
-      const targetOpp = !grounded ? -0.32 : -targetSwing
-      const k = 1 - Math.exp(-13 * dt)
-      this.fallbackLimbs.leftLeg.rotation.x += (targetSwing - this.fallbackLimbs.leftLeg.rotation.x) * k
-      this.fallbackLimbs.rightLeg.rotation.x += (targetOpp - this.fallbackLimbs.rightLeg.rotation.x) * k
-      this.fallbackLimbs.leftArm.rotation.x += (targetOpp * 0.68 - this.fallbackLimbs.leftArm.rotation.x) * k
-      this.fallbackLimbs.rightArm.rotation.x += (targetSwing * 0.68 - this.fallbackLimbs.rightArm.rotation.x) * k
+    if (ridingDonkey) {
+      const rs = this.controller.ridingAnimationState
+      const b = this.rideBlend
+      const gp = rs.gaitPhase
+      const sr = THREE.MathUtils.clamp(rs.speedRatio, 0, 1)
+      const sp = rs.sprinting ? 1 : 0
+      const breath = Math.sin(this.explorerElapsed * 2.1)
+      const turnLean = THREE.MathUtils.clamp(rs.turnRate * 0.085, -0.14, 0.14)
+      const headTurn = THREE.MathUtils.clamp(-rs.turnRate * 0.13, -0.22, 0.22)
+      const legSway = Math.sin(gp) * (0.045 * sr + 0.03 * sp) + Math.sin(this.explorerElapsed * 1.4) * 0.012 * (1 - sr)
+      const pelvisDrop = THREE.MathUtils.lerp(-0.24, -0.82, THREE.MathUtils.smoothstep(b, 0, 1))
+      this.playerVisual.position.y = pelvisDrop + rs.donkeyBob * b
+
+      if (!this.explorerMixer && this.fallbackLimbs) {
+        const L = this.fallbackLimbs
+        const k = 1 - Math.exp(-12 * dt)
+        const targetHipX = THREE.MathUtils.lerp(0.088, 0.175, b)
+        L.leftLeg.position.x = THREE.MathUtils.lerp(L.leftLeg.position.x, -targetHipX, k)
+        L.rightLeg.position.x = THREE.MathUtils.lerp(L.rightLeg.position.x, targetHipX, k)
+
+        L.leftLeg.rotation.x += ((0.88 * b + legSway) - L.leftLeg.rotation.x) * k
+        L.rightLeg.rotation.x += ((0.88 * b - legSway * 0.65) - L.rightLeg.rotation.x) * k
+        L.leftLeg.rotation.z += ((-0.44 * b) - L.leftLeg.rotation.z) * k
+        L.rightLeg.rotation.z += ((0.44 * b) - L.rightLeg.rotation.z) * k
+
+        L.leftKnee.rotation.x += ((-1.10 * b - legSway * 0.55) - L.leftKnee.rotation.x) * k
+        L.rightKnee.rotation.x += ((-1.10 * b + legSway * 0.4) - L.rightKnee.rotation.x) * k
+        L.leftKnee.rotation.z += ((0.42 * b) - L.leftKnee.rotation.z) * k
+        L.rightKnee.rotation.z += ((-0.42 * b) - L.rightKnee.rotation.z) * k
+
+        L.torsoPivot.position.y = 0.94 + breath * 0.006 * b
+        L.torsoPivot.rotation.x += (((-0.09 - 0.05 * sr - 0.06 * sp + Math.sin(gp * 2) * 0.022 * sr) * b) - L.torsoPivot.rotation.x) * k
+        L.torsoPivot.rotation.z += (((turnLean + Math.sin(gp) * 0.026 * sr) * b) - L.torsoPivot.rotation.z) * k
+        L.torsoPivot.rotation.y += ((headTurn * 0.32 * b) - L.torsoPivot.rotation.y) * k
+
+        L.headPivot.rotation.x += (((0.08 + 0.04 * sr + 0.04 * sp) * b) - L.headPivot.rotation.x) * k
+        L.headPivot.rotation.y += ((headTurn * b) - L.headPivot.rotation.y) * k
+
+        const armSteady = -Math.sin(gp * 2) * 0.032 * sr + breath * 0.012
+        L.leftArm.rotation.x += (((0.58 + 0.07 * sr + armSteady) * b) - L.leftArm.rotation.x) * k
+        L.rightArm.rotation.x += (((0.58 + 0.07 * sr + armSteady) * b) - L.rightArm.rotation.x) * k
+        L.leftArm.rotation.z += ((0.18 * b) - L.leftArm.rotation.z) * k
+        L.rightArm.rotation.z += ((-0.18 * b) - L.rightArm.rotation.z) * k
+        L.leftElbow.rotation.x += (((0.82 + 0.08 * sr) * b) - L.leftElbow.rotation.x) * k
+        L.rightElbow.rotation.x += (((0.82 + 0.08 * sr) * b) - L.rightElbow.rotation.x) * k
+      }
+    } else {
+      const bob = moving && grounded ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.03 : 0.018) : 0
+      this.playerVisual.position.y = THREE.MathUtils.damp(this.playerVisual.position.y, bob, 14, dt)
+      if (!this.explorerMixer && this.fallbackLimbs) {
+        const L = this.fallbackLimbs
+        const targetSwing = !grounded
+          ? 0.42
+          : moving
+            ? Math.sin(this.explorerElapsed * (sprinting ? 13 : 8.8)) * (sprinting ? 0.62 : 0.40)
+            : 0
+        const targetOpp = !grounded ? -0.32 : -targetSwing
+        const k = 1 - Math.exp(-13 * dt)
+        L.leftLeg.position.x = THREE.MathUtils.lerp(L.leftLeg.position.x, -0.088, k)
+        L.rightLeg.position.x = THREE.MathUtils.lerp(L.rightLeg.position.x, 0.088, k)
+        L.leftLeg.rotation.x += (targetSwing - L.leftLeg.rotation.x) * k
+        L.rightLeg.rotation.x += (targetOpp - L.rightLeg.rotation.x) * k
+        L.leftLeg.rotation.z += (0 - L.leftLeg.rotation.z) * k
+        L.rightLeg.rotation.z += (0 - L.rightLeg.rotation.z) * k
+        L.leftKnee.rotation.x += (0 - L.leftKnee.rotation.x) * k
+        L.rightKnee.rotation.x += (0 - L.rightKnee.rotation.x) * k
+        L.leftKnee.rotation.z += (0 - L.leftKnee.rotation.z) * k
+        L.rightKnee.rotation.z += (0 - L.rightKnee.rotation.z) * k
+        L.torsoPivot.position.y = THREE.MathUtils.lerp(L.torsoPivot.position.y, 0.94, k)
+        L.torsoPivot.rotation.x += (0 - L.torsoPivot.rotation.x) * k
+        L.torsoPivot.rotation.y += (0 - L.torsoPivot.rotation.y) * k
+        L.torsoPivot.rotation.z += (0 - L.torsoPivot.rotation.z) * k
+        L.headPivot.rotation.x += (0 - L.headPivot.rotation.x) * k
+        L.headPivot.rotation.y += (0 - L.headPivot.rotation.y) * k
+        L.leftArm.rotation.x += (targetOpp * 0.68 - L.leftArm.rotation.x) * k
+        L.rightArm.rotation.x += (targetSwing * 0.68 - L.rightArm.rotation.x) * k
+        L.leftArm.rotation.z += (0 - L.leftArm.rotation.z) * k
+        L.rightArm.rotation.z += (0 - L.rightArm.rotation.z) * k
+        L.leftElbow.rotation.x += (0 - L.leftElbow.rotation.x) * k
+        L.rightElbow.rotation.x += (0 - L.rightElbow.rotation.x) * k
+      }
     }
 
     if (this.controller.cameraMode === 'third') {
@@ -2342,72 +2423,99 @@ export class ArchiveScene {
     const buckle = this.box(0.05, 0.04, 0.02, 0, 0.945, -0.102, this.gold, false, true)
     this.playerVisual.add(pelvis, belt, buckle)
 
+    // Articulated upper-body pivot at waist (y = 0.94) overlapping the belt so forward lean never opens a gap
+    const torsoPivot = new THREE.Group()
+    torsoPivot.name = 'explorer torso pivot'
+    torsoPivot.position.set(0, 0.94, 0)
+
     // Upper shirt torso + tailored khaki field vest with front pocket reliefs
-    const torso = this.rounded(0.33, 0.48, 0.19, 0.04, shirt)
-    torso.position.set(0, 1.19, 0)
-    const fieldVest = this.rounded(0.35, 0.41, 0.205, 0.035, vest)
-    fieldVest.position.set(0, 1.18, 0)
+    const torso = this.rounded(0.33, 0.50, 0.19, 0.04, shirt)
+    torso.position.set(0, 0.24, 0)
+    const fieldVest = this.rounded(0.35, 0.44, 0.205, 0.035, vest)
+    fieldVest.position.set(0, 0.225, 0)
     const pocketL = this.rounded(0.085, 0.10, 0.02, 0.008, packMat)
-    pocketL.position.set(-0.085, 1.24, -0.102)
+    pocketL.position.set(-0.085, 0.30, -0.102)
     const pocketR = pocketL.clone()
     pocketR.position.x = 0.085
-    this.playerVisual.add(torso, fieldVest, pocketL, pocketR)
+    torsoPivot.add(torso, fieldVest, pocketL, pocketR)
 
     // Slim modern canvas backpack (+Z rear, compact depth to avoid corridor clipping)
     const backpack = this.rounded(0.24, 0.34, 0.11, 0.03, packMat)
-    backpack.position.set(0, 1.20, 0.15)
+    backpack.position.set(0, 0.26, 0.15)
     const packFlap = this.rounded(0.245, 0.09, 0.12, 0.02, bootMat)
-    packFlap.position.set(0, 1.33, 0.155)
-    this.playerVisual.add(backpack, packFlap)
+    packFlap.position.set(0, 0.39, 0.155)
+    torsoPivot.add(backpack, packFlap)
 
-    // Articulated legs + hiking boots grounded cleanly at y = 0
+    // Articulated thigh -> knee -> calf/boot legs grounded cleanly at y = 0
     const makeLegPivot = (side: -1 | 1) => {
-      const pivot = new THREE.Group()
-      pivot.position.set(side * 0.088, 0.86, 0)
-      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.56, 4, 10), trousers)
-      leg.position.set(0, -0.355, 0)
-      leg.castShadow = true
+      const hip = new THREE.Group()
+      hip.name = side < 0 ? 'explorer left leg' : 'explorer right leg'
+      hip.position.set(side * 0.088, 0.86, 0)
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.275, 4, 10), trousers)
+      thigh.position.set(0, -0.19, 0)
+      thigh.castShadow = true
       const cargoPocket = this.rounded(0.03, 0.11, 0.09, 0.01, vest)
-      cargoPocket.position.set(side * 0.062, -0.24, 0)
+      cargoPocket.position.set(side * 0.062, -0.22, 0)
+
+      const knee = new THREE.Group()
+      knee.name = side < 0 ? 'explorer left knee' : 'explorer right knee'
+      knee.position.set(0, -0.39, 0)
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.066, 12, 10), trousers)
+      kneeCap.castShadow = true
+      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.060, 0.30, 4, 10), trousers)
+      calf.position.set(0, -0.198, 0)
+      calf.castShadow = true
       const boot = this.rounded(0.11, 0.105, 0.22, 0.025, bootMat)
-      boot.position.set(0, -0.807, -0.035)
+      boot.position.set(0, -0.417, -0.035)
       boot.castShadow = true
-      pivot.add(leg, cargoPocket, boot)
-      this.playerVisual.add(pivot)
-      return pivot
+      knee.add(kneeCap, calf, boot)
+      hip.add(thigh, cargoPocket, knee)
+      this.playerVisual.add(hip)
+      return { hip, knee }
     }
+
+    // Articulated shoulder -> elbow -> forearm/hand arms inside torsoPivot
     const makeArmPivot = (side: -1 | 1) => {
-      const pivot = new THREE.Group()
-      pivot.position.set(side * 0.205, 1.38, 0)
-      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 8), shirt)
-      sleeve.position.set(0, -0.12, 0)
+      const shoulder = new THREE.Group()
+      shoulder.name = side < 0 ? 'explorer left arm' : 'explorer right arm'
+      shoulder.position.set(side * 0.205, 0.43, 0)
+      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), shirt)
+      shoulderCap.position.set(0, -0.008, 0)
+      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.049, 0.165, 4, 8), shirt)
+      sleeve.position.set(0, -0.108, 0)
       sleeve.rotation.z = side * -0.05
-      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.20, 4, 8), skin)
-      forearm.position.set(side * 0.012, -0.33, -0.01)
+
+      const elbow = new THREE.Group()
+      elbow.name = side < 0 ? 'explorer left elbow' : 'explorer right elbow'
+      elbow.position.set(side * 0.012, -0.24, 0)
+      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.043, 8, 8), skin)
+      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.18, 4, 8), skin)
+      forearm.position.set(0, -0.095, -0.006)
       forearm.rotation.z = side * -0.04
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), skin)
       hand.scale.set(0.85, 1.12, 0.72)
-      hand.position.set(side * 0.018, -0.49, -0.02)
-      pivot.add(sleeve, forearm, hand)
-      this.playerVisual.add(pivot)
-      return pivot
+      hand.position.set(side * 0.006, -0.24, -0.015)
+      elbow.add(elbowCap, forearm, hand)
+      shoulder.add(shoulderCap, sleeve, elbow)
+      torsoPivot.add(shoulder)
+      return { shoulder, elbow, hand }
     }
-    this.fallbackLimbs = {
-      leftLeg: makeLegPivot(-1),
-      rightLeg: makeLegPivot(1),
-      leftArm: makeArmPivot(-1),
-      rightArm: makeArmPivot(1),
-    }
+
+    const leftLegRig = makeLegPivot(-1)
+    const rightLegRig = makeLegPivot(1)
+    const leftArmRig = makeArmPivot(-1)
+    const rightArmRig = makeArmPivot(1)
 
     // Neck, scarf collar, head with facial features & sculpted hair
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.064, 0.10, 10), skin)
-    neck.position.set(0, 1.46, 0)
+    neck.position.set(0, 0.52, 0)
     const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.075, 14), scarfMat)
-    scarfCollar.position.set(0, 1.43, 0)
-    this.playerVisual.add(neck, scarfCollar)
+    scarfCollar.position.set(0, 0.49, 0)
+    torsoPivot.add(neck, scarfCollar)
 
     const headGroup = new THREE.Group()
-    headGroup.position.set(0, 1.61, 0)
+    headGroup.name = 'explorer head pivot'
+    headGroup.position.set(0, 0.67, 0)
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), skin)
     head.scale.set(0.88, 1.12, 0.96)
     head.castShadow = true
@@ -2423,7 +2531,28 @@ export class ArchiveScene {
     hair.scale.set(0.92, 1.05, 1.01)
     hair.position.set(0, 0.028, 0.012)
     headGroup.add(head, nose, hair)
-    this.playerVisual.add(headGroup)
+    torsoPivot.add(headGroup)
+    this.playerVisual.add(torsoPivot)
+
+    this.fallbackLimbs = {
+      torsoPivot,
+      headPivot: headGroup,
+      leftLeg: leftLegRig.hip,
+      rightLeg: rightLegRig.hip,
+      leftKnee: leftLegRig.knee,
+      rightKnee: rightLegRig.knee,
+      leftArm: leftArmRig.shoulder,
+      rightArm: rightArmRig.shoulder,
+      leftElbow: leftArmRig.elbow,
+      rightElbow: rightArmRig.elbow,
+      leftHand: leftArmRig.hand,
+      rightHand: rightArmRig.hand,
+    }
+    this.playerVisual.userData.riderHands = {
+      leftHand: leftArmRig.hand,
+      rightHand: rightArmRig.hand,
+    }
+    this.playerVisual.userData.fallbackLimbs = this.fallbackLimbs
   }
 
   private buildRoom(): THREE.Group {

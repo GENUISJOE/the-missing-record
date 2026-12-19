@@ -3,6 +3,7 @@ import type { AmbienceMode } from '../../engine/audio'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import { ArchiveScene } from '../archive'
+import { ARCHIVE_RETURN_SPAWN } from '../archive/types'
 import { ECONOMY_EVIDENCE, ECONOMY_SPAWN, EconomyWorld } from './economy'
 import { KINGDOM_EVIDENCE, KINGDOM_SPAWN, KingdomWorld } from './kingdom'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressState, type KingdomPlayerPose, type KingdomProgressSnapshot } from './kingdom-types'
@@ -581,10 +582,8 @@ export class WorldManager {
       this.emitTransition('fade-out', 'archive')
       sourceWorld?.detachPlayer()
       this.archive.attachPlayer()
-      const position = source === 'economy'
-        ? this.archive.getSpawn().position.clone().set(-15.3, 0, -10.9)
-        : source === 'kingdom' ? this.archive.getSpawn().position.clone().set(0, 0, -10.9) : this.archive.getSpawn().position.clone().set(15.3, 0, -10.9)
-      this.controller.setPose(position, Math.PI)
+      const position = new THREE.Vector3(ARCHIVE_RETURN_SPAWN.x, ARCHIVE_RETURN_SPAWN.y, ARCHIVE_RETURN_SPAWN.z)
+      this.controller.setPose(position, ARCHIVE_RETURN_SPAWN.yaw)
       this.activeWorld = 'archive'
       this.renderer.invalidateShadows?.()
       const landMissionComplete = Boolean(this.land?.isMissionComplete?.() ?? this.land?.isEvidenceCollected(LAND_EVIDENCE_ID))

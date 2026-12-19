@@ -23,6 +23,15 @@ export class ExplorerController {
   private grounded = true
   private inputLocked = false
   private mountedMode = false
+  private ridingMountKind_: 'none' | 'boat' | 'donkeys' = 'none'
+  private ridingState = {
+    walking: false,
+    sprinting: false,
+    speedRatio: 0,
+    turnRate: 0,
+    gaitPhase: 0,
+    donkeyBob: 0,
+  }
   private lookLimits: { minYaw: number; maxYaw: number; minPitch: number; maxPitch: number } | null = null
   private readonly cameraShake = new THREE.Vector3()
   private cameraRoll = 0
@@ -55,14 +64,43 @@ export class ExplorerController {
   get cameraMode(): CameraMode { return this.cameraMode_ }
   get cameraModeLabel(): string { return this.cameraMode_ === 'first' ? 'منظور الشخص الأول' : 'منظور الشخص الثالث' }
   get playerYaw(): number { return this.yaw }
+  get ridingMountKind(): 'none' | 'boat' | 'donkeys' { return this.ridingMountKind_ }
+  get ridingAnimationState(): Readonly<typeof this.ridingState> { return this.ridingState }
   setYaw(yaw: number): void { this.yaw = yaw; this.player.rotation.y = yaw - EXPLORER_LOCAL_FORWARD_OFFSET }
+  rotateViewYaw(deltaYaw: number): void { this.yaw += deltaYaw }
   setPitch(pitch: number): void { this.pitch = THREE.MathUtils.clamp(pitch, -0.78, 0.78) }
   get groundedState(): boolean { return this.grounded }
   get moving(): boolean { return Boolean(this.player.userData.moving) }
   get sprinting(): boolean { return Boolean(this.player.userData.sprinting) }
 
   setInputLocked(locked: boolean): void { this.inputLocked = locked }
-  setMountedMode(mounted: boolean): void { this.mountedMode = mounted }
+  setMountedMode(mounted: boolean, kind: 'none' | 'boat' | 'donkeys' = mounted ? 'boat' : 'none'): void {
+    this.mountedMode = mounted
+    this.ridingMountKind_ = mounted ? kind : 'none'
+    this.playerShadow.visible = !mounted
+    if (!mounted) {
+      this.ridingState.walking = false
+      this.ridingState.sprinting = false
+      this.ridingState.speedRatio = 0
+      this.ridingState.turnRate = 0
+      this.ridingState.donkeyBob = 0
+    }
+  }
+  setRidingAnimationState(state: {
+    walking: boolean
+    sprinting: boolean
+    speedRatio: number
+    turnRate: number
+    gaitPhase: number
+    donkeyBob: number
+  }): void {
+    this.ridingState.walking = state.walking
+    this.ridingState.sprinting = state.sprinting
+    this.ridingState.speedRatio = state.speedRatio
+    this.ridingState.turnRate = state.turnRate
+    this.ridingState.gaitPhase = state.gaitPhase
+    this.ridingState.donkeyBob = state.donkeyBob
+  }
   setLookOnlyMode(limits: { minYaw: number; maxYaw: number; minPitch: number; maxPitch: number } | null): void {
     this.lookLimits = limits
   }
@@ -146,6 +184,9 @@ export class ExplorerController {
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y, -0.78, 0.68)
       if (!this.mountedMode) {
         this.movePlayer(dt, context, onAudioEvent)
+      } else {
+        this.player.userData.moving = false
+        this.player.userData.sprinting = false
       }
     } else if (this.lookLimits) {
       this.yaw = THREE.MathUtils.clamp(this.yaw - look.x * 0.65, this.lookLimits.minYaw, this.lookLimits.maxYaw)
@@ -233,25 +274,30 @@ export class ExplorerController {
       ? this.player.getWorldPosition(this.tempWorldPos)
       : this.player.position
     const forward = this.tempForward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    const isDonkeyMount = this.ridingMountKind_ === 'donkeys'
     if (this.cameraMode_ === 'first') {
+      const eyeOffset = !this.mountedMode ? 1.58 : isDonkeyMount ? 0.80 : 1.48
       this.tempCamera.set(
         anchor.x + this.cameraShake.x,
-        anchor.y + 1.58 + this.cameraShake.y,
+        anchor.y + eyeOffset + this.cameraShake.y,
         anchor.z + this.cameraShake.z,
       )
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.0001, dt))
       this.tempTarget.copy(this.camera.position).addScaledVector(forward, 7)
     } else {
-      this.tempTarget.set(anchor.x, anchor.y + 1.28, anchor.z)
-      this.tempTarget.addScaledVector(forward, 1.1)
-      const armDistance = this.mountedMode ? 4.4 : 3.8
+      const targetHeight = !this.mountedMode ? 1.28 : isDonkeyMount ? 0.42 : 1.38
+      this.tempTarget.set(anchor.x, anchor.y + targetHeight, anchor.z)
+      this.tempTarget.addScaledVector(forward, !this.mountedMode ? 1.1 : isDonkeyMount ? 0.35 : 1.4)
+      const armDistance = !this.mountedMode ? 3.8 : isDonkeyMount ? 3.5 : 5.6
       const armX = -Math.sin(this.yaw) * armDistance
       const armZ = -Math.cos(this.yaw) * armDistance
       const t = computeCameraArmFraction(anchor.x, anchor.z, armX, armZ, context.colliders, 0.22, bounds, anchor.y)
       const outdoorMinY = anchor.y >= -0.35 ? 0.55 : (bounds.minY ?? -8)
+      const baseHeight = !this.mountedMode ? 1.78 : isDonkeyMount ? 1.18 : 2.65
+      const pitchLift = this.mountedMode ? Math.max(-0.4, -this.pitch * (isDonkeyMount ? 1.8 : 2.2)) : 0
       this.tempCamera.set(
         anchor.x + armX * t + this.cameraShake.x,
-        THREE.MathUtils.clamp(anchor.y + 1.78 + (1 - t) * 0.22, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0) + this.cameraShake.y,
+        THREE.MathUtils.clamp(anchor.y + baseHeight + pitchLift + (1 - t) * 0.25, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0) + this.cameraShake.y,
         anchor.z + armZ * t + this.cameraShake.z,
       )
       this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.001, dt))

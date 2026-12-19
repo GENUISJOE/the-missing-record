@@ -4,6 +4,7 @@ import { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
 import type { ArchiveScene } from '../src/game/archive'
 import { EVIDENCE } from '../src/game/archive'
+import { ARCHIVE_RETURN_SPAWN } from '../src/game/archive/types'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import { LAND_EVIDENCE, LAND_EVIDENCE_ID, LandWorld } from '../src/game/worlds/land'
 import { ECONOMY_EVIDENCE, type EconomyActivityState } from '../src/game/worlds/economy'
@@ -189,8 +190,14 @@ describe('WorldManager transition lifecycle', () => {
     await returnRequest
     expect(fixture.manager.activeWorldId).toBe('archive')
     expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
-    expect(fixture.controller.player.position.x).toBe(0)
-    expect(fixture.controller.player.position.z).toBe(-10.9)
+    expect(fixture.controller.player.position.x).toBe(ARCHIVE_RETURN_SPAWN.x)
+    expect(fixture.controller.player.position.y).toBe(ARCHIVE_RETURN_SPAWN.y)
+    expect(fixture.controller.player.position.z).toBe(ARCHIVE_RETURN_SPAWN.z)
+    expect(fixture.controller.playerYaw).toBe(ARCHIVE_RETURN_SPAWN.yaw)
+    const dir = new THREE.Vector3()
+    fixture.controller.camera.getWorldDirection(dir)
+    expect(dir.z).toBeGreaterThan(0.9)
+    expect(fixture.inputLocked).toBe(false)
   })
 
   it('provides the LAND evidence fields required by discovery and archive views without changing its identity', () => {
@@ -436,8 +443,10 @@ describe('WorldManager transition lifecycle', () => {
     await vi.advanceTimersByTimeAsync(100)
     await landReturn
     expect(fixture.manager.activeWorldId).toBe('archive')
-    expect(fixture.controller.player.position.x).toBe(15.3)
-    expect(fixture.controller.player.position.z).toBe(-10.9)
+    expect(fixture.controller.player.position.x).toBe(ARCHIVE_RETURN_SPAWN.x)
+    expect(fixture.controller.player.position.z).toBe(ARCHIVE_RETURN_SPAWN.z)
+    expect(fixture.controller.playerYaw).toBe(ARCHIVE_RETURN_SPAWN.yaw)
+    expect(fixture.inputLocked).toBe(false)
 
     await enterLand(fixture)
     expect(fixture.controller.player.position.x).toBeCloseTo(12, 2)
@@ -447,6 +456,9 @@ describe('WorldManager transition lifecycle', () => {
     const secondReturn = fixture.manager.request({ type: 'return-to-archive', immediate: true })
     await vi.advanceTimersByTimeAsync(100)
     await secondReturn
+    expect(fixture.controller.player.position.x).toBe(ARCHIVE_RETURN_SPAWN.x)
+    expect(fixture.controller.player.position.z).toBe(ARCHIVE_RETURN_SPAWN.z)
+    expect(fixture.controller.playerYaw).toBe(ARCHIVE_RETURN_SPAWN.yaw)
 
     await enterEconomy(fixture)
     fixture.controller.player.position.set(-14, 0, 5)
@@ -455,8 +467,10 @@ describe('WorldManager transition lifecycle', () => {
     await vi.advanceTimersByTimeAsync(100)
     await ecoReturn
     expect(fixture.manager.activeWorldId).toBe('archive')
-    expect(fixture.controller.player.position.x).toBe(-15.3)
-    expect(fixture.controller.player.position.z).toBe(-10.9)
+    expect(fixture.controller.player.position.x).toBe(ARCHIVE_RETURN_SPAWN.x)
+    expect(fixture.controller.player.position.z).toBe(ARCHIVE_RETURN_SPAWN.z)
+    expect(fixture.controller.playerYaw).toBe(ARCHIVE_RETURN_SPAWN.yaw)
+    expect(fixture.inputLocked).toBe(false)
 
     await enterEconomy(fixture)
     expect(fixture.controller.player.position.x).toBeCloseTo(-14, 2)

@@ -4,13 +4,20 @@ export type EconomyVisualResources = {
   textures: THREE.Texture[]
   materials: THREE.Material[]
   geometries: THREE.BufferGeometry[]
-  waterUniforms: { uTime: { value: number } }
+  waterUniforms: {
+    uTime: { value: number }
+    uBoatPos: { value: THREE.Vector2 }
+    uBoatSpeed: { value: number }
+    uSunDir: { value: THREE.Vector3 }
+  }
   skyUniforms: {
     uTopColor: { value: THREE.Color }
     uHorizonColor: { value: THREE.Color }
     uBottomColor: { value: THREE.Color }
     uSunDir: { value: THREE.Vector3 }
+    uTime: { value: number }
   }
+  dustUniforms: { uTime: { value: number } }
   mats: {
     sandDesert: THREE.MeshStandardMaterial
     sandPath: THREE.MeshStandardMaterial
@@ -52,6 +59,9 @@ export type EconomyVisualResources = {
     donkeyMuzzle: THREE.MeshStandardMaterial
     fishSilver: THREE.MeshStandardMaterial
     netRope: THREE.MeshStandardMaterial
+    netRopeWet: THREE.MeshStandardMaterial
+    netFloat: THREE.MeshStandardMaterial
+    netWeight: THREE.MeshStandardMaterial
     adminMap: THREE.MeshStandardMaterial
     oldScroll: THREE.MeshStandardMaterial
     stateScroll: THREE.MeshStandardMaterial
@@ -132,13 +142,21 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
   const textures: THREE.Texture[] = []
   const materials: THREE.Material[] = []
   const geometries: THREE.BufferGeometry[] = []
-  const waterUniforms = { uTime: { value: 0 } }
-  const skyUniforms = {
-    uTopColor: { value: new THREE.Color('#5a8fc7') },
-    uHorizonColor: { value: new THREE.Color('#edd6a8') },
-    uBottomColor: { value: new THREE.Color('#cfa572') },
-    uSunDir: { value: new THREE.Vector3(-28, 44, 18).normalize() },
+  const sunDir = new THREE.Vector3(-30, 38, 20).normalize()
+  const waterUniforms = {
+    uTime: { value: 0 },
+    uBoatPos: { value: new THREE.Vector2(22.8, 14.5) },
+    uBoatSpeed: { value: 0 },
+    uSunDir: { value: sunDir.clone() },
   }
+  const skyUniforms = {
+    uTopColor: { value: new THREE.Color('#4f88c4') },
+    uHorizonColor: { value: new THREE.Color('#e9d4a6') },
+    uBottomColor: { value: new THREE.Color('#cda26e') },
+    uSunDir: { value: sunDir.clone() },
+    uTime: { value: 0 },
+  }
+  const dustUniforms = { uTime: { value: 0 } }
 
   const trackTex = <T extends THREE.Texture>(t: T): T => {
     textures.push(t)
@@ -325,31 +343,98 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
   const stateScrollTex = makeScrollTex('#245a68', '#e5d4a6')
   const missingScrollTex = makeScrollTex('#9a6518', '#edd495')
 
-  const makeWaterMat = (color: string, waveAmp: number, opacity: number) => {
+  // Procedural twisted linen / plant-fibre rope texture (map + bumpMap)
+  const ropeTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#c4a878'
+    ctx.fillRect(0, 0, w, h)
+    // Diagonal helical ply ridges rendered via fillRect bands for universal canvas compatibility
+    const bandColors = ['#5e472b', '#8d6e43', '#bfa06f', '#d9c194', '#b49360', '#7c5f38']
+    const bandW = 4
+    for (let y = 0; y < h; y += 2) {
+      const shift = Math.floor(y * 1.15)
+      for (let x = -24; x < w + 24; x += 24) {
+        for (let b = 0; b < bandColors.length; b += 1) {
+          ctx.fillStyle = bandColors[b]
+          ctx.fillRect((x + shift + b * bandW) % w, y, bandW + 1, 2)
+        }
+      }
+    }
+    // Fine organic plant-fibre striations
+    for (let i = 0; i < 650; i += 1) {
+      const x = (i * 47) % w
+      const y = (i * 83) % h
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(240, 224, 188, 0.30)' : 'rgba(62, 46, 24, 0.28)'
+      ctx.fillRect(x, y, 4, 2)
+    }
+  }, 2, 4, maxAnisotropy))
+
+  const makeWaterMat = (color: string, waveAmp: number, opacity: number, isCanal = false) => {
     const m = trackMat(new THREE.MeshStandardMaterial({
       color,
-      roughness: 0.14,
-      metalness: 0.18,
+      roughness: 0.12,
+      metalness: 0.22,
       transparent: true,
       opacity,
     }))
     m.onBeforeCompile = shader => {
       shader.uniforms.uTime = waterUniforms.uTime
-      shader.vertexShader = `uniform float uTime;\nvarying vec2 vWuv;\n${shader.vertexShader}`.replace(
+      shader.uniforms.uBoatPos = waterUniforms.uBoatPos
+      shader.uniforms.uBoatSpeed = waterUniforms.uBoatSpeed
+      shader.uniforms.uSunDir = waterUniforms.uSunDir
+      shader.vertexShader = `uniform float uTime;\nvarying vec3 vWorldPos;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vWuv = uv;
-        transformed.y += (sin(position.x * 0.9 + uTime * 1.9) + cos(position.z * 0.75 + uTime * 1.5)) * ${waveAmp.toFixed(4)};`,
+        vec4 wBase = modelMatrix * vec4(transformed, 1.0);
+        float swell = sin(wBase.x * 0.55 + uTime * 1.45) * 0.55 + cos(wBase.z * 0.48 - uTime * 1.15) * 0.45;
+        transformed.z += swell * ${waveAmp.toFixed(4)};
+        vec4 wFinal = modelMatrix * vec4(transformed, 1.0);
+        vWorldPos = wFinal.xyz;`,
       )
-      shader.fragmentShader = `uniform float uTime;\nvarying vec2 vWuv;\n${shader.fragmentShader}`.replace(
+      const flowCoord = isCanal
+        ? 'vec2(vWorldPos.x * 0.85 - uTime * 0.42, vWorldPos.z * 1.15)'
+        : 'vec2(vWorldPos.x * 0.72, vWorldPos.z * 0.62 - uTime * 0.48)'
+      const shoreBlock = isCanal
+        ? `float shoreEdge = 0.0;`
+        : `float distWest = max(0.0, vWorldPos.x - 18.85);
+           float distEast = max(0.0, 29.85 - vWorldPos.x);
+           float bankDist = min(distWest, distEast);
+           float inMainNile = step(18.6, vWorldPos.x) * step(vWorldPos.x, 30.1);
+           float lap = sin(bankDist * 9.0 - uTime * 2.1 + sin(vWorldPos.z * 0.85) * 1.6) * 0.5 + 0.5;
+           float shoreEdge = inMainNile * (1.0 - smoothstep(0.0, 1.35, bankDist)) * (0.48 + 0.52 * lap);`
+      shader.fragmentShader = `uniform float uTime;\nuniform vec2 uBoatPos;\nuniform float uBoatSpeed;\nuniform vec3 uSunDir;\nvarying vec3 vWorldPos;\n${shader.fragmentShader}`.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float longRipple = sin(vWuv.x * 34.0 + uTime * 1.7 + sin(vWuv.y * 9.0)) * 0.5 + 0.5;
-        float crossRipple = cos(vWuv.y * 58.0 - uTime * 1.35 + sin(vWuv.x * 12.0)) * 0.5 + 0.5;
-        float fineRipple = sin((vWuv.x + vWuv.y) * 92.0 + uTime * 2.6) * 0.5 + 0.5;
-        float ripple = longRipple * 0.55 + crossRipple * 0.30 + fineRipple * 0.15;
-        float glisten = smoothstep(0.66, 0.94, ripple) * (0.055 + 0.025 * sin(uTime * 0.8));
-        diffuseColor.rgb += vec3(0.008 + ripple * 0.018 + glisten, 0.026 + ripple * 0.045 + glisten, 0.042 + ripple * 0.062 + glisten);`,
+        vec2 fuv = ${flowCoord};
+        float r1 = sin(fuv.x * 3.1 + sin(fuv.y * 2.4 + fuv.x * 1.3 + uTime * 0.68) * 1.35 + uTime * 0.9) * 0.5 + 0.5;
+        float r2 = cos(fuv.y * 4.3 - sin(fuv.x * 3.2 - fuv.y * 1.5 - uTime * 0.58) * 1.15 - uTime * 1.2) * 0.5 + 0.5;
+        float r3 = sin((fuv.x * 2.3 - fuv.y * 1.4) * 5.2 + sin(fuv.y * 2.7 + uTime * 0.8) * 0.9 + uTime * 2.1) * 0.5 + 0.5;
+        float ripple = r1 * 0.42 + r2 * 0.33 + r3 * 0.25;
+        float crest = smoothstep(0.68, 0.95, ripple);
+
+        // Soft animated concentric ripples emanating around the Nile boat
+        float bDist = length(vWorldPos.xz - uBoatPos);
+        float boatEnv = (1.0 - smoothstep(0.95, 6.2, bDist)) * smoothstep(0.45, 1.25, bDist);
+        float boatWave = (sin(bDist * 7.2 - uTime * 4.0) * 0.5 + 0.5) * boatEnv * (0.36 + 0.64 * clamp(uBoatSpeed, 0.0, 1.0));
+
+        ${shoreBlock}
+
+        // Silky flowing river modulation, turquoise crests, and grazing sky Fresnel sheen
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - clamp(viewDir.y, 0.0, 1.0), 2.5);
+        vec3 skyTint = vec3(0.56, 0.76, 0.88);
+        vec3 crestTint = vec3(0.18, 0.56, 0.66);
+        vec3 waterBase = diffuseColor.rgb * (0.80 + ripple * 0.36);
+        waterBase = mix(waterBase, crestTint, crest * 0.20);
+        diffuseColor.rgb = mix(waterBase, skyTint, fresnel * 0.38);
+
+        // Specular sunlight sparkle drifting over flowing ripples
+        vec3 fakeNorm = normalize(vec3((r1 - 0.5) * 0.30, 1.0, (r2 - 0.5) * 0.30));
+        vec3 halfVec = normalize(uSunDir + viewDir);
+        float glint = pow(max(dot(fakeNorm, halfVec), 0.0), 64.0) * (0.50 + 0.35 * r3);
+
+        float foam = clamp(shoreEdge * 0.48 + boatWave * 0.38 + crest * 0.025, 0.0, 0.56);
+        diffuseColor.rgb += vec3(0.015 + glint * 1.05, 0.036 + glint * 0.96, 0.048 + glint * 0.72);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.96, 0.94), foam);`,
       )
     }
     return m
@@ -371,8 +456,8 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     soilMoist: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#5c3c24', roughness: 0.96, metalness: 0 })),
     soilDry: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#8a5d3b', roughness: 0.95, metalness: 0 })),
     valleyMeadow: trackMat(new THREE.MeshStandardMaterial({ map: valleyTex, color: '#789b52', roughness: 0.92, metalness: 0 })),
-    waterNile: makeWaterMat('#185e78', 0.028, 0.88),
-    waterCanal: makeWaterMat('#227996', 0.015, 0.86),
+    waterNile: makeWaterMat('#185e78', 0.026, 0.9, false),
+    waterCanal: makeWaterMat('#227996', 0.012, 0.88, true),
     waterDryBed: trackMat(new THREE.MeshStandardMaterial({ color: '#7b583a', roughness: 0.96, metalness: 0 })),
     awningStripe: trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.88, side: THREE.DoubleSide })),
     awningCream: trackMat(new THREE.MeshStandardMaterial({ color: '#eadab8', roughness: 0.86, side: THREE.DoubleSide })),
@@ -395,7 +480,10 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     donkeyTan: trackMat(new THREE.MeshStandardMaterial({ color: '#9b7d5d', roughness: 0.88 })),
     donkeyMuzzle: trackMat(new THREE.MeshStandardMaterial({ color: '#cfb89e', roughness: 0.84 })),
     fishSilver: trackMat(new THREE.MeshStandardMaterial({ color: '#6b94ad', roughness: 0.35, metalness: 0.45 })),
-    netRope: trackMat(new THREE.MeshStandardMaterial({ color: '#ccb27e', roughness: 0.92 })),
+    netRope: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.018, color: '#be9e6b', roughness: 0.94, metalness: 0 })),
+    netRopeWet: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.022, color: '#785e3b', roughness: 0.80, metalness: 0 })),
+    netFloat: trackMat(new THREE.MeshStandardMaterial({ color: '#9c7442', roughness: 0.90, metalness: 0 })),
+    netWeight: trackMat(new THREE.MeshStandardMaterial({ color: '#6b4f3e', roughness: 0.96, metalness: 0 })),
     adminMap: trackMat(new THREE.MeshStandardMaterial({ map: adminMapTex, roughness: 0.74 })),
     oldScroll: trackMat(new THREE.MeshStandardMaterial({ map: oldScrollTex, roughness: 0.78 })),
     stateScroll: trackMat(new THREE.MeshStandardMaterial({ map: stateScrollTex, roughness: 0.76 })),
@@ -410,6 +498,7 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     geometries,
     waterUniforms,
     skyUniforms,
+    dustUniforms,
     mats,
     dispose: () => {
       for (const tex of textures) tex.dispose()
@@ -437,19 +526,38 @@ export function createSkyDome(res: EconomyVisualResources): THREE.Mesh {
       uniform vec3 uHorizonColor;
       uniform vec3 uBottomColor;
       uniform vec3 uSunDir;
+      uniform float uTime;
       varying vec3 vWorldDir;
       void main() {
-        float h = clamp(vWorldDir.y, -1.0, 1.0);
-        vec3 sky = h >= 0.0
-          ? mix(uHorizonColor, uTopColor, pow(h, 0.52))
-          : mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
-        float sunDot = max(dot(normalize(vWorldDir), uSunDir), 0.0);
-        sky += vec3(0.28, 0.22, 0.12) * pow(sunDot, 14.0);
+        vec3 dir = normalize(vWorldDir);
+        float h = clamp(dir.y, -1.0, 1.0);
+        vec3 skyLow = vec3(0.76, 0.85, 0.88);
+        vec3 skyMid = vec3(0.40, 0.66, 0.88);
+        vec3 sky;
+        if (h >= 0.0) {
+          vec3 band1 = mix(uHorizonColor, skyLow, smoothstep(0.0, 0.14, h));
+          vec3 band2 = mix(band1, skyMid, smoothstep(0.10, 0.38, h));
+          sky = mix(band2, uTopColor, smoothstep(0.32, 0.92, h));
+        } else {
+          sky = mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
+        }
+
+        // Faint drifting high-altitude desert cirrus wisps
+        if (h > 0.06) {
+          float cloudBand = sin(dir.x * 6.5 + dir.z * 3.2 + uTime * 0.018) * cos(dir.z * 5.0 - dir.x * 2.1 + uTime * 0.012);
+          float cloudMask = smoothstep(0.30, 0.82, cloudBand) * smoothstep(0.06, 0.24, h) * (1.0 - smoothstep(0.48, 0.88, h));
+          sky = mix(sky, vec3(0.98, 0.95, 0.88), cloudMask * 0.26);
+        }
+
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        sky += vec3(0.26, 0.20, 0.11) * pow(sunDot, 22.0);
+        sky += vec3(0.55, 0.46, 0.28) * pow(sunDot, 240.0);
         gl_FragColor = vec4(sky, 1.0);
       }
     `,
   })
-  const skyGeo = new THREE.SphereGeometry(185, 24, 14)
+  // Keep radius strictly inside ExplorerController camera.far (180) so the dome never clips into background polygon holes
+  const skyGeo = new THREE.SphereGeometry(152, 32, 20)
   res.materials.push(skyMat)
   res.geometries.push(skyGeo)
   const mesh = new THREE.Mesh(skyGeo, skyMat)
@@ -578,6 +686,10 @@ export type DonkeyAnimRig = {
   legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
   ears: [THREE.Object3D, THREE.Object3D]
   tailPivot: THREE.Group
+  reinsLeft?: THREE.Mesh
+  reinsRight?: THREE.Mesh
+  bridleAnchorLeft?: THREE.Object3D
+  bridleAnchorRight?: THREE.Object3D
 }
 
 export type GoatAnimRig = {
@@ -587,6 +699,22 @@ export type GoatAnimRig = {
   legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
   ears: [THREE.Object3D, THREE.Object3D]
   tailPivot: THREE.Group
+}
+
+export type CattleAnimRig = {
+  root: THREE.Group
+  bodyGroup: THREE.Group
+  neckPivot: THREE.Group
+  headPivot: THREE.Group
+  legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
+  ears: [THREE.Object3D, THREE.Object3D]
+  tailPivot: THREE.Group
+}
+
+export type BirdAnimRig = {
+  root: THREE.Group
+  leftWing: THREE.Group
+  rightWing: THREE.Group
 }
 
 export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
@@ -737,7 +865,12 @@ export function buildStylizedDonkey(res: EconomyVisualResources, furMat: THREE.M
   haunch.position.set(0, 0.86, 0.44)
   const chest = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), furMat)
   chest.position.set(0, 0.88, -0.44)
-  bodyGroup.add(body, haunch, chest, box(0.54, 0.08, 0.46, 0, 1.10, 0.02, mats.awningStripe))
+  const blanketPad = box(0.42, 0.055, 0.44, 0, 1.105, 0.02, mats.awningStripe)
+  const flapL = box(0.036, 0.17, 0.44, -0.215, 1.03, 0.02, mats.awningStripe)
+  flapL.rotation.z = -0.14
+  const flapR = box(0.036, 0.17, 0.44, 0.215, 1.03, 0.02, mats.awningStripe)
+  flapR.rotation.z = 0.14
+  bodyGroup.add(body, haunch, chest, blanketPad, flapL, flapR)
 
   // 4 jointed legs pivoted at shoulder/hip y = 0.72
   const legCoords: ReadonlyArray<readonly [number, number]> = [
@@ -813,31 +946,139 @@ export function buildStylizedDonkey(res: EconomyVisualResources, furMat: THREE.M
   return g
 }
 
-export function stepDonkeyRig(rig: DonkeyAnimRig | undefined, elapsed: number, phaseOffset: number, walking: boolean): void {
-  if (!rig) return
+export function attachDonkeyRidingTack(res: EconomyVisualResources, donkey: THREE.Group): void {
+  const rig = donkey.userData.rig as DonkeyAnimRig | undefined
+  if (!rig || rig.reinsLeft) return
+  const { mats } = res
+
+  // Saddle girth strap hugging the barrel under the woven blanket
+  const girth = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.018, 6, 20), mats.woodDark)
+  girth.position.set(0, 0.86, 0.02)
+  rig.bodyGroup.add(girth)
+
+  // Compact leather front saddle pommel tucked forward of the rider's hips/thighs
+  const pommel = cyl(0.020, 0.020, 0.30, 8, 0, 1.125, -0.225, mats.woodDark)
+  pommel.rotation.z = Math.PI / 2
+  rig.bodyGroup.add(pommel)
+
+  // Leather halter / bridle straps + bronze cheek rings aligned along the muzzle sides
+  const noseband = box(0.168, 0.026, 0.028, 0, -0.052, -0.178, mats.woodDark)
+  noseband.rotation.x = 0.22
+  const cheekL = box(0.022, 0.175, 0.026, -0.102, -0.004, -0.082, mats.woodDark)
+  cheekL.rotation.x = -0.78
+  const cheekR = cheekL.clone()
+  cheekR.position.x = 0.102
+  const crownStrap = box(0.222, 0.026, 0.030, 0, 0.088, 0.036, mats.woodDark)
+  const anchorL = new THREE.Object3D()
+  anchorL.position.set(-0.105, -0.075, -0.155)
+  const anchorR = new THREE.Object3D()
+  anchorR.position.set(0.105, -0.075, -0.155)
+  const ringL = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0055, 6, 12), mats.bronze)
+  ringL.rotation.y = Math.PI / 2
+  ringL.position.copy(anchorL.position)
+  const ringR = ringL.clone()
+  ringR.position.copy(anchorR.position)
+  rig.headPivot.add(noseband, cheekL, cheekR, crownStrap, anchorL, anchorR, ringL, ringR)
+
+  // Two leather reins attached directly in donkey root space so they follow bridle & rider hands
+  const reinGeo = new THREE.CylinderGeometry(0.009, 0.009, 1, 6)
+  reinGeo.rotateX(Math.PI / 2)
+  res.geometries.push(reinGeo)
+  const reinsLeft = new THREE.Mesh(reinGeo, mats.woodDark)
+  reinsLeft.name = 'donkey left rein'
+  const reinsRight = new THREE.Mesh(reinGeo, mats.woodDark)
+  reinsRight.name = 'donkey right rein'
+  rig.root.add(reinsLeft, reinsRight)
+
+  rig.reinsLeft = reinsLeft
+  rig.reinsRight = reinsRight
+  rig.bridleAnchorLeft = anchorL
+  rig.bridleAnchorRight = anchorR
+  updateDonkeyReins(rig, false)
+}
+
+const _reinStart = new THREE.Vector3()
+const _reinEnd = new THREE.Vector3()
+const _reinMid = new THREE.Vector3()
+const _reinDir = new THREE.Vector3()
+const _reinZAxis = new THREE.Vector3(0, 0, 1)
+const _reinInvRoot = new THREE.Matrix4()
+
+export function updateDonkeyReins(
+  rig: DonkeyAnimRig | undefined,
+  mounted: boolean,
+  leftHandLocal?: THREE.Vector3,
+  rightHandLocal?: THREE.Vector3,
+): void {
+  if (!rig?.reinsLeft || !rig.reinsRight || !rig.bridleAnchorLeft || !rig.bridleAnchorRight) return
+  rig.root.updateMatrixWorld(true)
+  _reinInvRoot.copy(rig.root.matrixWorld).invert()
+  const invRoot = _reinInvRoot
+  const pairs: Array<[THREE.Mesh, THREE.Object3D, THREE.Vector3]> = [
+    [
+      rig.reinsLeft,
+      rig.bridleAnchorLeft,
+      mounted && leftHandLocal ? leftHandLocal : _reinEnd.set(-0.19, 1.15, -0.22),
+    ],
+    [
+      rig.reinsRight,
+      rig.bridleAnchorRight,
+      mounted && rightHandLocal ? rightHandLocal : _reinEnd.set(0.19, 1.15, -0.22),
+    ],
+  ]
+  for (let i = 0; i < pairs.length; i += 1) {
+    const [mesh, anchor, fallbackEnd] = pairs[i]
+    anchor.getWorldPosition(_reinStart).applyMatrix4(invRoot)
+    const endX = mounted && (i === 0 ? leftHandLocal : rightHandLocal) ? fallbackEnd.x : (i === 0 ? -0.19 : 0.19)
+    const endY = mounted && (i === 0 ? leftHandLocal : rightHandLocal) ? fallbackEnd.y : 1.15
+    const endZ = mounted && (i === 0 ? leftHandLocal : rightHandLocal) ? fallbackEnd.z : -0.22
+    _reinMid.set((_reinStart.x + endX) * 0.5, (_reinStart.y + endY) * 0.5 - (mounted ? 0.015 : 0.025), (_reinStart.z + endZ) * 0.5)
+    _reinDir.set(endX - _reinStart.x, endY - _reinStart.y, endZ - _reinStart.z)
+    const len = Math.max(0.05, _reinDir.length())
+    mesh.position.copy(_reinMid)
+    mesh.scale.set(1, 1, len)
+    mesh.quaternion.setFromUnitVectors(_reinZAxis, _reinDir.normalize())
+  }
+}
+
+export function stepDonkeyRig(
+  rig: DonkeyAnimRig | undefined,
+  elapsed: number,
+  phaseOffset: number,
+  walking: boolean,
+  speedScale = 1,
+): number {
+  if (!rig) return 0
   if (walking) {
-    const t = elapsed * 5.8 + phaseOffset
-    const stride = Math.sin(t) * 0.42
+    const t = elapsed * (5.6 * speedScale) + phaseOffset
+    const stride = Math.sin(t) * (speedScale > 1.2 ? 0.50 : 0.40)
     rig.legs[0].rotation.x = stride
     rig.legs[3].rotation.x = stride
     rig.legs[1].rotation.x = -stride
     rig.legs[2].rotation.x = -stride
-    rig.bodyGroup.position.y = Math.abs(Math.sin(t)) * 0.032
-    rig.neckPivot.rotation.x = Math.sin(t) * 0.09
-    rig.headPivot.rotation.x = -Math.sin(t) * 0.06
+    const bob = Math.abs(Math.sin(t)) * (speedScale > 1.2 ? 0.044 : 0.030)
+    rig.bodyGroup.position.y = bob
+    rig.neckPivot.rotation.x = Math.sin(t) * (speedScale > 1.2 ? 0.11 : 0.085)
+    rig.headPivot.rotation.x = -Math.sin(t) * 0.055
     rig.ears[0].rotation.z = Math.sin(t * 1.2) * 0.08
     rig.ears[1].rotation.z = -Math.sin(t * 1.2) * 0.08
     rig.tailPivot.rotation.z = Math.sin(t * 0.7) * 0.16
-  } else {
-    const t = elapsed + phaseOffset
-    for (let i = 0; i < 4; i += 1) rig.legs[i].rotation.x = 0
-    rig.bodyGroup.position.y = Math.sin(t * 1.8) * 0.008
-    rig.neckPivot.rotation.x = 0.04 + Math.sin(t * 0.9) * 0.05
-    rig.headPivot.rotation.x = Math.sin(t * 1.4) * 0.035
-    rig.ears[0].rotation.z = Math.sin(t * 3.1) * 0.09
-    rig.ears[1].rotation.z = Math.cos(t * 2.5) * 0.07
-    rig.tailPivot.rotation.z = Math.sin(t * 2.2) * 0.14
+    return bob
   }
+  const t = elapsed + phaseOffset
+  for (let i = 0; i < 4; i += 1) rig.legs[i].rotation.x = THREE.MathUtils.lerp(rig.legs[i].rotation.x, 0, 0.25)
+  const bob = Math.sin(t * 1.8) * 0.008
+  rig.bodyGroup.position.y = bob
+  // Calm idle breathing with periodic glances and quick ear flick bursts
+  const lookWindow = THREE.MathUtils.clamp((Math.sin(t * 0.42) - 0.15) * 1.8, 0, 1)
+  const flickPulse = Math.pow(Math.max(0, Math.sin(t * 0.85)), 12)
+  rig.neckPivot.rotation.x = 0.05 + Math.sin(t * 0.9) * 0.055
+  rig.headPivot.rotation.x = Math.sin(t * 1.4) * 0.036
+  rig.headPivot.rotation.y = Math.sin(t * 0.65) * 0.22 * lookWindow
+  rig.ears[0].rotation.z = Math.sin(t * 2.8) * 0.07 + Math.sin(t * 16.0) * 0.16 * flickPulse
+  rig.ears[1].rotation.z = Math.cos(t * 2.3) * 0.06 - Math.cos(t * 14.0) * 0.14 * flickPulse
+  rig.tailPivot.rotation.z = Math.sin(t * 2.0) * 0.16 + Math.sin(t * 7.2) * 0.09 * flickPulse
+  return bob
 }
 
 export function buildNileBoat(res: EconomyVisualResources): THREE.Group {
@@ -955,6 +1196,7 @@ export function buildDatePalm(res: EconomyVisualResources, height = 6.8, seed = 
     crown.add(arm)
   }
   palm.add(crown)
+  palm.userData.crown = crown
   return palm
 }
 
@@ -1046,10 +1288,221 @@ export function stepGoatRig(
   rig.bodyGroup.position.y = Math.abs(Math.sin(t * 5.2)) * 0.016 * walkingWeight + Math.sin(t * 2.2) * 0.006
   // Dip neck smoothly to graze, straighten & scan slowly when walking/resting
   rig.neckPivot.rotation.x = 0.82 * grazingWeight + Math.sin(t * 7.6) * 0.08 * grazingWeight
-  rig.neckPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.1) * 0.24
+  rig.neckPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.1) * 0.26
   rig.ears[0].rotation.z = 0.35 + Math.sin(t * 4.4) * 0.12
   rig.ears[1].rotation.z = -0.35 - Math.cos(t * 3.8) * 0.12
   rig.tailPivot.rotation.z = Math.sin(t * 5.5) * 0.24
+}
+
+export function buildStylizedCattle(res: EconomyVisualResources, coatMat: THREE.Material): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  const bodyGroup = new THREE.Group()
+  g.add(bodyGroup)
+
+  // Broad-shouldered Ancient Egyptian longhorn ox silhouette with sturdy grounded stance
+  const barrel = cyl(0.35, 0.38, 1.38, 12, 0, 0.94, 0, coatMat)
+  barrel.rotation.x = Math.PI / 2
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.37, 12, 9), coatMat)
+  chest.position.set(0, 0.96, -0.64)
+  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 9), coatMat)
+  rump.position.set(0, 0.94, 0.64)
+  const dewlap = box(0.16, 0.26, 0.30, 0, 0.74, -0.78, mats.linen)
+  dewlap.rotation.x = 0.28
+  bodyGroup.add(barrel, chest, rump, dewlap)
+
+  const legCoords: ReadonlyArray<readonly [number, number]> = [
+    [-0.21, -0.52],
+    [0.21, -0.52],
+    [-0.21, 0.54],
+    [0.21, 0.54],
+  ]
+  const legs = legCoords.map(([lx, lz]) => {
+    const legPivot = new THREE.Group()
+    legPivot.position.set(lx, 0.76, lz)
+    legPivot.add(
+      cyl(0.088, 0.062, 0.72, 8, 0, -0.36, 0, coatMat),
+      cyl(0.064, 0.072, 0.07, 8, 0, -0.725, 0, mats.woodDark),
+    )
+    g.add(legPivot)
+    return legPivot
+  }) as [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
+
+  const neckPivot = new THREE.Group()
+  neckPivot.position.set(0, 1.00, -0.68)
+  const neck = cyl(0.18, 0.24, 0.48, 8, 0, 0.14, -0.18, coatMat)
+  neck.rotation.x = 0.88
+  neckPivot.add(neck)
+
+  const headPivot = new THREE.Group()
+  headPivot.position.set(0, 0.26, -0.44)
+  const head = box(0.24, 0.24, 0.36, 0, -0.02, -0.06, coatMat)
+  head.rotation.x = 0.24
+  const muzzle = box(0.19, 0.17, 0.16, 0, -0.10, -0.26, mats.donkeyMuzzle)
+  muzzle.rotation.x = 0.24
+  headPivot.add(head, muzzle)
+
+  const ears: THREE.Object3D[] = []
+  for (const sx of [-1, 1] as const) {
+    const earPivot = new THREE.Group()
+    earPivot.position.set(sx * 0.13, 0.04, 0.04)
+    const ear = box(0.12, 0.045, 0.05, sx * 0.05, 0, 0, coatMat)
+    ear.rotation.z = sx * -0.22
+    earPivot.add(ear)
+    headPivot.add(earPivot)
+    ears.push(earPivot)
+
+    // Sweeping lyre horns inspired by Egyptian tomb reliefs
+    const hornBase = cyl(0.022, 0.036, 0.26, 6, sx * 0.15, 0.14, 0.04, mats.linenKilt)
+    hornBase.rotation.set(-0.25, 0, sx * -0.78)
+    const hornTip = cyl(0.008, 0.022, 0.24, 6, sx * 0.24, 0.32, -0.01, mats.woodDark)
+    hornTip.rotation.set(-0.35, 0, sx * -0.18)
+    headPivot.add(hornBase, hornTip)
+  }
+  neckPivot.add(headPivot)
+  bodyGroup.add(neckPivot)
+
+  const tailPivot = new THREE.Group()
+  tailPivot.position.set(0, 1.08, 0.88)
+  const tail = cyl(0.024, 0.016, 0.62, 6, 0, -0.28, 0.12, coatMat)
+  tail.rotation.x = -0.24
+  const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), mats.woodDark)
+  tuft.position.set(0, -0.58, 0.20)
+  tailPivot.add(tail, tuft)
+  bodyGroup.add(tailPivot)
+
+  const rig: CattleAnimRig = {
+    root: g,
+    bodyGroup,
+    neckPivot,
+    headPivot,
+    legs,
+    ears: [ears[0], ears[1]],
+    tailPivot,
+  }
+  g.userData.rig = rig
+  return g
+}
+
+export function stepCattleRig(
+  rig: CattleAnimRig | undefined,
+  elapsed: number,
+  phaseOffset: number,
+  grazingWeight: number,
+  walkingWeight: number,
+): void {
+  if (!rig) return
+  const t = elapsed + phaseOffset
+  const stepCycle = Math.sin(t * 2.8) * 0.26 * walkingWeight
+  rig.legs[0].rotation.x = stepCycle
+  rig.legs[3].rotation.x = stepCycle
+  rig.legs[1].rotation.x = -stepCycle
+  rig.legs[2].rotation.x = -stepCycle
+
+  const breath = Math.sin(t * 1.45) * 0.012
+  rig.bodyGroup.position.y = Math.abs(Math.sin(t * 2.8)) * 0.018 * walkingWeight + breath
+  rig.bodyGroup.rotation.z = Math.sin(t * 1.45) * 0.014 * walkingWeight
+
+  // Slow heavy head dip while grazing, gentle scanning and breathing bob when resting/walking
+  rig.neckPivot.rotation.x = 0.52 * grazingWeight + Math.sin(t * 4.2) * 0.03 * grazingWeight + Math.sin(t * 0.95) * 0.04 * (1 - grazingWeight)
+  rig.neckPivot.rotation.y = (1 - grazingWeight * 0.7) * Math.sin(t * 0.58) * 0.22
+  rig.headPivot.rotation.x = 0.14 * grazingWeight + Math.sin(t * 0.9) * 0.04
+  rig.ears[0].rotation.z = Math.sin(t * 3.1) * 0.08
+  rig.ears[1].rotation.z = -Math.cos(t * 2.7) * 0.08
+  const swish = Math.pow(Math.max(0, Math.sin(t * 0.55)), 6)
+  rig.tailPivot.rotation.z = Math.sin(t * 2.2) * 0.14 + Math.sin(t * 6.8) * 0.24 * swish
+}
+
+export function buildStylizedBird(res: EconomyVisualResources): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  const body = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.44, 6), mats.linenKilt)
+  body.rotation.x = -Math.PI / 2
+  const neck = cyl(0.025, 0.04, 0.22, 5, 0, 0.02, -0.24, mats.linenKilt)
+  neck.rotation.x = Math.PI * 0.46
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.11, 5), mats.woodDark)
+  beak.rotation.x = -Math.PI / 2
+  beak.position.set(0, 0.02, -0.36)
+  g.add(body, neck, beak)
+
+  const leftWing = new THREE.Group()
+  leftWing.position.set(-0.04, 0.03, -0.02)
+  const lwInner = box(0.32, 0.022, 0.19, -0.16, 0, 0, mats.linenKilt)
+  const lwTip = box(0.24, 0.016, 0.13, -0.40, -0.01, 0.03, mats.hairDark)
+  leftWing.add(lwInner, lwTip)
+
+  const rightWing = new THREE.Group()
+  rightWing.position.set(0.04, 0.03, -0.02)
+  const rwInner = box(0.32, 0.022, 0.19, 0.16, 0, 0, mats.linenKilt)
+  const rwTip = box(0.24, 0.016, 0.13, 0.40, -0.01, 0.03, mats.hairDark)
+  rightWing.add(rwInner, rwTip)
+
+  g.add(leftWing, rightWing)
+  const rig: BirdAnimRig = { root: g, leftWing, rightWing }
+  g.userData.rig = rig
+  return g
+}
+
+export function stepBirdRig(rig: BirdAnimRig | undefined, elapsed: number, phaseOffset: number): void {
+  if (!rig) return
+  const t = elapsed + phaseOffset
+  // Alternate short calm flap bursts with relaxed soaring glides
+  const flapMask = THREE.MathUtils.clamp(Math.sin(t * 0.72) * 1.9, 0, 1)
+  const flap = Math.sin(t * 6.8) * 0.56 * flapMask + 0.08 * (1 - flapMask)
+  rig.leftWing.rotation.z = -flap
+  rig.rightWing.rotation.z = flap
+}
+
+export function createAmbientDustMotes(res: EconomyVisualResources, count = 84): THREE.Points {
+  const positions = new Float32Array(count * 3)
+  const seeds = new Float32Array(count)
+  for (let i = 0; i < count; i += 1) {
+    const a = (i * 2.399963) % (Math.PI * 2)
+    const r = Math.sqrt(((i * 37) % count) / count) * 30
+    positions[i * 3] = Math.cos(a) * r
+    positions[i * 3 + 1] = 0.7 + ((i * 53) % 100) / 100 * 5.2
+    positions[i * 3 + 2] = Math.sin(a) * r - 2.0
+    seeds[i] = (i * 1.73) % 6.283
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+  res.geometries.push(geo)
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: res.dustUniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      uniform float uTime;
+      attribute float aSeed;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        p.x += sin(uTime * 0.28 + aSeed) * 1.1;
+        p.y += sin(uTime * 0.44 + aSeed * 1.7) * 0.42;
+        p.z += cos(uTime * 0.24 + aSeed * 1.3) * 1.1;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp(30.0 / max(1.0, -mv.z), 2.0, 6.0);
+        vAlpha = (0.26 + 0.24 * sin(uTime * 0.9 + aSeed * 2.1)) * (1.0 - smoothstep(22.0, 48.0, -mv.z));
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5));
+        if (d > 0.5) discard;
+        float glow = pow(1.0 - d * 2.0, 2.0);
+        gl_FragColor = vec4(0.98, 0.90, 0.68, glow * vAlpha);
+      }
+    `,
+  })
+  res.materials.push(mat)
+  const pts = new THREE.Points(geo, mat)
+  pts.name = 'EconomySunlitDustMotes'
+  pts.frustumCulled = false
+  return pts
 }
 
 export function populateWheatField(
@@ -1132,3 +1585,780 @@ export function populateWheatField(
     parent.add(heads)
   }
 }
+
+interface WovenPanelOptions {
+  cols: number
+  rows: number
+  sample: (u: number, v: number) => THREE.Vector3
+  jitter?: number
+  strandRadius: number
+  borderRadius: number
+  knotRadius: number
+  ropeMat: THREE.Material
+  borderMat?: THREE.Material
+  castShadow?: boolean
+  edges?: { top?: boolean; bottom?: boolean; left?: boolean; right?: boolean }
+  floatEdge?: 'top' | 'bottom' | 'left' | 'right'
+  floatCount?: number
+  weightEdge?: 'top' | 'bottom' | 'left' | 'right'
+  weightCount?: number
+  seed?: number
+}
+
+const _netUp = new THREE.Vector3(0, 1, 0)
+const _netDir = new THREE.Vector3()
+const _netMid = new THREE.Vector3()
+const _netQuat = new THREE.Quaternion()
+const _netScale = new THREE.Vector3()
+const _netMat4 = new THREE.Matrix4()
+
+function pseudoNoise(i: number, j: number, seed: number): number {
+  const s = Math.sin(i * 127.1 + j * 311.7 + seed * 74.7) * 43758.5453123
+  return (s - Math.floor(s)) * 2 - 1
+}
+
+function edgeNodeLine(nodes: THREE.Vector3[][], edge: 'top' | 'bottom' | 'left' | 'right'): THREE.Vector3[] {
+  const rows = nodes.length - 1
+  const cols = nodes[0].length - 1
+  if (edge === 'top') return nodes[0].map(p => p.clone())
+  if (edge === 'bottom') return nodes[rows].map(p => p.clone())
+  if (edge === 'left') return nodes.map(row => row[0].clone())
+  return nodes.map(row => row[cols].clone())
+}
+
+function addWovenRopePanel(parent: THREE.Group, res: EconomyVisualResources, opts: WovenPanelOptions): void {
+  const {
+    cols,
+    rows,
+    sample,
+    jitter = 0.014,
+    strandRadius,
+    borderRadius,
+    knotRadius,
+    ropeMat,
+    borderMat = ropeMat,
+    castShadow = true,
+    edges = { top: true, bottom: true, left: true, right: true },
+    floatEdge,
+    floatCount = 0,
+    weightEdge,
+    weightCount = 0,
+    seed = 1,
+  } = opts
+
+  // Sample parametric 3D net surface with subtle handmade irregularity on interior knots
+  const nodes: THREE.Vector3[][] = []
+  for (let r = 0; r <= rows; r += 1) {
+    const v = r / rows
+    const rowPts: THREE.Vector3[] = []
+    for (let c = 0; c <= cols; c += 1) {
+      const u = c / cols
+      const pt = sample(u, v)
+      const isBorder = r === 0 || r === rows || c === 0 || c === cols
+      if (!isBorder && jitter > 0) {
+        pt.x += pseudoNoise(c, r, seed) * jitter
+        pt.y += pseudoNoise(c, r, seed + 13) * jitter * 0.85
+        pt.z += pseudoNoise(c, r, seed + 29) * jitter
+      }
+      rowPts.push(pt)
+    }
+    nodes.push(rowPts)
+  }
+
+  // Genuine open diamond-weave rope strands packed into one InstancedMesh
+  const strandCount = cols * rows * 2
+  const strandGeo = new THREE.CylinderGeometry(strandRadius, strandRadius, 1, 6, 1)
+  res.geometries.push(strandGeo)
+  const strands = new THREE.InstancedMesh(strandGeo, ropeMat, strandCount)
+  strands.castShadow = castShadow
+  strands.receiveShadow = false
+
+  // Knots at every cell center X-crossing AND every interior grid corner join
+  const cellCenterCount = cols * rows
+  const interiorCornerCount = Math.max(0, cols - 1) * Math.max(0, rows - 1)
+  const knotGeo = new THREE.SphereGeometry(knotRadius, 6, 5)
+  res.geometries.push(knotGeo)
+  const knots = new THREE.InstancedMesh(knotGeo, ropeMat, cellCenterCount + interiorCornerCount)
+  knots.castShadow = castShadow
+  knots.receiveShadow = false
+
+  let sIdx = 0
+  let kIdx = 0
+  const writeSegment = (a: THREE.Vector3, b: THREE.Vector3, thicknessVar: number, weaveOffset: number) => {
+    _netDir.subVectors(b, a)
+    const len = _netDir.length()
+    if (len < 1e-4) return
+    _netDir.divideScalar(len)
+    _netMid.addVectors(a, b).multiplyScalar(0.5)
+    // Slight alternating weave offset reduces z-fighting at diagonal strand crossings
+    _netMid.x += weaveOffset * 0.0028
+    _netMid.y += weaveOffset * 0.0022
+    _netQuat.setFromUnitVectors(_netUp, _netDir)
+    _netScale.set(thicknessVar, len + strandRadius * 1.1, thicknessVar)
+    _netMat4.compose(_netMid, _netQuat, _netScale)
+    strands.setMatrixAt(sIdx, _netMat4)
+    sIdx += 1
+  }
+
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const p00 = nodes[r][c]
+      const p10 = nodes[r][c + 1]
+      const p01 = nodes[r + 1][c]
+      const p11 = nodes[r + 1][c + 1]
+      const parity = (r + c) % 2 === 0 ? 1 : -1
+      writeSegment(p00, p11, 0.94 + Math.abs(pseudoNoise(c, r, seed + 3)) * 0.16, parity)
+      writeSegment(p10, p01, 0.94 + Math.abs(pseudoNoise(c, r, seed + 9)) * 0.16, -parity)
+
+      // Center diamond X-crossing knot
+      _netMid.copy(p00).add(p10).add(p01).add(p11).multiplyScalar(0.25)
+      _netQuat.identity()
+      const ks = 0.92 + Math.abs(pseudoNoise(c, r, seed + 17)) * 0.22
+      _netScale.set(ks, ks * 1.12, ks)
+      _netMat4.compose(_netMid, _netQuat, _netScale)
+      knots.setMatrixAt(kIdx, _netMat4)
+      kIdx += 1
+    }
+  }
+
+  for (let r = 1; r < rows; r += 1) {
+    for (let c = 1; c < cols; c += 1) {
+      _netMid.copy(nodes[r][c])
+      _netQuat.identity()
+      const ks = 0.88 + Math.abs(pseudoNoise(c, r, seed + 41)) * 0.2
+      _netScale.set(ks * 1.05, ks * 0.95, ks * 1.05)
+      _netMat4.compose(_netMid, _netQuat, _netScale)
+      knots.setMatrixAt(kIdx, _netMat4)
+      kIdx += 1
+    }
+  }
+
+  strands.count = sIdx
+  strands.instanceMatrix.needsUpdate = true
+  strands.computeBoundingSphere()
+  knots.count = kIdx
+  knots.instanceMatrix.needsUpdate = true
+  knots.computeBoundingSphere()
+  parent.add(strands, knots)
+
+  // Thick braided perimeter border ropes connecting all outer mesh terminations seamlessly
+  const edgeKeys: ReadonlyArray<'top' | 'bottom' | 'left' | 'right'> = ['top', 'bottom', 'left', 'right']
+  for (const key of edgeKeys) {
+    if (!edges[key]) continue
+    const pts = edgeNodeLine(nodes, key)
+    const curve = new THREE.CatmullRomCurve3(pts)
+    const tubeGeo = new THREE.TubeGeometry(curve, pts.length * 2, borderRadius, 7, false)
+    res.geometries.push(tubeGeo)
+    const borderMesh = new THREE.Mesh(tubeGeo, borderMat)
+    borderMesh.castShadow = castShadow
+    parent.add(borderMesh)
+  }
+
+  // Optional carved wooden / cork floats along the buoyant edge
+  if (floatEdge && floatCount > 0) {
+    const pts = edgeNodeLine(nodes, floatEdge)
+    const curve = new THREE.CatmullRomCurve3(pts)
+    const floatGeo = new THREE.CylinderGeometry(borderRadius * 2.25, borderRadius * 2.25, borderRadius * 6.8, 8)
+    res.geometries.push(floatGeo)
+    const floats = new THREE.InstancedMesh(floatGeo, res.mats.netFloat, floatCount)
+    floats.castShadow = castShadow
+    for (let i = 0; i < floatCount; i += 1) {
+      const t = floatCount === 1 ? 0.5 : 0.08 + (i / (floatCount - 1)) * 0.84
+      const pos = curve.getPointAt(t)
+      const tan = curve.getTangentAt(t).normalize()
+      _netQuat.setFromUnitVectors(_netUp, tan)
+      _netScale.set(1, 1, 1)
+      _netMat4.compose(pos, _netQuat, _netScale)
+      floats.setMatrixAt(i, _netMat4)
+    }
+    floats.instanceMatrix.needsUpdate = true
+    floats.computeBoundingSphere()
+    parent.add(floats)
+  }
+
+  // Optional baked terracotta clay sinker beads weighting the bottom hem
+  if (weightEdge && weightCount > 0) {
+    const pts = edgeNodeLine(nodes, weightEdge)
+    const curve = new THREE.CatmullRomCurve3(pts)
+    const weightGeo = new THREE.SphereGeometry(borderRadius * 2.0, 7, 6)
+    res.geometries.push(weightGeo)
+    const weights = new THREE.InstancedMesh(weightGeo, res.mats.netWeight, weightCount)
+    weights.castShadow = castShadow
+    for (let i = 0; i < weightCount; i += 1) {
+      const t = weightCount === 1 ? 0.5 : 0.07 + (i / (weightCount - 1)) * 0.86
+      const pos = curve.getPointAt(t)
+      pos.y -= borderRadius * 0.85
+      _netQuat.identity()
+      _netScale.set(0.95, 1.35, 0.95)
+      _netMat4.compose(pos, _netQuat, _netScale)
+      weights.setMatrixAt(i, _netMat4)
+    }
+    weights.instanceMatrix.needsUpdate = true
+    weights.computeBoundingSphere()
+    parent.add(weights)
+  }
+}
+
+export function buildPierDryingFishingNet(res: EconomyVisualResources): THREE.Group {
+  // Pivot sits directly on the wooden net-drying rack crossbar (local x=1.35, y=1.75, z=-0.08 in harbour)
+  const g = new THREE.Group()
+  g.name = 'pier drying fishing net'
+
+  addWovenRopePanel(g, res, {
+    cols: 12,
+    rows: 10,
+    strandRadius: 0.0095,
+    borderRadius: 0.020,
+    knotRadius: 0.017,
+    jitter: 0.012,
+    ropeMat: res.mats.netRope,
+    borderMat: res.mats.netRopeWet,
+    floatEdge: 'top',
+    floatCount: 5,
+    weightEdge: 'bottom',
+    weightCount: 6,
+    seed: 11,
+    sample: (u, v) => {
+      // Crossbar runs along Z from -0.72 to +0.72 (1.44m span cleanly inside A-frame posts)
+      const z = (u - 0.5) * 1.44
+      const sag = Math.sin(u * Math.PI)
+      const fold = Math.sin(u * Math.PI * 3.0 + 0.4) * 0.038 + Math.sin(u * Math.PI * 5.0) * 0.014
+      // Smooth saddle drape over top of crossbar (v=0.45 sits right atop bar); hem stays clearly above deck & fish basket
+      if (v <= 0.45) {
+        const t = (0.45 - v) / 0.45 // 0 at bar crest -> 1 at dock-side hem
+        const wrap = Math.min(1, t * 3.8)
+        const angle = wrap * Math.PI * 0.5
+        const x = -Math.sin(angle) * 0.064 - Math.pow(t, 1.45) * 0.14 - fold * t
+        const y = Math.cos(angle) * 0.044 - t * (0.78 + sag * 0.12)
+        return new THREE.Vector3(x, y, z * (1 - t * 0.08))
+      }
+      const t = (v - 0.45) / 0.55 // 0 at bar crest -> 1 at slightly longer river-side hem
+      const wrap = Math.min(1, t * 3.4)
+      const angle = wrap * Math.PI * 0.5
+      const x = Math.sin(angle) * 0.066 + Math.pow(t, 1.35) * 0.22 + fold * t
+      const y = Math.cos(angle) * 0.044 - t * (0.86 + sag * 0.14)
+      return new THREE.Vector3(x, y, z * (1 - t * 0.05))
+    },
+  })
+
+  // Twisted lashing ties wrapping snugly around the square crossbar
+  const tieGeo = new THREE.TorusGeometry(0.055, 0.011, 6, 16)
+  res.geometries.push(tieGeo)
+  for (const lz of [-0.66, -0.22, 0.22, 0.66]) {
+    const tie = new THREE.Mesh(tieGeo, res.mats.netRopeWet)
+    tie.position.set(0, -0.025, lz)
+    tie.rotation.y = Math.PI / 2
+    tie.castShadow = true
+    g.add(tie)
+  }
+
+  return g
+}
+
+export function buildPierCastFishingNet(res: EconomyVisualResources): THREE.Group {
+  // Local coords match existing fishingNet origin (19.6, 0.15, 10)
+  // Pier edge x = +1.10 (deck top y = +0.02); Nile water surface y = -0.09
+  const g = new THREE.Group()
+  g.name = 'traditional fishing net'
+
+  // Two stout wooden tie-stakes seated at the pier edge to anchor the cast net
+  const stakeGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.46, 8)
+  res.geometries.push(stakeGeo)
+  for (const sz of [-0.82, 0.82]) {
+    const stake = new THREE.Mesh(stakeGeo, res.mats.woodDark)
+    stake.position.set(0.96, 0.18, sz)
+    stake.castShadow = true
+    stake.receiveShadow = true
+    g.add(stake)
+
+    // Coiled tie-loop around stake
+    const loopGeo = new THREE.TorusGeometry(0.068, 0.013, 6, 14)
+    res.geometries.push(loopGeo)
+    const loop = new THREE.Mesh(loopGeo, res.mats.netRopeWet)
+    loop.position.set(0.96, 0.28, sz)
+    loop.rotation.x = Math.PI / 2
+    g.add(loop)
+  }
+
+  // Main weighted 3D woven cast net draping off the pier into the Nile with a buoyant rim and sagging belly
+  addWovenRopePanel(g, res, {
+    cols: 12,
+    rows: 10,
+    strandRadius: 0.010,
+    borderRadius: 0.022,
+    knotRadius: 0.018,
+    jitter: 0.016,
+    ropeMat: res.mats.netRopeWet,
+    borderMat: res.mats.netRope,
+    floatEdge: 'right',
+    floatCount: 6,
+    weightEdge: 'left',
+    weightCount: 6,
+    seed: 23,
+    sample: (u, v) => {
+      // u = 0 near pier edge -> u = 1 arched outer river rim
+      const arcZ = 0.82 + u * 0.24
+      const z = (v - 0.5) * 2 * arcZ
+      const edgeArch = Math.sin(v * Math.PI)
+      const x = 1.06 + u * 2.02 + Math.sin(v * Math.PI) * u * 0.30
+      // Near end lifts cleanly over pier deck (+0.02); center belly dips gently to kiss Nile surface (-0.09); outer rim floats on wooden buoys (-0.02)
+      const bellySag = Math.sin(u * Math.PI) * (0.095 + 0.055 * edgeArch)
+      const baseHeight = (1 - u) * 0.16 + u * 0.01
+      const y = baseHeight - bellySag + Math.sin(u * Math.PI * 2 + v * Math.PI * 3) * 0.012
+      return new THREE.Vector3(x, y, z)
+    },
+  })
+
+  // Taut braided anchor ropes tying both pier stakes to the upper net corners + outer corner wooden marker floats
+  const buoyGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.22, 8)
+  res.geometries.push(buoyGeo)
+  for (const side of [-1, 1] as const) {
+    const start = new THREE.Vector3(0.96, 0.28, side * 0.82)
+    const mid = new THREE.Vector3(1.01, 0.18, side * 0.82)
+    const end = new THREE.Vector3(1.08, 0.14, side * 0.82)
+    const lineGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([start, mid, end]), 10, 0.018, 6, false)
+    res.geometries.push(lineGeo)
+    const line = new THREE.Mesh(lineGeo, res.mats.netRope)
+    line.castShadow = true
+    g.add(line)
+
+    const buoy = new THREE.Mesh(buoyGeo, res.mats.netFloat)
+    buoy.position.set(3.08, 0.005, side * 1.06)
+    buoy.rotation.x = Math.PI / 2
+    buoy.castShadow = true
+    g.add(buoy)
+  }
+
+  return g
+}
+
+export function buildBoatFishingNet(res: EconomyVisualResources): THREE.Group {
+  // Mounted directly on the boat's starboard gunwale rail (boatHull local y=0.56, z=-0.82)
+  const g = new THREE.Group()
+  g.name = 'boat-mounted fishing net'
+
+  // Thick lashed head-rope resting directly along the wooden gunwale
+  const headPts = [
+    new THREE.Vector3(-0.92, 0.025, 0),
+    new THREE.Vector3(-0.46, 0.032, -0.015),
+    new THREE.Vector3(0, 0.022, -0.025),
+    new THREE.Vector3(0.46, 0.032, -0.015),
+    new THREE.Vector3(0.92, 0.025, 0),
+  ]
+  const headGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(headPts), 16, 0.026, 7, false)
+  res.geometries.push(headGeo)
+  const headRope = new THREE.Mesh(headGeo, res.mats.netRope)
+  headRope.castShadow = true
+  g.add(headRope)
+
+  // Three physical lashing loops tying the net securely around the gunwale timber rail
+  const lashGeo = new THREE.TorusGeometry(0.060, 0.011, 6, 14)
+  res.geometries.push(lashGeo)
+  for (const lx of [-0.74, 0, 0.74]) {
+    const lash = new THREE.Mesh(lashGeo, res.mats.netRopeWet)
+    lash.position.set(lx, -0.018, 0)
+    lash.rotation.y = Math.PI / 2
+    lash.castShadow = true
+    g.add(lash)
+  }
+
+  // Genuine 3D open-mesh woven net panel draping over the hull side toward the Nile
+  addWovenRopePanel(g, res, {
+    cols: 11,
+    rows: 6,
+    strandRadius: 0.0085,
+    borderRadius: 0.017,
+    knotRadius: 0.0145,
+    jitter: 0.011,
+    ropeMat: res.mats.netRope,
+    borderMat: res.mats.netRopeWet,
+    edges: { top: false, bottom: true, left: true, right: true },
+    floatEdge: 'top',
+    floatCount: 4,
+    weightEdge: 'bottom',
+    weightCount: 5,
+    seed: 37,
+    sample: (u, v) => {
+      const taper = 1 - v * 0.24
+      const x = (u - 0.5) * 1.84 * taper
+      const sag = Math.sin(u * Math.PI)
+      const fold = Math.sin(u * Math.PI * 3.0) * 0.028 * v
+      // Curve gently outward clear of the hull side (gunwale face is at z=-0.08 in net local space)
+      const z = -0.02 - Math.sin(v * Math.PI * 0.62) * (0.14 + sag * 0.08) - fold
+      const y = 0.02 - v * (0.40 + sag * 0.14)
+      return new THREE.Vector3(x, y, z)
+    },
+  })
+
+  // Distinct wooden corner toggle pegs so silhouette reads unmistakably from boat & pier angles
+  const pegGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.14, 6)
+  res.geometries.push(pegGeo)
+  for (const px of [-0.90, 0.90]) {
+    const peg = new THREE.Mesh(pegGeo, res.mats.woodDark)
+    peg.position.set(px, 0.03, -0.01)
+    peg.rotation.x = Math.PI / 2
+    g.add(peg)
+  }
+
+  return g
+}
+
+export interface SluiceGateRig {
+  root: THREE.Group
+  gatePanel: THREE.Group
+  liftStem: THREE.Mesh
+  windlassPivot: THREE.Group
+  wheelPivot: THREE.Group
+  pulleyPivot: THREE.Group
+  hoistRope: THREE.Mesh
+  gateDropRope: THREE.Mesh
+  sluiceFoam: THREE.Mesh
+  spillMat: THREE.MeshBasicMaterial
+}
+
+export function buildAncientSluiceGate(res: EconomyVisualResources): SluiceGateRig {
+  const { mats } = res
+  const root = new THREE.Group()
+  root.name = 'operable irrigation gate controls'
+
+  // Stepped limestone foundation plinth with recessed water channel floor
+  const bed = box(1.38, 0.14, 1.56, 0, -0.02, 0, mats.soilMoist)
+  const sill = box(1.38, 0.12, 0.58, 0, 0.03, 0, mats.chamberStone)
+  const cheekL = box(0.46, 0.28, 1.48, -0.88, 0.14, 0, mats.limestone)
+  const cheekR = box(0.46, 0.28, 1.48, 0.88, 0.14, 0, mats.limestone)
+  root.add(bed, sill, cheekL, cheekR)
+
+  // Heavy flanking dressed limestone piers with sloped south funneling wing walls
+  for (const side of [-1, 1] as const) {
+    const pierLower = box(0.44, 1.24, 0.72, side * 0.84, 0.78, 0, mats.limestone)
+    const pierUpper = box(0.40, 1.06, 0.66, side * 0.82, 1.88, 0, mats.limestoneTrim)
+    const cap = box(0.50, 0.14, 0.76, side * 0.82, 2.40, 0, mats.sandstone)
+    // Vertical timber & bronze recessed guide grooves that hold the sliding gate panel
+    const grooveBack = box(0.08, 2.15, 0.12, side * 0.62, 1.18, -0.14, mats.woodDark)
+    const grooveFront = box(0.08, 2.15, 0.12, side * 0.62, 1.18, 0.14, mats.woodDark)
+    const bronzePlate = box(0.06, 0.28, 0.34, side * 0.61, 0.88, 0, mats.bronze)
+    // Flared south intake wing buttress guiding canal water cleanly into the gate opening
+    const wing = box(0.28, 0.52, 0.62, side * 0.92, 0.26, 0.72, mats.limestone)
+    wing.rotation.y = side * -0.18
+    // North exit buttress stone
+    const exitWing = box(0.28, 0.42, 0.46, side * 0.90, 0.21, -0.66, mats.mudbrick)
+    exitWing.rotation.y = side * 0.14
+    root.add(pierLower, pierUpper, cap, grooveBack, grooveFront, bronzePlate, wing, exitWing)
+  }
+
+  // Carved sandstone lintel, cavetto cornice, and lapis/bronze Nile-wave emblem tablet
+  const lintel = box(2.26, 0.30, 0.74, 0, 2.52, 0, mats.sandstone)
+  const cornice = box(2.44, 0.16, 0.88, 0, 2.72, 0, mats.limestoneTrim)
+  const emblemBack = box(0.86, 0.22, 0.08, 0, 2.52, 0.39, mats.lapis)
+  const emblemGold = box(0.68, 0.07, 0.09, 0, 2.52, 0.40, mats.gold)
+  const collar = box(0.28, 0.18, 0.28, 0, 2.74, 0, mats.bronze)
+  root.add(lintel, cornice, emblemBack, emblemGold, collar)
+
+  // Overhead front timber crossbeam holding the pulley block
+  for (const sx of [-0.82, 0.82]) {
+    const bracket = box(0.14, 0.14, 0.78, sx, 2.26, 0.34, mats.woodDark)
+    const lowerBracket = box(0.14, 0.14, 0.58, sx, 1.48, 0.38, mats.woodDark)
+    const strut = box(0.10, 0.58, 0.10, sx, 1.24, 0.48, mats.woodDark)
+    strut.rotation.x = 0.52
+    root.add(bracket, lowerBracket, strut)
+  }
+  const topBeam = box(1.94, 0.14, 0.14, 0, 2.28, 0.52, mats.woodDark)
+  root.add(topBeam)
+
+  // Sliding wooden sluice gate panel with planks, horizontal battens, bronze straps, and wet bottom edge
+  const gatePanel = new THREE.Group()
+  gatePanel.name = 'sluice gate panel'
+  gatePanel.position.set(0, 0.70, 0)
+  for (let i = 0; i < 6; i += 1) {
+    const px = -0.50 + i * 0.20
+    const plank = box(0.185, 1.18, 0.11, px, 0, 0, i % 2 === 0 ? mats.wood : mats.woodDark)
+    gatePanel.add(plank)
+  }
+  // Damp darkened waterline apron along the lower edge of the wooden gate
+  gatePanel.add(box(1.18, 0.26, 0.125, 0, -0.46, 0, mats.mudbrickDark))
+  // Horizontal mortised oak battens & bronze corner straps
+  for (const by of [-0.30, 0.14, 0.50]) {
+    gatePanel.add(box(1.20, 0.10, 0.15, 0, by, 0, mats.woodDark))
+    for (const sx of [-0.52, 0.52]) {
+      gatePanel.add(box(0.12, 0.08, 0.165, sx, by, 0, mats.bronze))
+    }
+  }
+  // Heavy bronze lifting eye-ring atop the gate panel
+  const eyeGeo = new THREE.TorusGeometry(0.085, 0.020, 7, 14)
+  res.geometries.push(eyeGeo)
+  const eyeRing = new THREE.Mesh(eyeGeo, mats.bronze)
+  eyeRing.position.set(0, 0.64, 0.03)
+  gatePanel.add(eyeRing)
+  root.add(gatePanel)
+
+  // Vertical notched timber lifting stem attached solidly to the gate panel rising through lintel collar
+  const stemGeo = new THREE.BoxGeometry(0.10, 1.85, 0.10)
+  res.geometries.push(stemGeo)
+  const liftStem = new THREE.Mesh(stemGeo, mats.woodDark)
+  liftStem.position.set(0, 1.75, 0)
+  liftStem.castShadow = true
+  root.add(liftStem)
+
+  // Horizontal acacia capstan windlass drum mounted on front brackets at player height
+  const windlassPivot = new THREE.Group()
+  windlassPivot.name = 'sluice windlass drum'
+  windlassPivot.position.set(0, 1.48, 0.52)
+  const drum = cyl(0.095, 0.095, 1.88, 10, 0, 0, 0, mats.wood)
+  drum.rotation.z = Math.PI / 2
+  const ropeWrap = cyl(0.118, 0.118, 0.42, 10, 0, 0, 0, mats.netRope)
+  ropeWrap.rotation.z = Math.PI / 2
+  for (const bx of [-0.82, 0.82]) {
+    const bearing = cyl(0.135, 0.135, 0.09, 10, bx, 0, 0, mats.bronze)
+    bearing.rotation.z = Math.PI / 2
+    windlassPivot.add(bearing)
+  }
+  windlassPivot.add(drum, ropeWrap)
+  root.add(windlassPivot)
+
+  // Spoked bronze-rimmed Ancient Egyptian lifting wheel + wooden crank handle on the east pier side
+  const wheelPivot = new THREE.Group()
+  wheelPivot.name = 'sluice control wheel'
+  wheelPivot.position.set(1.06, 1.48, 0.52)
+  const wheelRimGeo = new THREE.TorusGeometry(0.36, 0.042, 8, 18)
+  res.geometries.push(wheelRimGeo)
+  const wheelRim = new THREE.Mesh(wheelRimGeo, mats.bronze)
+  wheelRim.rotation.y = Math.PI / 2
+  wheelRim.castShadow = true
+  const wheelHub = cyl(0.085, 0.085, 0.14, 10, 0, 0, 0, mats.woodDark)
+  wheelHub.rotation.z = Math.PI / 2
+  wheelPivot.add(wheelRim, wheelHub)
+  for (let i = 0; i < 4; i += 1) {
+    const spoke = box(0.055, 0.68, 0.055, 0, 0, 0, mats.wood)
+    spoke.rotation.x = (i * Math.PI) / 4
+    wheelPivot.add(spoke)
+  }
+  // Protruding wooden crank handle gripped by the canal steward
+  const crank = cyl(0.032, 0.038, 0.24, 8, 0.11, 0.34, 0, mats.gold)
+  crank.rotation.z = Math.PI / 2
+  wheelPivot.add(crank)
+  root.add(wheelPivot)
+
+  // Overhead wooden sheave pulley redirecting hoist rope cleanly onto the gate eye-ring
+  const pulleyPivot = new THREE.Group()
+  pulleyPivot.position.set(0, 2.28, 0.52)
+  const pulleyWheel = cyl(0.125, 0.125, 0.085, 10, 0, 0, 0, mats.bronze)
+  pulleyWheel.rotation.z = Math.PI / 2
+  pulleyPivot.add(pulleyWheel)
+  root.add(pulleyPivot)
+
+  // Vertical hoist rope scaling smoothly between drum/pulley and gate lifting eye-ring
+  const ropeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 6)
+  res.geometries.push(ropeGeo)
+  const hoistRope = new THREE.Mesh(ropeGeo, mats.netRope)
+  hoistRope.position.set(0, 1.88, 0.52)
+  root.add(hoistRope)
+
+  // Fixed horizontal lead rope connecting top pulley forward-to-back over the lintel edge
+  const leadRope = cyl(0.020, 0.020, 0.50, 6, 0, 2.28, 0.27, mats.netRope)
+  leadRope.rotation.x = Math.PI / 2
+  // Dynamic drop rope connecting overhead back point straight down to the rising gate bronze lifting ring
+  const gateDropRope = new THREE.Mesh(ropeGeo, mats.netRope)
+  gateDropRope.position.set(0, 1.81, 0.03)
+  root.add(leadRope, gateDropRope)
+
+  // Water-level carved bronze gauge plaque on left pier face
+  const gaugePlate = box(0.14, 0.90, 0.04, -0.82, 0.85, 0.38, mats.bronze)
+  root.add(gaugePlate)
+  for (let i = 0; i < 4; i += 1) {
+    root.add(box(0.10, 0.035, 0.05, -0.82, 0.55 + i * 0.20, 0.385, mats.gold))
+  }
+
+  // Animated turbulent spill foam right beneath the lifted sluice gate lip on the north discharge side
+  const spillMat = new THREE.MeshBasicMaterial({
+    color: '#e6f6f2',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  res.materials.push(spillMat)
+  const spillGeo = new THREE.PlaneGeometry(1.16, 0.82)
+  res.geometries.push(spillGeo)
+  const sluiceFoam = new THREE.Mesh(spillGeo, spillMat)
+  sluiceFoam.rotation.x = -Math.PI / 2
+  sluiceFoam.position.set(0, 0.068, -0.78)
+  root.add(sluiceFoam)
+
+  return {
+    root,
+    gatePanel,
+    liftStem,
+    windlassPivot,
+    wheelPivot,
+    pulleyPivot,
+    hoistRope,
+    gateDropRope,
+    sluiceFoam,
+    spillMat,
+  }
+}
+
+export function stepSluiceGateRig(rig: SluiceGateRig, openAmount: number, elapsed: number): void {
+  // Smooth ease-in-out curve for substantial mechanical timber-and-bronze weight
+  const t = THREE.MathUtils.clamp(openAmount, 0, 1)
+  const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+  const gateY = 0.70 + eased * 0.88
+  rig.gatePanel.position.y = gateY
+  rig.liftStem.position.y = gateY + 1.15
+  // Keep vertical hoist rope stretching tautly from windlass drum (1.48) up to top pulley (2.28)
+  rig.hoistRope.scale.y = 0.80
+  rig.hoistRope.position.y = 1.88
+  // Dynamic drop rope contracts cleanly from pulley height (2.28) down to gate eye-ring (gateY + 0.64)
+  const eyeY = gateY + 0.64
+  const dropLen = Math.max(0.06, 2.28 - eyeY)
+  rig.gateDropRope.scale.y = dropLen
+  rig.gateDropRope.position.y = eyeY + dropLen * 0.5
+  // Spin capstan drum, bronze wheel, and pulley harmoniously as the gate lifts
+  const spin = eased * Math.PI * 1.85
+  rig.windlassPivot.rotation.x = spin
+  rig.wheelPivot.rotation.x = spin
+  rig.pulleyPivot.rotation.x = spin * 1.35
+
+  // Turbulent sluice boil ripples beneath the open gate discharge lip
+  const foamStrength = Math.max(0, (t - 0.12) / 0.88)
+  rig.sluiceFoam.visible = foamStrength > 0.02
+  rig.spillMat.opacity = foamStrength * (0.36 + 0.16 * Math.sin(elapsed * 6.5))
+  rig.sluiceFoam.position.z = -0.82 - (elapsed * 0.45 % 0.28) * foamStrength
+  rig.sluiceFoam.scale.set(0.92 + 0.08 * Math.sin(elapsed * 4.2), 0.75 + 0.35 * foamStrength, 1)
+}
+
+export function buildDamagedCanalSection(res: EconomyVisualResources): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  g.name = 'damaged irrigation canal section'
+  g.position.set(-12, 0, 2)
+
+  // Recessed cracked dry mud bed spanning the 3.4m wall breach (-1.7 .. +1.7)
+  g.add(
+    box(3.52, 0.09, 1.82, 0, -0.055, 0, mats.waterDryBed),
+    box(1.15, 0.05, 0.68, -0.78, -0.005, -0.22, mats.soilDry),
+    box(0.95, 0.05, 0.72, 0.65, -0.005, 0.18, mats.soilDry),
+    // Damp seepage stain spreading across the bottom of the breach
+    box(1.85, 0.02, 1.25, -0.65, -0.002, 0.02, mats.soilMoist),
+  )
+
+  // Jagged stepped/sheared wall stubs extending from intact west (-1.7) and east (+1.7) walls
+  const wallStubs: ReadonlyArray<readonly [number, number, number, number, number, number, THREE.Material, number]> = [
+    // North broken wall stubs
+    [-1.42, 0.11, -0.85, 0.62, 0.22, 0.28, mats.limestone, 0.02],
+    [-1.02, 0.08, -0.88, 0.42, 0.16, 0.26, mats.mudbrickDark, -0.08],
+    [1.40, 0.10, -0.85, 0.66, 0.20, 0.28, mats.limestone, -0.03],
+    [0.95, 0.07, -0.80, 0.48, 0.14, 0.26, mats.mudbrick, 0.12],
+    // South broken wall stubs
+    [-1.36, 0.10, 0.85, 0.74, 0.20, 0.28, mats.limestone, -0.04],
+    [-0.78, 0.07, 0.90, 0.44, 0.14, 0.28, mats.mudbrickDark, 0.16],
+    [1.38, 0.11, 0.85, 0.70, 0.22, 0.28, mats.limestone, 0.05],
+    [0.82, 0.08, 0.82, 0.42, 0.16, 0.25, mats.mudbrickDark, -0.14],
+  ]
+  for (const [x, y, z, w, h, d, mat, ry] of wallStubs) {
+    const m = box(w, h, d, x, y, z, mat)
+    m.rotation.y = ry
+    g.add(m)
+  }
+
+  // Dislodged limestone coping slabs & split mudbrick rubble fallen inside and beside the breach
+  const rubble: ReadonlyArray<readonly [number, number, number, number, number, number, THREE.Material, number, number, number]> = [
+    [-0.36, 0.07, -0.28, 0.56, 0.18, 0.34, mats.limestone, 0.16, 0.42, -0.18],
+    [0.24, 0.08, -0.12, 0.48, 0.20, 0.36, mats.chamberStone, -0.14, -0.58, 0.12],
+    [-0.08, 0.06, 0.34, 0.52, 0.16, 0.30, mats.limestoneTrim, 0.12, 0.25, 0.16],
+    [0.48, 0.06, 0.52, 0.38, 0.14, 0.26, mats.mudbrickDark, -0.20, 0.74, -0.08],
+    [-0.55, 0.05, 0.46, 0.34, 0.12, 0.24, mats.mudbrick, 0.08, -0.35, 0.18],
+    [0.12, 0.09, -0.96, 0.42, 0.16, 0.26, mats.limestone, -0.18, 0.48, -0.22],
+    [-0.18, 0.07, 1.06, 0.46, 0.14, 0.28, mats.mudbrickDark, 0.15, -0.38, 0.10],
+    [0.62, 0.05, -0.44, 0.28, 0.11, 0.22, mats.chamberStone, 0.06, 1.1, -0.14],
+    [-0.74, 0.05, -0.42, 0.26, 0.11, 0.20, mats.limestone, -0.1, 0.85, 0.12],
+    [0.02, 0.04, 0.08, 0.24, 0.10, 0.20, mats.mudbrickDark, 0.22, 0.65, -0.08],
+  ]
+  for (const [x, y, z, w, h, d, mat, rx, ry, rz] of rubble) {
+    const chunk = box(w, h, d, x, y, z, mat)
+    chunk.rotation.set(rx, ry, rz)
+    g.add(chunk)
+  }
+
+  // Splintered temporary timber shoring board leaning beside the broken bank
+  const plank = box(0.92, 0.06, 0.24, -0.12, 0.12, -1.04, mats.woodDark)
+  plank.rotation.set(0.28, -0.32, 0.14)
+  const stake = cyl(0.045, 0.055, 0.56, 6, 0.52, 0.22, -1.06, mats.wood)
+  stake.rotation.z = 0.28
+  g.add(plank, stake)
+
+  return g
+}
+
+export function buildRepairedCanalSection(res: EconomyVisualResources): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  g.name = 'repaired irrigation canal section'
+  g.position.set(-12, 0, 2)
+
+  // Smooth fitted limestone flagstone bed flush with adjacent canal channels (-1.7 .. +1.7)
+  g.add(box(3.52, 0.10, 1.54, 0, -0.065, 0, mats.soilMoist))
+  for (let i = 0; i < 4; i += 1) {
+    const fx = -1.275 + i * 0.85
+    g.add(box(0.85, 0.04, 1.44, fx, -0.028, 0, i % 2 === 0 ? mats.limestone : mats.limestoneTrim))
+  }
+
+  // Dressed ashlar masonry courses locking seamlessly flush into both intact wall ends
+  for (const sz of [-0.85, 0.85]) {
+    // Packed mud-plaster shoulder backing each wall
+    g.add(box(3.52, 0.16, 0.16, 0, 0.06, sz + (sz > 0 ? 0.16 : -0.16), mats.soilMoist))
+    // Lower dark mortar course
+    g.add(box(3.48, 0.09, 0.28, 0, 0.045, sz, mats.chamberStone))
+    // Staggered dressed limestone coping blocks
+    const xs = [-1.42, -0.78, -0.14, 0.50, 1.14, 1.56]
+    const ws = [0.60, 0.60, 0.60, 0.60, 0.60, 0.34]
+    for (let i = 0; i < xs.length; i += 1) {
+      const mat = i % 2 === 0 ? mats.limestoneTrim : mats.limestone
+      g.add(box(ws[i], 0.16, 0.26, xs[i], 0.15, sz, mat))
+    }
+  }
+
+  // Subtle carved bronze-and-gold keystone repair seal inset cleanly on the north wall
+  g.add(
+    box(0.46, 0.06, 0.30, 0, 0.24, -0.85, mats.bronze),
+    box(0.32, 0.03, 0.10, 0, 0.275, -0.85, mats.gold),
+  )
+
+  return g
+}
+
+export function buildCanalRepairStaging(res: EconomyVisualResources): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  g.name = 'canal repair materials and tools'
+  // Tucked cleanly south-east of the breach (-9.9, 0, 3.65) so player approach to (-12, 2) stays unobstructed
+  g.position.set(-9.9, 0, 3.65)
+
+  // Neat stack of spare dressed limestone repair blocks & mudbricks
+  g.add(
+    box(0.56, 0.18, 0.32, 0, 0.09, 0, mats.limestone),
+    box(0.52, 0.16, 0.30, 0.04, 0.26, -0.02, mats.limestoneTrim),
+    box(0.46, 0.14, 0.28, 0.62, 0.07, 0.08, mats.mudbrick),
+    box(0.44, 0.14, 0.26, 0.58, 0.21, 0.06, mats.mudbrickDark),
+  )
+  // Low wooden mortar trough
+  g.add(
+    box(0.62, 0.10, 0.38, -0.68, 0.05, 0.18, mats.woodDark),
+    box(0.48, 0.06, 0.26, -0.68, 0.09, 0.18, mats.soilMoist),
+  )
+  // Terracotta water/mortar jar
+  const jar = buildAmphora(mats.terracotta, 0.68)
+  jar.position.set(-0.56, 0, -0.34)
+  g.add(jar)
+  // Traditional Ancient Egyptian wooden hoe / mattock leaning beside the limestone stack
+  const handle = cyl(0.024, 0.028, 1.05, 6, 0.18, 0.48, 0.28, mats.wood)
+  handle.rotation.set(-0.34, 0, -0.22)
+  const blade = box(0.18, 0.04, 0.32, 0.28, 0.12, 0.48, mats.woodDark)
+  blade.rotation.set(0.45, 0.15, -0.1)
+  const tie = box(0.08, 0.08, 0.08, 0.26, 0.20, 0.40, mats.netRope)
+  g.add(handle, blade, tie)
+
+  return g
+}
+
+

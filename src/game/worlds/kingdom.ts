@@ -75,9 +75,9 @@ export const KINGDOM_PALETTE_EVIDENCE: WorldEvidenceRecord = {
   fictionalNote: 'قطعة التحقيق جزء من سيناريو اللعبة؛ صلاية نعرمر الأثرية الحقيقية معروضة في الأرشيف.',
   position: new THREE.Vector3(16.5, 0.8, -1.0),
   discovery: {
-    explanation: 'هذه قطعة مادية منفصلة عن السجل الإداري. لا تثبتها خانة السجل ولا تُستبدل بها.',
+    explanation: 'هذه قطعة مادية منفصلة عن السجل الإداري، وتبقى بحوزتك طوال الوقت لتعود بها مباشرة إلى قاعة الأرشيف دون تسليمها للفرعون أو لأي شخصية.',
     terms: [{ term: 'الشاهد المادي', definition: 'جسم أثري منفصل يمكن لمسه وحفظه وإيداعه.' }],
-    significance: 'تصل القطعة المادية بين مهام المملكة وآلية الأرشيف المركزية.',
+    significance: 'تصل القطعة المادية بين مهام المملكة وآلية الأرشيف المركزية، ويمكن عرضها على الفرعون لمناقشة دلالتها مع احتفاظك الكامل بها.',
     reference: 'قطعة التحقيق متخيّلة داخل اللعبة.',
     fictionalNote: 'لا تخلط بين قطعة الشاهد المادية والسجل الإداري غير المكتمل.',
   },
@@ -429,9 +429,9 @@ export class KingdomWorld implements PlayableWorld {
       world: 'kingdom',
       identity: 'المملكة / KINGDOM',
       objective: worldComplete
-        ? (!this.state.pharaohPaletteHandover
-          ? 'قدّم قطعة صلاية نعرمر للفرعون عند القصر للتحقق والتسليم، أو اعبر بوابة العودة للأرشيف.'
-          : 'أكّد الفرعون أصالة قطعة صلاية نعرمر وأعادها إليك — اعبر بوابة العودة وأودعها في آلية الأرشيف.')
+        ? (!this.state.pharaohPaletteInspected
+          ? 'احتفظ بقطعة صلاية نعرمر معك — يمكنك عرضها على الفرعون عند القصر لمناقشتها تاريخيًا أو العبور مباشرة عبر بوابة العودة للأرشيف.'
+          : 'ناقش الفرعون دلالات قطعة صلاية نعرمر مع احتفاظك الكامل بها — اعبر بوابة العودة للأرشيف وأودعها في الآلية المركزية.')
         : missionsFinished
           ? (!this.state.unfinishedRecordCollected
             ? 'افحص مكتب الحاكم واستعد السجل الإداري غير المكتمل.'
@@ -517,13 +517,6 @@ export class KingdomWorld implements PlayableWorld {
     worldComplete: boolean,
   ): NonNullable<WorldHudState['map']>['nextTarget'] {
     if (worldComplete) {
-      if (!this.state.pharaohPaletteHandover) {
-        return {
-          ...projectKingdomPoint(this.npcPositions.pharaoh.x, this.npcPositions.pharaoh.z),
-          label: 'سلّم الصلاية للفرعون',
-          kind: 'npc',
-        }
-      }
       return {
         ...projectKingdomPoint(KINGDOM_STATION_COORDS.returnGate.x, KINGDOM_STATION_COORDS.returnGate.z),
         label: 'بوابة العودة للأرشيف',
@@ -581,10 +574,12 @@ export class KingdomWorld implements PlayableWorld {
       return { type: 'evidence', evidenceId: KINGDOM_PALETTE_EVIDENCE.id }
     }
     if (!next) {
-      if (this.state.palettePieceCollected && !this.state.pharaohPaletteHandover && this.nearNpc('pharaoh')) {
-        this.state.pharaohPaletteHandover = true
-        this.emitProgress()
-        return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'pharaoh', stage: 'complete', statusText: 'royal-handover' }
+      if (this.state.palettePieceCollected && this.nearNpc('pharaoh')) {
+        if (!this.state.pharaohPaletteInspected) {
+          this.state.pharaohPaletteInspected = true
+          this.emitProgress()
+        }
+        return { type: 'kingdom-dialogue', missionId: 'worker-textiles', speaker: 'pharaoh', stage: 'complete', statusText: 'palette-inspection' }
       }
       if (this.isWorldComplete() && this.nearReturn()) {
         this.returnOpen = true
@@ -875,8 +870,11 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private getNearbyNpcPrompt(next: KingdomMissionId | undefined) {
-    if (!next && this.state.palettePieceCollected && !this.state.pharaohPaletteHandover && this.nearNpc('pharaoh')) {
-      return { id: 'worker-textiles', label: 'قدّم قطعة صلاية نعرمر للفرعون للتحقق والتسليم', completed: false as const }
+    if (!next && this.state.palettePieceCollected && this.nearNpc('pharaoh')) {
+      const label = this.state.pharaohPaletteInspected
+        ? 'مناقشة قطعة صلاية نعرمر مع الفرعون (تبقى بحوزتك)'
+        : 'اعرض قطعة صلاية نعرمر على الفرعون للمعاينة والمناقشة (تبقى بحوزتك)'
+      return { id: 'worker-textiles', label, completed: Boolean(this.state.pharaohPaletteInspected) }
     }
     if (this.nearNpc('pharaoh') && next === 'pharaoh-governor') return { id: 'pharaoh-governor', label: this.pharaohLabel(), completed: false as const }
     if (this.nearNpc('vizier') && next === 'vizier-grain') return { id: 'vizier-grain', label: this.vizierLabel(), completed: false as const }
