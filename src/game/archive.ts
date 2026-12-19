@@ -22,6 +22,7 @@ import {
   loadGalleryModels,
   normalizeModelTemplate,
   type LoadedGalleryReport,
+  type GalleryLoadProgress,
 } from './archive/statues'
 
 import {
@@ -284,6 +285,7 @@ export class ArchiveScene {
   private galleryGroup?: THREE.Group
   private statueLoadToken = 0
   private galleryModelsStarted = false
+  private galleryLoadPromise?: Promise<LoadedGalleryReport>
   galleryLoadReport?: LoadedGalleryReport
   readonly ready: Promise<void>
   private explorerMixer?: THREE.AnimationMixer
@@ -2942,28 +2944,62 @@ export class ArchiveScene {
   }
 
   /**
-   * Starts optional high-resolution museum models after the player enters.
-   * The archive geometry and interaction points are ready before these large files download.
+   * Preloads gallery models while the welcome screen is visible, before the player enters.
+   * The promise is shared so repeated calls never start duplicate downloads.
    */
-  startGalleryModelLoading(): void {
-    if (this.galleryModelsStarted || !this.galleryGroup) return
-    this.galleryModelsStarted = true
+  startGalleryModelLoading(
+    onProgress?: (progress: GalleryLoadProgress) => void,
+  ): Promise<LoadedGalleryReport> {
+    if (this.galleryLoadPromise) return this.galleryLoadPromise
 
+    const allModelPaths = [
+      NARMER_PALETTE_DISPLAY.modelPath,
+      ...STATUE_PLACEMENTS.map(placement => placement.modelPath),
+    ]
+    if (!this.galleryGroup) {
+      const report: LoadedGalleryReport = { loadedIds: [], missingOrFailedPaths: allModelPaths }
+      onProgress?.({
+        completed: allModelPaths.length,
+        total: allModelPaths.length,
+        loadedIds: [],
+        missingOrFailedPaths: [...allModelPaths],
+      })
+      this.galleryLoadReport = report
+      return Promise.resolve(report)
+    }
+
+    this.galleryModelsStarted = true
     const loadToken = ++this.statueLoadToken
     const maxTexSize = this.renderer.maxModelTextureSize ?? 1024
     const enableShadows = this.renderer.quality !== 'low'
 
-    void loadGalleryModels(
+    this.galleryLoadPromise = loadGalleryModels(
       this.galleryGroup,
       maxTexSize,
       enableShadows,
       () => loadToken !== this.statueLoadToken,
       () => this.renderer.invalidateShadows?.(),
+      { onProgress },
     ).then((report) => {
       if (loadToken === this.statueLoadToken) this.galleryLoadReport = report
+      return report
     }).catch((error) => {
       console.warn('Could not finish loading Archive gallery models:', error)
+      const report: LoadedGalleryReport = {
+        loadedIds: [],
+        missingOrFailedPaths: [...allModelPaths],
+      }
+      if (loadToken === this.statueLoadToken) this.galleryLoadReport = report
+      onProgress?.({
+        completed: allModelPaths.length,
+        total: allModelPaths.length,
+        loadedIds: [],
+        missingOrFailedPaths: [...allModelPaths],
+      })
+      return report
     })
+
+    return this.galleryLoadPromise
   }
 
   private addHoremhebFillLighting(): void {
