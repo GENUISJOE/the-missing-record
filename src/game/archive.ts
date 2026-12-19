@@ -284,7 +284,6 @@ export class ArchiveScene {
   private readonly hallFog: THREE.Fog
   private galleryGroup?: THREE.Group
   private statueLoadToken = 0
-  private galleryModelsStarted = false
   private galleryLoadPromise?: Promise<LoadedGalleryReport>
   galleryLoadReport?: LoadedGalleryReport
   readonly ready: Promise<void>
@@ -2968,7 +2967,6 @@ export class ArchiveScene {
       return Promise.resolve(report)
     }
 
-    this.galleryModelsStarted = true
     const loadToken = ++this.statueLoadToken
     const maxTexSize = this.renderer.maxModelTextureSize ?? 1024
     const enableShadows = this.renderer.quality !== 'low'
