@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { createBoxMesh, createRoundedBoxMesh } from './geometry'
 import type { ArchiveMaterials } from './materials'
 import { NARMER_PALETTE_DISPLAY, STATUE_PLACEMENTS, type StatuePlacement } from './types'
@@ -22,12 +23,21 @@ export type LoadedGalleryReport = {
   missingOrFailedPaths: string[]
 }
 
+export type GalleryLoadProgress = {
+  completed: number
+  total: number
+  currentModel?: string
+  loadedIds: string[]
+  missingOrFailedPaths: string[]
+}
+
 export type LoadGalleryModelsOptions = {
   includeNarmerPalette?: boolean
+  onProgress?: (progress: GalleryLoadProgress) => void
 }
 
 const glbBufferCache = new Map<string, Promise<ArrayBuffer | null>>()
-const sharedLoader = new GLTFLoader()
+const sharedLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 
 export function clearGalleryModelCache(): void {
   glbBufferCache.clear()
@@ -981,13 +991,41 @@ export async function loadGalleryModels(
   options?: LoadGalleryModelsOptions,
 ): Promise<LoadedGalleryReport> {
   const report: LoadedGalleryReport = { loadedIds: [], missingOrFailedPaths: [] }
+  const includeNarmerPalette = options?.includeNarmerPalette ?? true
+  const total = STATUE_PLACEMENTS.length + (includeNarmerPalette ? 1 : 0)
+  let completed = 0
+
+  const notifyProgress = (currentModel?: string): void => {
+    options?.onProgress?.({
+      completed,
+      total,
+      currentModel,
+      loadedIds: [...report.loadedIds],
+      missingOrFailedPaths: [...report.missingOrFailedPaths],
+    })
+  }
+
+  const completeOne = (): void => {
+    completed = Math.min(total, completed + 1)
+    notifyProgress()
+  }
+
   const origin = typeof window !== 'undefined' ? window.location?.href : undefined
-  if (!origin || !/^https?:/.test(origin)) return report
+  if (!origin || !/^https?:/.test(origin)) {
+    report.missingOrFailedPaths.push(
+      ...(includeNarmerPalette ? [NARMER_PALETTE_DISPLAY.modelPath] : []),
+      ...STATUE_PLACEMENTS.map(placement => placement.modelPath),
+    )
+    completed = total
+    notifyProgress()
+    return report
+  }
 
   const baseUrl = new URL(import.meta.env.BASE_URL, origin)
-  const includeNarmerPalette = options?.includeNarmerPalette ?? true
+  notifyProgress()
 
   const loadNarmerPalette = async (): Promise<void> => {
+    notifyProgress('narmer-palette')
     const modelUrl = new URL(NARMER_PALETTE_DISPLAY.modelPath, baseUrl).href
     const topY = getNarmerPlinthTopY()
     try {
@@ -1015,10 +1053,13 @@ export async function loadGalleryModels(
       if (isStale()) return
       report.missingOrFailedPaths.push(NARMER_PALETTE_DISPLAY.modelPath)
       console.warn(`Could not parse Narmer Palette GLB at ${NARMER_PALETTE_DISPLAY.modelPath}:`, error)
+    } finally {
+      completeOne()
     }
   }
 
   const loadStatue = async (placement: (typeof STATUE_PLACEMENTS)[number]): Promise<void> => {
+    notifyProgress(placement.id)
     const modelUrl = new URL(placement.modelPath, baseUrl).href
     const topY = getStatuePlinthTopY(placement)
     try {
@@ -1049,13 +1090,10 @@ export async function loadGalleryModels(
       if (isStale()) return
       report.missingOrFailedPaths.push(placement.modelPath)
       console.warn(`Could not parse statue GLB (${placement.id}) at ${placement.modelPath}:`, error)
+    } finally {
+      completeOne()
     }
   }
-
-  // Load the small central artifact and smaller statues first. Two high-resolution
-  // museum models are intentionally last so they cannot monopolize startup bandwidth
-  // or cause several large GLB buffers to be parsed at the same time.
-  if (includeNarmerPalette) await loadNarmerPalette()
 
   const loadPriority: Record<string, number> = {
     'thutmose-iii': 0,
@@ -1067,10 +1105,30 @@ export async function loadGalleryModels(
     (a, b) => (loadPriority[a.id] ?? 99) - (loadPriority[b.id] ?? 99),
   )
 
-  for (const placement of orderedPlacements) {
+  // Fetch the three lighter models together. Keep the two largest models sequential
+  // so a Chromebook never has both high-resolution GLBs downloading and parsing at once.
+  const firstWave: Promise<void>[] = []
+  if (includeNarmerPalette) firstWave.push(loadNarmerPalette())
+  firstWave.push(...orderedPlacements.slice(0, 2).map(loadStatue))
+  await Promise.all(firstWave)
+
+  for (const placement of orderedPlacements.slice(2)) {
     if (isStale()) break
     await loadStatue(placement)
   }
+
+  const orderedIds = [
+    ...(includeNarmerPalette ? ['narmer-palette'] : []),
+    ...orderedPlacements.map(placement => placement.id),
+  ]
+  const orderedPaths = [
+    ...(includeNarmerPalette ? [NARMER_PALETTE_DISPLAY.modelPath] : []),
+    ...orderedPlacements.map(placement => placement.modelPath),
+  ]
+  const idOrder = new Map(orderedIds.map((id, index) => [id, index]))
+  const pathOrder = new Map(orderedPaths.map((path, index) => [path, index]))
+  report.loadedIds.sort((a, b) => (idOrder.get(a) ?? 99) - (idOrder.get(b) ?? 99))
+  report.missingOrFailedPaths.sort((a, b) => (pathOrder.get(a) ?? 99) - (pathOrder.get(b) ?? 99))
 
   if (!isStale()) onReady?.()
   return report

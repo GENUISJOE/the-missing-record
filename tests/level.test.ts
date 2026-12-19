@@ -1119,7 +1119,9 @@ describe('Arabic localization & RTL audit', () => {
 
     const tpl = (ArchiveUi.prototype as unknown as { template(): string }).template()
     expect(tpl).toContain('السجل المفقود')
-    expect(tpl).toContain('دخول قاعة الأرشيف')
+    expect(tpl).toContain('جارٍ تجهيز قاعة الأرشيف')
+    expect(tpl).toContain('class="gallery-load-status"')
+    expect(tpl).toContain('data-action="enter" disabled')
     expect(tpl).toContain('دفتر التحقيق')
     expect(tpl).toContain('دليل صلاية نعرمر')
     expect(tpl).not.toContain('الختم الملكي المنقول')

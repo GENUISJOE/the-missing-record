@@ -103,6 +103,10 @@ export class ArchiveUi {
   private readonly root: HTMLElement
   private readonly boot: HTMLElement
   private readonly intro: HTMLElement
+  private readonly enterButton: HTMLButtonElement
+  private readonly enterButtonLabel: HTMLElement
+  private readonly galleryLoadStatus: HTMLElement
+  private galleryModelsReady = false
   private readonly shell: HTMLElement
   private readonly inspection: HTMLElement
   private readonly inspectionPanel: HTMLElement
@@ -166,6 +170,9 @@ export class ArchiveUi {
     this.root.innerHTML = this.template()
     this.boot = this.root.querySelector('.archive-boot')!
     this.intro = this.root.querySelector('.archive-intro')!
+    this.enterButton = this.intro.querySelector<HTMLButtonElement>('[data-action="enter"]')!
+    this.enterButtonLabel = this.enterButton.querySelector<HTMLElement>('.enter-button-label')!
+    this.galleryLoadStatus = this.intro.querySelector<HTMLElement>('.gallery-load-status')!
     this.shell = this.root.querySelector('.archive-shell')!
     this.inspection = this.root.querySelector('.inspection-modal')!
     this.inspectionPanel = this.inspection.querySelector('.inspection-panel')!
@@ -216,6 +223,7 @@ export class ArchiveUi {
   }
 
   get isBlockingInput(): boolean { return this.inspectionOpen || this.notebookOpen || this.confirmOpen || this.mapExpanded }
+  get canEnterGame(): boolean { return this.galleryModelsReady }
   get isSettingsOpen(): boolean { return this.settingsOpen }
   get isConfirmOpen(): boolean { return this.confirmOpen }
   get isMapExpanded(): boolean { return this.mapExpanded }
@@ -228,6 +236,39 @@ export class ArchiveUi {
   setBootProgress(value: number): void {
     const bar = this.root.querySelector<HTMLElement>('.boot-progress i')
     if (bar) bar.style.transform = `scaleX(${Math.max(0.06, Math.min(1, value))})`
+  }
+
+  setGalleryLoadProgress(
+    completed: number,
+    total: number,
+    currentModel?: string,
+    missingOrFailedPaths: string[] = [],
+  ): void {
+    const ready = completed >= total
+    this.galleryModelsReady = ready
+    this.enterButton.disabled = !ready
+    this.enterButton.setAttribute('aria-disabled', String(!ready))
+
+    if (ready) {
+      this.enterButtonLabel.textContent = 'دخول قاعة الأرشيف'
+      this.galleryLoadStatus.textContent = missingOrFailedPaths.length > 0
+        ? `اكتمل الفحص، لكن تعذّر تحميل ${missingOrFailedPaths.length} من النماذج. يمكنك الدخول ومتابعة اللعب.`
+        : 'اكتمل تجهيز النماذج الخمسة. يمكنك الدخول الآن.'
+      return
+    }
+
+    this.enterButtonLabel.textContent = 'جارٍ تجهيز قاعة الأرشيف…'
+    const modelNames: Record<string, string> = {
+      'narmer-palette': 'صلاية نعرمر',
+      'thutmose-iii': 'تمثال تحتمس الثالث',
+      'senusret-iii': 'تمثال سنوسرت الثالث',
+      horemheb: 'تمثال حورمحب',
+      hatshepsut: 'تمثال حتشبسوت',
+    }
+    const activeModel = currentModel ? modelNames[currentModel] ?? currentModel : ''
+    this.galleryLoadStatus.textContent = activeModel
+      ? `جارٍ تحميل ${activeModel} · تم تجهيز ${completed} من ${total}`
+      : `تم تجهيز ${completed} من ${total} نماذج…`
   }
 
   showReady(): void {
@@ -1421,7 +1462,8 @@ export class ArchiveUi {
           <div class="eyebrow">السجل المفقود / قاعة الأرشيف</div>
           <h2>كل غياب<br>يترك <em>أثرًا.</em></h2>
           <p>ادخل أرشيفًا ملكيًا متخيّلًا، واستعد سجلًا ناقصًا، وتتبّع القرائن المخفية في أرجاء القاعة. هذا لغز أصيل ضمن اللعبة — وليس اكتشافًا تاريخيًا حقيقيًا.</p>
-          <button class="enter-button" data-action="enter">دخول قاعة الأرشيف <span aria-hidden="true">←</span></button>
+          <button class="enter-button" data-action="enter" disabled aria-disabled="true"><span class="enter-button-label">جارٍ تجهيز قاعة الأرشيف…</span><span class="enter-arrow" aria-hidden="true">←</span></button>
+          <p class="gallery-load-status" role="status" aria-live="polite">جارٍ تجهيز النماذج الخمسة قبل الدخول.</p>
           <div class="intro-controls"><span dir="ltr">WASD</span> / الأسهم للحركة · الفأرة للنظر · <span dir="ltr">C</span> الكاميرا · <span dir="ltr">Shift</span> للجري · <span dir="ltr">Space</span> للقفز · <span dir="ltr">E</span> للفحص · <span dir="ltr">N</span> دفتر التحقيق</div>
         </div>
       </section>

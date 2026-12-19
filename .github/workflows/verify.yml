@@ -33,6 +33,45 @@ jobs:
       - run: git diff --check origin/main...HEAD
       - run: pnpm test
       - run: pnpm typecheck
+      - name: Optimize Archive GLBs for browser delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          optimize_model() {
+            local input="$1"
+            local output="$RUNNER_TEMP/$(basename "$input").optimized.glb"
+            local before after
+            before="$(stat -c%s "$input")"
+
+            pnpm dlx @gltf-transform/cli@4.5.1 optimize "$input" "$output" \
+              --compress meshopt \
+              --texture-compress webp \
+              --texture-size 2048 \
+              --instance false \
+              --palette false \
+              --simplify false \
+              --prune-attributes false \
+              --flatten false \
+              --join false \
+              --weld false
+
+            after="$(stat -c%s "$output")"
+            if (( after >= before )); then
+              echo "No size improvement for $input; keeping the original asset."
+              rm -f "$output"
+              after="$before"
+            else
+              mv "$output" "$input"
+            fi
+            echo "Optimized $input: $before -> $after bytes"
+          }
+
+          optimize_model public/models/narmer-palette/narmer-palette.glb
+          optimize_model public/models/thutmose-iii/thutmose_iii_statue_from_karnak_temple_egypt.glb
+          optimize_model public/models/senusret-iii/senwosret_iii_seated.glb
+          optimize_model public/models/horemheb/horemheb-before-amun.glb
+          optimize_model public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb
       - name: Build production site for GitHub Pages
         run: pnpm build
         env:
