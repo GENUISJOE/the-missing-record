@@ -34,6 +34,7 @@ const server = spawn(process.execPath, [
 let browser
 let timeout
 let stderr = ''
+const galleryMessages = []
 server.stderr?.on('data', chunk => { stderr += String(chunk).slice(-4000) })
 
 function stopServer() {
@@ -58,7 +59,6 @@ try {
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   })
   const page = await browser.newPage()
-  const galleryMessages = []
   page.on('console', message => {
     const value = message.text()
     if (value.includes('[Archive gallery]')) galleryMessages.push(value)
