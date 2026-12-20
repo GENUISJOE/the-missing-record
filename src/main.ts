@@ -33,6 +33,10 @@ const MUTE_KEY = 'missing-record.muted.v1'
 const ANUBIS_AUDIO_URL = `${import.meta.env.BASE_URL}audio/anubis-final-line.wav`
 const ANUBIS_LINE = '«ما كان ينبغي لك أن تكون هنا.»'
 
+// Optional HUD-free mode for cinematic gameplay capture. The 3D scene and input remain active.
+const cleanCaptureMode = new URLSearchParams(window.location.search).has('clean')
+if (cleanCaptureMode) document.body.classList.add('clean-capture')
+
 type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
 
 function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
