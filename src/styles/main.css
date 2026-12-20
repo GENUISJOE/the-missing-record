@@ -294,6 +294,14 @@ button {
   opacity: 1;
 }
 
+/* Keep the Three.js canvas playable while removing all on-screen game UI for clean video capture. */
+body.clean-capture .archive-shell,
+body.clean-capture .inspection-modal,
+body.clean-capture .notebook-drawer,
+body.clean-capture .confirm-modal {
+  display: none !important;
+}
+
 .archive-header {
   position: absolute;
   top: calc(22px + var(--safe-t));
