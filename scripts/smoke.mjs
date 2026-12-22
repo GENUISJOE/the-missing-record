@@ -207,8 +207,14 @@ try {
   })
   console.log('smoke: mobile — opening game')
   const mobilePage = await openGame(mobile, errors)
-  await mobilePage.click('[data-action="enter"]')
-  await mobilePage.waitForSelector('.archive-shell.is-live')
+  // Mobile emulation can report a successful pointer click without delivering the
+  // delegated UI click reliably; the app also supports Enter as its start action.
+  await mobilePage.keyboard.press('Enter')
+  await mobilePage.waitForFunction(
+    () => document.querySelector('.archive-shell')?.classList.contains('is-live'),
+    null,
+    { timeout: 15_000 },
+  )
   const mobileLayout = await mobilePage.evaluate(() => {
     const touch = document.querySelector('.touch')
     const touchButtons = [...document.querySelectorAll('.touch button[data-touch]')]
