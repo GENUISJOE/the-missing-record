@@ -183,7 +183,7 @@ async function boot(): Promise<void> {
         void worlds.request({ type: 'economy-activity', activityId: 'hidden-chamber' })
       }
       if (activeWorld === 'archive') {
-        saveArchiveData(scene.collectedIds, false)
+        saveArchiveData(storage, scene.collectedIds, false)
         syncArchiveSequence()
       }
       const state = worlds.getHudState()
