@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultSave, insertScore, LEADERBOARD_SIZE, parseSave, SAVE_KEY, SaveStore } from '../src/engine/save'
+import { createResilientStorage, defaultSave, insertScore, LEADERBOARD_SIZE, parseSave, SAVE_KEY, SaveStore } from '../src/engine/save'
 
 describe('save', () => {
   it('falls back to defaults for missing, corrupt or foreign data', () => {
@@ -37,6 +37,21 @@ describe('save', () => {
       expect(store.data).toEqual(defaultSave())
       expect(() => store.update({ muted: true })).not.toThrow()
       expect(store.data.muted).toBe(true)
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+      else delete (globalThis as { localStorage?: Storage }).localStorage
+    }
+  })
+
+  it('provides page-lifetime storage when the localStorage property getter is blocked', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('storage blocked') } })
+    try {
+      const storage = createResilientStorage()
+      storage.setItem('progress', 'saved')
+      expect(storage.getItem('progress')).toBe('saved')
+      expect(() => storage.setItem('progress', 'updated')).not.toThrow()
+      expect(storage.getItem('progress')).toBe('updated')
     } finally {
       if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
       else delete (globalThis as { localStorage?: Storage }).localStorage
