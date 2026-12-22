@@ -699,8 +699,8 @@ async function boot(): Promise<void> {
           }
         }
       }
-      input.endFrame()
     },
+    afterStep: () => input.endFrame(),
   })
   loop.start()
 

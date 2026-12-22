@@ -12,6 +12,8 @@ export type LoopCallbacks = {
   step: (stepSeconds: number) => void
   /** Draw the current frame; `alpha` blends the last two simulation states. `frameSeconds` is wall time. */
   render: (alpha: number, frameSeconds: number) => void
+  /** Cleanup that must run after every simulation step, even when the step fails. */
+  afterStep?: () => void
 }
 
 export class GameLoop {
@@ -45,7 +47,25 @@ export class GameLoop {
         if (!this.paused) {
           this.accumulator += frameSeconds
           while (this.accumulator >= this.stepSeconds) {
-            this.callbacks.step(this.stepSeconds)
+            let stepFailed = false
+            let stepError: unknown
+            try {
+              this.callbacks.step(this.stepSeconds)
+            } catch (error) {
+              stepFailed = true
+              stepError = error
+            } finally {
+              try {
+                this.callbacks.afterStep?.()
+              } catch (error) {
+                // Cleanup errors must not hide the original simulation failure.
+                if (!stepFailed) {
+                  stepFailed = true
+                  stepError = error
+                }
+              }
+            }
+            if (stepFailed) throw stepError
             this.accumulator -= this.stepSeconds
           }
         }

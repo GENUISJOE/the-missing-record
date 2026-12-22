@@ -25,17 +25,20 @@ describe('GameLoop scheduling', () => {
   for (const phase of ['beforeFrame', 'step', 'render'] as const) {
     it(`continues after one ${phase} exception without swallowing the error or accumulating failed time`, () => {
       const error = new Error('frame failure')
-      const beforeFrame = vi.fn(); const step = vi.fn(); const render = vi.fn()
-      const callbacks = { beforeFrame, step, render }
+      const beforeFrame = vi.fn(); const step = vi.fn(); const render = vi.fn(); const afterStep = vi.fn()
+      const callbacks = { beforeFrame, step, render, afterStep }
       const loop = new GameLoop(callbacks)
       callbacks[phase].mockImplementationOnce(() => { throw error })
       loop.start()
       expect(() => frame(0.25)).toThrow(error)
+      const cleanupCallsAfterFailure = phase === 'beforeFrame' ? 0 : phase === 'step' ? 1 : 15
+      expect(afterStep).toHaveBeenCalledTimes(cleanupCallsAfterFailure)
       expect(frames.size).toBe(1)
       step.mockClear(); render.mockClear()
       frame(0.02)
       expect(step).toHaveBeenCalledTimes(1)
       expect(render).toHaveBeenCalledTimes(1)
+      expect(afterStep).toHaveBeenCalledTimes(cleanupCallsAfterFailure + 1)
       expect(frames.size).toBe(1)
       loop.stop()
       expect(frames.size).toBe(0)
@@ -54,6 +57,19 @@ describe('GameLoop scheduling', () => {
     step.mockClear()
     frame(0.02)
     expect(step).toHaveBeenCalledTimes(1)
+  })
+  it('preserves the simulation error when afterStep cleanup also throws', () => {
+    const stepError = new Error('simulation step failed')
+    const afterStep = vi.fn(() => { throw new Error('cleanup failed') })
+    const loop = new GameLoop({
+      step: () => { throw stepError },
+      render() {},
+      afterStep,
+    })
+    loop.start()
+    expect(() => frame()).toThrow(stepError)
+    expect(afterStep).toHaveBeenCalledTimes(1)
+    loop.stop()
   })
   it('honors stop inside render and can restart after a failure', () => {
     const render = vi.fn((): void => { loop.stop(); throw new Error('stopped') })
@@ -81,7 +97,7 @@ describe('GameLoop scheduling', () => {
 
 
 describe('gamepad sampling before simulation', () => {
-  function fixture() {
+  function fixture(step?: () => void) {
     const pad = { index: 0, id: 'pad', connected: true, axes: [0, 0, 0, 0], buttons: [{ pressed: false }] }
     vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} })
     vi.stubGlobal('document', { pointerLockElement: null })
@@ -89,7 +105,12 @@ describe('gamepad sampling before simulation', () => {
     const input = new Input({} as HTMLCanvasElement)
     const consumed: boolean[] = []
     const beforeFrame = vi.fn((dt: number) => input.update(dt))
-    const loop = new GameLoop({ beforeFrame, step: () => consumed.push(input.consume('jump')), render() {} })
+    const loop = new GameLoop({
+      beforeFrame,
+      step: step ?? (() => consumed.push(input.consume('jump'))),
+      render() {},
+      afterStep: () => input.endFrame(),
+    })
     loop.start()
     return { pad, input, loop, consumed, beforeFrame }
   }
@@ -102,6 +123,23 @@ describe('gamepad sampling before simulation', () => {
       expect(f.consumed[0]).toBe(true)
       expect(f.consumed.filter(Boolean)).toHaveLength(1)
       expect(f.consumed.length).toBeGreaterThan(1)
+    } finally { f.loop.stop(); f.input.dispose() }
+  })
+  it('clears an unconsumed gamepad press when a simulation step throws', () => {
+    let failFirstStep = true
+    const consumed: boolean[] = []
+    const f = fixture(() => {
+      if (failFirstStep) {
+        failFirstStep = false
+        throw new Error('simulation step failed before consuming input')
+      }
+      consumed.push(f.input.consume('jump'))
+    })
+    try {
+      f.pad.buttons[0]!.pressed = true
+      expect(() => frame()).toThrow('simulation step failed before consuming input')
+      frame()
+      expect(consumed).toEqual([false])
     } finally { f.loop.stop(); f.input.dispose() }
   })
   it('retains a short tap across high-refresh frames without a simulation step', () => {
