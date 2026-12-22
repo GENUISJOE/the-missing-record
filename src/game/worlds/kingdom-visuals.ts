@@ -878,6 +878,24 @@ export function buildLotusColumn(res: KingdomVisualResources, height = 4.2, radi
   return g
 }
 
+function addInsetWindow(
+  parent: THREE.Group,
+  box: (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => THREE.Mesh,
+  x: number,
+  y: number,
+  z: number,
+  width: number,
+  height: number,
+  frameMat: THREE.Material,
+  insetMat: THREE.Material,
+): void {
+  // Two shallow, shadow-free layers create a readable recessed opening without new geometry types.
+  parent.add(
+    noShadow(box(width + 0.2, height + 0.2, 0.12, x, y, z, frameMat)),
+    noShadow(box(width, height, 0.14, x, y, z + 0.055, insetMat)),
+  )
+}
+
 export function buildOrdinaryHome(
   res: KingdomVisualResources,
   colliders: BoxCollider[],
@@ -926,6 +944,10 @@ export function buildOrdinaryHome(
   jar.position.set(1.45, 0.12, fz + 0.45)
   const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.3, 0.28, res)
   basket.position.set(1.9, 0.08, fz + 0.5)
+  // Small, dark ventilation openings distinguish the compact mudbrick dwelling from higher-status homes.
+  for (const wx of [-w * 0.31, w * 0.31]) {
+    addInsetWindow(faceG, box, wx, 1.95, fz + 0.05, 0.46, 0.4, mats.mudbrickDark, mats.woodDark)
+  }
   faceG.add(jar, basket)
   g.add(faceG)
 
@@ -974,11 +996,8 @@ export function buildMiddleHome(
     cyl(0.075, 0.09, 2.4, 8, 1.3, 1.4, fz + 1.15, mats.wood),
     box(2.9, 0.1, 1.28, 0, 2.58, fz + 0.64, mats.thatch),
   )
-  for (const wx of [-w * 0.28, w * 0.28]) {
-    faceG.add(
-      noShadow(box(0.76, 0.46, 0.1, wx, h1 - 0.55, fz + 0.04, mats.woodDark)),
-      noShadow(box(0.84, 0.09, 0.16, wx, h1 - 0.8, fz + 0.05, mats.limestone)),
-    )
+  for (const wx of [-w * 0.29, w * 0.29]) {
+    addInsetWindow(faceG, box, wx, h1 - 0.62, fz + 0.05, 0.7, 0.58, mats.limestoneTrim, mats.woodDark)
   }
   const jar = buildAmphora(mats.terracotta, 1.05, res)
   jar.position.set(1.75, 0.18, fz + 0.45)
@@ -1035,6 +1054,26 @@ export function buildWealthyEstate(
     col.position.set(cx, 0.24, fz + 1.15)
     faceG.add(col)
   }
+  // Finished ground-floor openings sit between the portico columns; the upper row follows the raised room.
+  for (const wx of [-w * 0.18, w * 0.18]) {
+    addInsetWindow(faceG, box, wx, 2.0, fz + 0.07, 0.74, 0.92, mats.limestoneTrim, mats.lapis)
+  }
+  const upperFaceG = new THREE.Group()
+  upperFaceG.rotation.y = faceG.rotation.y
+  const upperFaceOffset = doorSide === 'n'
+    ? -(d * 0.42)
+    : doorSide === 's'
+      ? d * 0.42
+      : doorSide === 'e'
+        ? w * 0.39
+        : -w * 0.39
+  const upperWindowSpread = doorSide === 'e' || doorSide === 'w' ? d * 0.2 : w * 0.22
+  const upperWindowY = h1 + h2 * 0.5 + 0.34
+  for (const wx of [-upperWindowSpread, upperWindowSpread]) {
+    addInsetWindow(upperFaceG, box, wx, upperWindowY, upperFaceOffset + 0.045, 0.72, 0.82, mats.gold, mats.lapis)
+  }
+  g.add(upperFaceG)
+
   // Compact ornamental garden pool & date palms in courtyard apron
   faceG.add(
     noShadow(box(3.1, 0.16, 1.35, 0, 0.08, fz + 2.32, mats.limestoneTrim)),
@@ -1083,6 +1122,29 @@ export function buildRoyalPalace(
     box(7.6, 2.4, 8.4, 2.4, 9.75, 0, mats.plasterCream),
     box(8.0, 0.45, 8.8, 2.4, 11.1, 0, mats.gold),
   )
+
+  // Tall recessed openings and lapis surrounds articulate the palace's long side elevations.
+  for (const side of [-1, 1]) {
+    const sideFacade = new THREE.Group()
+    sideFacade.position.set(1.8, 0, side * 6.34)
+    if (side < 0) sideFacade.rotation.y = Math.PI
+    for (const wx of [-2.55, 2.55]) {
+      addInsetWindow(sideFacade, box, wx, 3.85, 0.035, 1.0, 1.5, mats.limestoneTrim, mats.lapis)
+    }
+    g.add(sideFacade)
+
+    const clerestoryFacade = new THREE.Group()
+    clerestoryFacade.position.set(2.4, 0, side * 4.24)
+    if (side < 0) clerestoryFacade.rotation.y = Math.PI
+    addInsetWindow(clerestoryFacade, box, 0, 9.78, 0.035, 1.08, 1.05, mats.limestoneTrim, mats.lapis)
+    g.add(clerestoryFacade)
+  }
+
+  // A restrained lapis band and gold coping finish the raised clerestory without adding lights or heavy assets.
+  for (const side of [-1, 1]) {
+    const band = noShadow(box(7.55, 0.12, 0.1, 2.4, 10.88, side * 4.47, mats.lapis))
+    g.add(band)
+  }
 
   // Twin battered entrance pylons facing West (-X) at x_local = -4.2 (world x ≈ 20.3)
   const palacePylonGeo = res.geo.cyl(1.45, 1.95, 4)
