@@ -100,14 +100,18 @@ try {
   })
   const errors = []
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  console.log('smoke: desktop — intro loaded')
   const page = await openGame(desktop, errors)
+  console.log('smoke: desktop — intro ready')
   await page.screenshot({ path: `${out}/01-intro.png` })
+  console.log('smoke: desktop — entering Archive')
   await page.click('[data-action="enter"]')
   await page.waitForSelector('.archive-shell.is-live')
   await page.waitForSelector('.objective-card')
   if (!(await page.locator('.archive-map .map-player').count())) throw new Error('minimap player marker missing')
   await page.screenshot({ path: `${out}/02-archive-hud.png` })
 
+  console.log('smoke: desktop — checking pointer lock and mouse look')
   await page.locator('#game').click({ position: { x: 720, y: 450 } })
   await page.waitForTimeout(100)
   if (!(await page.evaluate(() => document.pointerLockElement === document.getElementById('game')))) throw new Error('canvas did not acquire pointer lock')
@@ -154,6 +158,7 @@ try {
     controller.pitch = 0
     scene.player.position.set(0, 0, 6)
   })
+  console.log('smoke: desktop — checking keyboard movement')
   const directionalCases = [
     ['KeyW', 'forward', { axis: 'z', sign: -1 }],
     ['KeyS', 'backward', { axis: 'z', sign: 1 }],
@@ -177,6 +182,7 @@ try {
     if (!(delta * expected.sign > 0.35)) throw new Error(`${label} moved in the wrong direction: ${delta}`)
   }
 
+  console.log('smoke: desktop — checking camera modes and explorer animation')
   // Third-person visual orientation: fallback explorer faces -Z at idle, then follows travel.
   await page.evaluate(() => {
     const { scene, worlds } = window.__game
@@ -219,6 +225,7 @@ try {
   await page.keyboard.press('c')
   if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الأول')) throw new Error('C did not switch back to first person')
 
+  console.log('smoke: desktop — checking Archive evidence and notebook')
   await page.evaluate(() => window.__game.scene.player.position.set(0, 0, 2.2))
   await page.keyboard.press('e')
   await page.waitForSelector('.inspection-modal.is-open')
@@ -249,13 +256,16 @@ try {
     economy: 'خريطة الاقتصاد',
     kingdom: 'خريطة المملكة',
   }
+  console.log('smoke: desktop — starting cross-world checks')
   for (const worldId of ['land', 'economy', 'kingdom']) {
+    console.log(`smoke: world ${worldId} — unlocking gate`)
     await page.evaluate(id => {
       const { scene } = window.__game
       if (id === 'land') scene.setLandGatewayUnlocked(true)
       else if (id === 'economy') scene.setEconomyGatewayUnlocked(true)
       else scene.setKingdomGatewayUnlocked(true)
     }, worldId)
+    console.log(`smoke: world ${worldId} — waiting for gate animation`)
     await page.waitForFunction(id => {
       const scene = window.__game.scene
       if (id === 'land') return scene.isLandPortalTraversable()
@@ -263,9 +273,13 @@ try {
       return scene.isKingdomPortalTraversable()
     }, worldId, { timeout: 10_000 })
 
+    console.log(`smoke: world ${worldId} — entering through WorldManager`)
     await page.evaluate(async id => {
       const { worlds } = window.__game
-      await worlds.request({ type: 'enter-world', worldId: id })
+      await Promise.race([
+        worlds.request({ type: 'enter-world', worldId: id }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out entering ${id}; active=${worlds.activeWorldId}; transitioning=${worlds.isTransitioning}`)), 60_000)),
+      ])
       if (worlds.activeWorldId !== id) throw new Error(`WorldManager did not enter ${id}`)
       const hud = worlds.getHudState()
       if (hud.world !== id || !hud.map) throw new Error(`${id} did not publish its world-specific HUD/map state`)
@@ -273,18 +287,24 @@ try {
       if (!worlds.controllerRef.player.parent) throw new Error(`${id} did not attach the shared player`)
     }, worldId)
 
+    console.log(`smoke: world ${worldId} — transition complete`)
     await page.waitForFunction(id => document.getElementById('ui')?.dataset.world === id, worldId, { timeout: 20_000 })
     const mapLabel = await page.locator('.map-label').textContent()
     if (!mapLabel?.includes(expectedMapLabels[worldId])) throw new Error(`${worldId} map label was not updated: ${mapLabel}`)
     await page.screenshot({ path: `${out}/05-${worldId}.png` })
 
+    console.log(`smoke: world ${worldId} — returning to Archive`)
     await page.evaluate(async () => {
       const { scene, worlds } = window.__game
-      await worlds.request({ type: 'return-to-archive', immediate: true })
+      await Promise.race([
+        worlds.request({ type: 'return-to-archive', immediate: true }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out returning to Archive from ${worlds.activeWorldId}`)), 30_000)),
+      ])
       if (worlds.activeWorldId !== 'archive') throw new Error('WorldManager failed to return to Archive')
       if (!scene.collectedIds.includes('record-fragment')) throw new Error('Archive evidence progress was lost after a world transition')
     })
     await page.waitForFunction(() => document.getElementById('ui')?.dataset.world === 'archive', null, { timeout: 15_000 })
+    console.log(`smoke: world ${worldId} — Archive restored`)
   }
 
   // Verify the coarse-pointer layout and floating touch-stick input on a mobile-sized viewport.
@@ -295,6 +315,7 @@ try {
     hasTouch: true,
     locale: 'ar-EG',
   })
+  console.log('smoke: mobile — opening game')
   const mobilePage = await openGame(mobile, errors)
   await mobilePage.click('[data-action="enter"]')
   await mobilePage.waitForSelector('.archive-shell.is-live')
@@ -317,6 +338,7 @@ try {
   if (!mobileLayout.objectiveInsideViewport || !mobileLayout.actionsInsideViewport) throw new Error('mobile HUD extends beyond the viewport')
   await mobilePage.screenshot({ path: `${out}/06-mobile-hud.png` })
 
+  console.log('smoke: mobile — checking joystick')
   const joystickResult = await mobilePage.evaluate(async () => {
     const canvas = document.querySelector('#game')
     if (!(canvas instanceof HTMLCanvasElement)) throw new Error('game canvas missing on mobile')
