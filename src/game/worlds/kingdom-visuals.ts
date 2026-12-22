@@ -1824,7 +1824,7 @@ export function buildKingdomDistrictStory(res: KingdomVisualResources): THREE.Gr
   }
 
   // Workers' quarter: a simple reed-and-wood drying rack, woven mat, and household storage.
-  const workerRack = addDistrict('Workers Quarter — linen drying rack', -33.1, 7.4)
+  const workerRack = addDistrict('Workers Quarter — linen drying rack', -34.1, 7.4)
   for (const x of [-0.78, 0.78]) {
     addCyl(workerRack, 0.045, 0.055, 1.55, 6, x, 0.78, 0, mats.woodDark)
   }
