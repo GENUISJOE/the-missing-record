@@ -243,26 +243,26 @@ try {
   await page.waitForFunction(() => !document.querySelector('.notebook-drawer')?.classList.contains('is-open'))
 
   // Exercise each lazily-created world through the real WorldManager transition lifecycle.
-  // Gate unlocks exist only inside this isolated smoke-test browser context.
-  await page.evaluate(() => {
-    const { scene } = window.__game
-    scene.setLandGatewayUnlocked(true)
-    scene.setEconomyGatewayUnlocked(true)
-    scene.setKingdomGatewayUnlocked(true)
-  })
-  await page.waitForFunction(() => {
-    const scene = window.__game.scene
-    return scene.isLandPortalTraversable()
-      && scene.isEconomyPortalTraversable()
-      && scene.isKingdomPortalTraversable()
-  }, null, { timeout: 10_000 })
-
+  // Gate unlocks are isolated test setup, applied immediately before each independent world-entry check.
   const expectedMapLabels = {
     land: 'خريطة الأرض',
     economy: 'خريطة الاقتصاد',
     kingdom: 'خريطة المملكة',
   }
   for (const worldId of ['land', 'economy', 'kingdom']) {
+    await page.evaluate(id => {
+      const { scene } = window.__game
+      if (id === 'land') scene.setLandGatewayUnlocked(true)
+      else if (id === 'economy') scene.setEconomyGatewayUnlocked(true)
+      else scene.setKingdomGatewayUnlocked(true)
+    }, worldId)
+    await page.waitForFunction(id => {
+      const scene = window.__game.scene
+      if (id === 'land') return scene.isLandPortalTraversable()
+      if (id === 'economy') return scene.isEconomyPortalTraversable()
+      return scene.isKingdomPortalTraversable()
+    }, worldId, { timeout: 10_000 })
+
     await page.evaluate(async id => {
       const { worlds } = window.__game
       await worlds.request({ type: 'enter-world', worldId: id })
