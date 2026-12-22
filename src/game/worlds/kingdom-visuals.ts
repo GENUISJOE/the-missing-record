@@ -891,8 +891,8 @@ function addInsetWindow(
 ): void {
   // Two shallow, shadow-free layers create a readable recessed opening without new geometry types.
   parent.add(
-    noShadow(box(width + 0.2, height + 0.2, 0.12, x, y, z, frameMat)),
-    noShadow(box(width, height, 0.14, x, y, z + 0.055, insetMat)),
+    noShadow(box(width + 0.2, height + 0.2, 0.16, x, y, z + 0.01, frameMat)),
+    noShadow(box(width, height, 0.08, x, y, z - 0.035, insetMat)),
   )
 }
 
@@ -946,7 +946,7 @@ export function buildOrdinaryHome(
   basket.position.set(1.9, 0.08, fz + 0.5)
   // Small, dark ventilation openings distinguish the compact mudbrick dwelling from higher-status homes.
   for (const wx of [-w * 0.31, w * 0.31]) {
-    addInsetWindow(faceG, box, wx, 1.95, fz + 0.05, 0.46, 0.4, mats.mudbrickDark, mats.woodDark)
+    addInsetWindow(faceG, box, wx, 1.95, fz, 0.46, 0.4, mats.mudbrickDark, mats.woodDark)
   }
   faceG.add(jar, basket)
   g.add(faceG)
@@ -997,7 +997,7 @@ export function buildMiddleHome(
     box(2.9, 0.1, 1.28, 0, 2.58, fz + 0.64, mats.thatch),
   )
   for (const wx of [-w * 0.29, w * 0.29]) {
-    addInsetWindow(faceG, box, wx, h1 - 0.62, fz + 0.05, 0.7, 0.58, mats.limestoneTrim, mats.woodDark)
+    addInsetWindow(faceG, box, wx, h1 - 0.62, fz, 0.7, 0.58, mats.limestoneTrim, mats.woodDark)
   }
   const jar = buildAmphora(mats.terracotta, 1.05, res)
   jar.position.set(1.75, 0.18, fz + 0.45)
@@ -1056,7 +1056,7 @@ export function buildWealthyEstate(
   }
   // Finished ground-floor openings sit between the portico columns; the upper row follows the raised room.
   for (const wx of [-w * 0.18, w * 0.18]) {
-    addInsetWindow(faceG, box, wx, 2.0, fz + 0.07, 0.74, 0.92, mats.limestoneTrim, mats.lapis)
+    addInsetWindow(faceG, box, wx, 2.0, fz, 0.74, 0.92, mats.limestoneTrim, mats.lapis)
   }
   const upperFaceG = new THREE.Group()
   upperFaceG.rotation.y = faceG.rotation.y
@@ -1070,7 +1070,7 @@ export function buildWealthyEstate(
   const upperWindowSpread = doorSide === 'e' || doorSide === 'w' ? d * 0.2 : w * 0.22
   const upperWindowY = h1 + h2 * 0.5 + 0.34
   for (const wx of [-upperWindowSpread, upperWindowSpread]) {
-    addInsetWindow(upperFaceG, box, wx, upperWindowY, upperFaceOffset + 0.045, 0.72, 0.82, mats.gold, mats.lapis)
+    addInsetWindow(upperFaceG, box, wx, upperWindowY, upperFaceOffset, 0.72, 0.82, mats.gold, mats.lapis)
   }
   g.add(upperFaceG)
 
@@ -1126,7 +1126,7 @@ export function buildRoyalPalace(
   // Tall recessed openings and lapis surrounds articulate the palace's long side elevations.
   for (const side of [-1, 1]) {
     const sideFacade = new THREE.Group()
-    sideFacade.position.set(1.8, 0, side * 6.34)
+    sideFacade.position.set(1.8, 0, side * 6.3)
     if (side < 0) sideFacade.rotation.y = Math.PI
     for (const wx of [-2.55, 2.55]) {
       addInsetWindow(sideFacade, box, wx, 3.85, 0.035, 1.0, 1.5, mats.limestoneTrim, mats.lapis)
@@ -1134,7 +1134,7 @@ export function buildRoyalPalace(
     g.add(sideFacade)
 
     const clerestoryFacade = new THREE.Group()
-    clerestoryFacade.position.set(2.4, 0, side * 4.24)
+    clerestoryFacade.position.set(2.4, 0, side * 4.2)
     if (side < 0) clerestoryFacade.rotation.y = Math.PI
     addInsetWindow(clerestoryFacade, box, 0, 9.78, 0.035, 1.08, 1.05, mats.limestoneTrim, mats.lapis)
     g.add(clerestoryFacade)
@@ -1142,7 +1142,7 @@ export function buildRoyalPalace(
 
   // A restrained lapis band and gold coping finish the raised clerestory without adding lights or heavy assets.
   for (const side of [-1, 1]) {
-    const band = noShadow(box(7.55, 0.12, 0.1, 2.4, 10.88, side * 4.47, mats.lapis))
+    const band = noShadow(box(7.55, 0.12, 0.1, 2.4, 10.88, side * 4.28, mats.lapis))
     g.add(band)
   }
 
