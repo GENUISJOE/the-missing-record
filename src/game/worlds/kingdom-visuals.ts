@@ -1784,6 +1784,146 @@ export function stepKingdomNpcRig(
   }
 }
 
+
+/**
+ * Small, static environmental details that make each social district readable.
+ * All props reuse the Kingdom geometry/material caches and deliberately add no colliders.
+ */
+export function buildKingdomDistrictStory(res: KingdomVisualResources): THREE.Group {
+  const { mats } = res
+  const { box, cyl } = makePrims(res)
+  const root = new THREE.Group()
+  root.name = 'Kingdom District Storytelling'
+
+  const addDistrict = (name: string, x: number, z: number): THREE.Group => {
+    const group = new THREE.Group()
+    group.name = name
+    group.position.set(x, 0, z)
+    root.add(group)
+    return group
+  }
+  const addBox = (
+    target: THREE.Group,
+    w: number, h: number, d: number,
+    x: number, y: number, z: number,
+    material: THREE.Material,
+  ): THREE.Mesh => {
+    const mesh = noShadow(box(w, h, d, x, y, z, material))
+    target.add(mesh)
+    return mesh
+  }
+  const addCyl = (
+    target: THREE.Group,
+    rt: number, rb: number, h: number, seg: number,
+    x: number, y: number, z: number,
+    material: THREE.Material,
+  ): THREE.Mesh => {
+    const mesh = noShadow(cyl(rt, rb, h, seg, x, y, z, material))
+    target.add(mesh)
+    return mesh
+  }
+
+  // Workers' quarter: a simple reed-and-wood drying rack, woven mat, and household storage.
+  const workerRack = addDistrict('Workers Quarter — linen drying rack', -34.1, 7.4)
+  for (const x of [-0.78, 0.78]) {
+    addCyl(workerRack, 0.045, 0.055, 1.55, 6, x, 0.78, 0, mats.woodDark)
+  }
+  addBox(workerRack, 1.72, 0.09, 0.1, 0, 1.48, 0, mats.wood)
+  addBox(workerRack, 1.58, 0.74, 0.055, 0, 1.0, 0.075, mats.linenRaw)
+  for (let i = 0; i < 5; i += 1) {
+    addBox(workerRack, 1.52, 0.018, 0.018, 0, 0.72 + i * 0.12, 0.112, mats.strawDry)
+  }
+  const workerStorage = addDistrict('Workers Quarter — household storage', -24.2, 17.25)
+  const workerBasketA = new THREE.Mesh(res.geo.basket(), mats.wicker)
+  workerBasketA.scale.set(0.28, 0.3, 0.28)
+  workerBasketA.position.set(-0.28, 0.04, 0)
+  noShadow(workerBasketA)
+  const workerBasketB = new THREE.Mesh(res.geo.basket(), mats.wicker)
+  workerBasketB.scale.set(0.23, 0.25, 0.23)
+  workerBasketB.position.set(0.27, 0.04, 0.08)
+  noShadow(workerBasketB)
+  workerStorage.add(workerBasketA, workerBasketB)
+  addCyl(workerStorage, 0.2, 0.16, 0.42, 10, 0.54, 0.21, 0, mats.terracotta)
+
+  // Artisans' quarter: a tidy tool rack outside the brick yard and stacked drying bricks.
+  const toolRack = addDistrict('Artisans Quarter — tool display', -8.45, 2.1)
+  for (const x of [-0.57, 0.57]) {
+    addCyl(toolRack, 0.045, 0.055, 1.24, 6, x, 0.62, 0, mats.woodDark)
+  }
+  addBox(toolRack, 1.34, 0.09, 0.12, 0, 1.16, 0, mats.wood)
+  addBox(toolRack, 1.25, 0.08, 0.62, 0, 0.18, 0, mats.woodDark)
+  addBox(toolRack, 1.2, 0.07, 0.12, 0, 0.64, 0, mats.wood)
+  for (let i = 0; i < 3; i += 1) {
+    const handle = addCyl(toolRack, 0.025, 0.025, 0.48, 6, -0.34 + i * 0.34, 0.89, 0.04, mats.woodDark)
+    handle.rotation.z = (i - 1) * 0.16
+    addBox(toolRack, 0.12, 0.1, 0.075, -0.34 + i * 0.34, 0.64, 0.04, mats.bronze)
+  }
+  const brickStack = addDistrict('Artisans Quarter — drying brick stack', -17.55, 1.7)
+  addBox(brickStack, 1.15, 0.12, 0.84, 0, 0.08, 0, mats.woodDark)
+  for (let row = 0; row < 2; row += 1) {
+    for (let col = 0; col < 3; col += 1) {
+      addBox(brickStack, 0.32, 0.16, 0.28, -0.36 + col * 0.36, 0.22 + row * 0.17, (row % 2) * 0.08, mats.mudbrickRaw)
+    }
+  }
+  const textileRack = addDistrict('Artisans Quarter — dyed linen display', -30.0, -13.9)
+  for (const x of [-0.72, 0.72]) {
+    addCyl(textileRack, 0.04, 0.05, 1.42, 6, x, 0.71, 0, mats.woodDark)
+  }
+  addCyl(textileRack, 0.045, 0.045, 1.55, 8, 0, 1.34, 0, mats.wood)
+    .rotation.z = Math.PI / 2
+  for (let i = 0; i < 3; i += 1) {
+    const cloth = addBox(textileRack, 0.42, 0.78, 0.045, -0.42 + i * 0.42, 0.84, 0.06, i === 1 ? mats.linenRoyal : mats.linenFine)
+    cloth.rotation.z = (i - 1) * 0.035
+  }
+  addBox(textileRack, 1.48, 0.08, 0.1, 0, 0.12, 0, mats.woodDark)
+
+  // Wealthy residential quarter: restrained limestone planters with clipped greenery.
+  const planterSpots: ReadonlyArray<readonly [number, number]> = [
+    [4.0, 18.2], [11.2, 18.2], [18.3, 18.2], [27.1, 18.2],
+  ]
+  planterSpots.forEach(([x, z], index) => {
+    const planter = addDistrict(`Wealthy Quarter — courtyard planter ${index + 1}`, x, z)
+    addBox(planter, 1.05, 0.28, 0.72, 0, 0.14, 0, mats.limestone)
+    addBox(planter, 0.91, 0.055, 0.58, 0, 0.307, 0, mats.clayWet)
+    for (let i = 0; i < 3; i += 1) {
+      const stem = addCyl(planter, 0.035, 0.045, 0.48, 6, -0.26 + i * 0.26, 0.56, (i % 2) * 0.12 - 0.06, mats.palmFrond)
+      stem.rotation.z = (i - 1) * 0.12
+      const leaf = addBox(planter, 0.34, 0.045, 0.075, -0.26 + i * 0.26, 0.62, (i % 2) * 0.12 - 0.06, mats.palmFrond)
+      leaf.rotation.z = i % 2 === 0 ? -0.28 : 0.28
+    }
+  })
+
+  // Administrative quarter: small stone record stelae beside (not on) the office and granary approaches.
+  const ledgerStelae: ReadonlyArray<readonly [number, number, string]> = [
+    [-12.45, -17.9, 'Governor records'],
+    [12.35, -14.8, 'Granary records'],
+  ]
+  ledgerStelae.forEach(([x, z, name]) => {
+    const stele = addDistrict(`Administrative Quarter — ${name}`, x, z)
+    addBox(stele, 0.86, 0.16, 0.62, 0, 0.08, 0, mats.limestone)
+    addBox(stele, 0.56, 1.12, 0.16, 0, 0.72, 0, mats.limestoneTrim)
+    addBox(stele, 0.68, 0.09, 0.24, 0, 1.34, 0, mats.gold)
+    for (let i = 0; i < 4; i += 1) {
+      addBox(stele, 0.28 + (i % 2) * 0.08, 0.035, 0.025, 0, 0.48 + i * 0.16, 0.095, i === 0 ? mats.crimsonBanner : mats.lapis)
+    }
+    addCyl(stele, 0.07, 0.07, 0.035, 8, 0, 0.28, 0.105, mats.gold)
+  })
+
+  // Royal quarter: a matching pair of ceremonial standards on the outer palace forecourt.
+  for (const [index, x] of [19.35, 29.65].entries()) {
+    const standard = addDistrict(`Royal Quarter — ceremonial standard ${index + 1}`, x, -9.15)
+    addCyl(standard, 0.25, 0.3, 0.18, 10, 0, 0.09, 0, mats.limestone)
+    addCyl(standard, 0.06, 0.07, 3.35, 8, 0, 1.78, 0, mats.bronze)
+    const banner = addBox(standard, 0.72, 0.94, 0.055, 0.39, 2.65, 0, mats.crimsonBanner)
+    banner.rotation.z = -0.035
+    addBox(standard, 0.74, 0.075, 0.075, 0.39, 3.13, 0, mats.gold)
+    addBox(standard, 0.74, 0.055, 0.075, 0.39, 2.17, 0, mats.gold)
+    addBox(standard, 0.18, 0.28, 0.07, 0.39, 2.66, 0.07, mats.lapis)
+  }
+
+  return root
+}
+
 export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Scene): THREE.Group[] {
   const { mats } = res
   const windCrowns: THREE.Group[] = []
