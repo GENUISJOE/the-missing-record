@@ -1819,7 +1819,7 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
     }
     for (let segment = 0; segment < segments; segment += 1) {
       const next = (segment + 1) % segments
-      indices.push(0, 1 + segment, 1 + next)
+      indices.push(0, 1 + next, 1 + segment)
     }
     for (let ring = 0; ring < rings - 1; ring += 1) {
       const innerStart = 1 + ring * segments
@@ -1830,7 +1830,7 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
         const b = innerStart + next
         const c = outerStart + segment
         const d = outerStart + next
-        indices.push(a, c, b, b, c, d)
+        indices.push(a, b, c, b, d, c)
       }
     }
     const geometry = new THREE.BufferGeometry()
