@@ -217,46 +217,71 @@ export class WorldManager {
 
   resetProgress(): boolean {
     if (this.transitioning) return false
+    const previousWorld = this.activeWorld
+    const previousPosition = this.controller.player.position.clone()
+    const previousYaw = this.controller.playerYaw
     this.setInputLocked(true)
-    if (this.activeWorld === 'land') this.land?.detachPlayer()
-    if (this.activeWorld === 'economy') this.economy?.detachPlayer()
-    if (this.activeWorld === 'kingdom') this.kingdom?.detachPlayer()
-    if (this.activeWorld !== 'archive') this.archive.attachPlayer()
-    this.activeWorld = 'archive'
-    this.archive.resetProgress()
-    this.archive.setEconomyGatewayUnlocked(false)
-    this.archive.setKingdomGatewayUnlocked(false)
-    this.land?.dispose()
-    this.economy?.dispose()
-    this.kingdom?.dispose()
-    this.land = undefined
-    this.economy = undefined
-    this.kingdom = undefined
-    this.options.initialLandCollected = []
-    this.options.initialLandClues = []
-    this.options.initialJudgmentPassed = false
-        this.options.initialLandJudgmentAnswers = {}
-    this.options.initialLandMissionComplete = false
-    this.options.initialLandPlayerPose = undefined
-    this.options.initialEconomyCollected = []
-    this.options.initialEconomyActivities = []
-    this.options.initialEconomyState = undefined
-    this.options.initialEconomyPlayerPose = undefined
-    this.options.initialKingdomMissions = []
-    this.options.initialKingdomState = undefined
-    this.options.initialKingdomPlayerPose = undefined
-    this.options.onLandProgress?.([])
-    this.options.onLandStateChange?.({
-      collected: [],
-      clues: [],
-      judgmentPassed: false,
-          judgmentAnswers: {},
-      missionComplete: false,
-      playerPose: undefined,
-    })
-    this.controller.setPose(this.archive.getSpawn().position, this.archive.getSpawn().yaw)
-    this.setInputLocked(false)
-    return true
+    try {
+      // Complete the player handoff before clearing any progress, so a failed reset is retryable.
+      try {
+        if (previousWorld === 'land') this.land?.detachPlayer()
+        if (previousWorld === 'economy') this.economy?.detachPlayer()
+        if (previousWorld === 'kingdom') this.kingdom?.detachPlayer()
+        if (previousWorld !== 'archive') this.archive.attachPlayer()
+        const spawn = this.archive.getSpawn()
+        this.controller.setPose(spawn.position, spawn.yaw)
+        this.activeWorld = 'archive'
+      } catch (error) {
+        try {
+          this.recoverPlayer(previousWorld, previousPosition, previousYaw)
+        } catch (recoveryError) {
+          try {
+            const spawn = this.archive.getSpawn()
+            this.recoverPlayer('archive', spawn.position, spawn.yaw)
+          } catch (archiveRecoveryError) {
+            console.error('Unable to recover after full progress reset failed.', archiveRecoveryError)
+          }
+          console.error('Unable to restore the previous world after full progress reset failed.', recoveryError)
+        }
+        console.error('Unable to begin full progress reset; existing progress was preserved.', error)
+        return false
+      }
+
+      this.archive.resetProgress()
+      this.archive.setEconomyGatewayUnlocked(false)
+      this.archive.setKingdomGatewayUnlocked(false)
+      this.land?.dispose()
+      this.economy?.dispose()
+      this.kingdom?.dispose()
+      this.land = undefined
+      this.economy = undefined
+      this.kingdom = undefined
+      this.options.initialLandCollected = []
+      this.options.initialLandClues = []
+      this.options.initialJudgmentPassed = false
+      this.options.initialLandJudgmentAnswers = {}
+      this.options.initialLandMissionComplete = false
+      this.options.initialLandPlayerPose = undefined
+      this.options.initialEconomyCollected = []
+      this.options.initialEconomyActivities = []
+      this.options.initialEconomyState = undefined
+      this.options.initialEconomyPlayerPose = undefined
+      this.options.initialKingdomMissions = []
+      this.options.initialKingdomState = undefined
+      this.options.initialKingdomPlayerPose = undefined
+      this.options.onLandProgress?.([])
+      this.options.onLandStateChange?.({
+        collected: [],
+        clues: [],
+        judgmentPassed: false,
+        judgmentAnswers: {},
+        missionComplete: false,
+        playerPose: undefined,
+      })
+      return true
+    } finally {
+      this.setInputLocked(false)
+    }
   }
 
   async request(interaction: WorldInteraction): Promise<void> {
