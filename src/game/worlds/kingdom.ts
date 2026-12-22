@@ -151,6 +151,10 @@ export class KingdomWorld implements PlayableWorld {
   private readonly colliders: BoxCollider[] = []
   private readonly disposables: Array<{ dispose: () => void }> = []
   private readonly npcRigs: KingdomNpcRig[] = []
+  private readonly palmCrowns: THREE.Group[] = []
+  private ambientDust!: THREE.Points
+  private ambientDustBase = new Float32Array(0)
+  private ambientDustPhases = new Float32Array(0)
   private readonly stationRings = new Map<string, THREE.Mesh>()
   private readonly missions = new Set<KingdomMissionId>()
   private readonly collected = new Set<string>()
@@ -242,6 +246,7 @@ export class KingdomWorld implements PlayableWorld {
     this.scene.add(this.sunLight, this.sunLight.target)
 
     this.buildSettlement()
+    this.buildAmbientDust()
     const palettePieceLoad = this.loadPalettePieceModel()
     this.buildCharacters()
     this.buildReturnGateway()
@@ -353,6 +358,28 @@ export class KingdomWorld implements PlayableWorld {
     this.skyDome.position.set(playerPos.x, 0, playerPos.z)
     for (const rig of this.npcRigs) {
       stepKingdomNpcRig(rig, this.elapsed, safeDt, playerPos)
+    }
+
+    // A slow, low-amplitude breeze moves the palm crowns without affecting their trunks or colliders.
+    for (const crown of this.palmCrowns) {
+      const phase = Number(crown.userData.windPhase ?? 0)
+      const amplitude = Number(crown.userData.windAmplitude ?? 0.018)
+      crown.rotation.z = Math.sin(this.elapsed * 0.62 + phase) * amplitude
+      crown.rotation.x = Math.cos(this.elapsed * 0.48 + phase * 0.7) * amplitude * 0.52
+    }
+
+    // A single small Points draw call provides restrained drifting dust near the outer settlement.
+    if (this.ambientDust) {
+      const attribute = this.ambientDust.geometry.getAttribute('position') as THREE.BufferAttribute
+      const positions = attribute.array as Float32Array
+      for (let i = 0; i < this.ambientDustPhases.length; i += 1) {
+        const offset = i * 3
+        const phase = this.ambientDustPhases[i]
+        positions[offset] = this.ambientDustBase[offset] + Math.sin(this.elapsed * 0.18 + phase) * 0.34
+        positions[offset + 1] = this.ambientDustBase[offset + 1] + Math.sin(this.elapsed * 0.72 + phase) * 0.055
+        positions[offset + 2] = this.ambientDustBase[offset + 2] + Math.cos(this.elapsed * 0.16 + phase) * 0.22
+      }
+      attribute.needsUpdate = true
     }
 
     if (this.officeScrollProp && !this.collected.has(KINGDOM_EVIDENCE.id)) {
