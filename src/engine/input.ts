@@ -7,13 +7,22 @@
 export type Action = 'jump' | 'sprint' | 'dash' | 'pause' | 'confirm' | 'back' | 'interact'
 export type InputMethod = 'keyboard' | 'gamepad' | 'touch'
 
-/** True when a key event belongs to a control that should keep its native keyboard behavior. */
-export function isInteractiveKeyTarget(target: EventTarget | null): boolean {
+/** True when a text-entry control should keep its native editing/navigation keys. */
+export function isTextEntryTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null
   if (!element) return false
   if (element.isContentEditable) return true
   return typeof element.closest === 'function' && Boolean(
-    element.closest('input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [role="textbox"]'),
+    element.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'),
+  )
+}
+
+/** True when a focused UI control should keep native keys instead of triggering gameplay. */
+export function isInteractiveKeyTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  if (!element) return false
+  return isTextEntryTarget(target) || (
+    typeof element.closest === 'function' && Boolean(element.closest('button, a[href]'))
   )
 }
 
