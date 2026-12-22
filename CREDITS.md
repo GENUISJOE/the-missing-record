@@ -25,6 +25,11 @@ These assets are recorded with restrictions in their source listings or download
 - **Anubis final dialogue** (`public/audio/anubis-final-line.wav`) — generated using Manus AI, as documented by the project creator. Manus' Help Center says users own content they create with Manus, subject to applicable law and third-party rights: [Manus Help Center: ownership of generated assets](https://help.manus.im/en/articles/13125514-do-i-own-the-assets-websites-images-videos-slides-generated-via-manus). This credit records the tool used; it does not make a separate claim about any third-party voice component.
 - **Procedural ambience and sound effects** — generated in the game at runtime using the Web Audio API; not sourced from a separate recorded audio pack.
 
+## Fonts
+
+- **Noto Sans Arabic** (Arabic and Latin variable WOFF2 files) — Copyright 2022 The Noto Project Authors. Licence: [SIL Open Font Licence 1.1](https://openfontlicense.org/). The bundled licence file is `public/fonts/NotoSansArabic-LICENSE.txt`; the source project is [notofonts/arabic](https://github.com/notofonts/arabic). Font files: `public/fonts/NotoSansArabic-Variable-Arabic.woff2` and `public/fonts/NotoSansArabic-Variable-Latin.woff2`.
+- **ManusCC0** (Regular, Medium, Bold TTF files) — the repository includes a [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) licence copy at `public/fonts/ManusCC0-LICENSE.txt`. The original font creator/source is not identified in the repository, so no creator attribution is inferred. Font files: `public/fonts/ManusCC0-Regular.ttf`, `public/fonts/ManusCC0-Medium.ttf`, and `public/fonts/ManusCC0-Bold.ttf`.
+
 ## Important licence note for the competition
 
 The CC BY-NC and CC BY-NC-SA licences restrict use to non-commercial purposes. CC BY-NC-SA also requires share-alike compliance for adaptations. The Hatshepsut model's source description records a study-use restriction in addition to a CC BY 4.0 label. Before submission, ask the competition organiser or supervising teacher whether the public game link and competition entry (including any award or prize arrangements) fit these restrictions, or obtain written permission from the relevant creators. Do not describe these assets as unrestricted or fully cleared.
