@@ -1,6 +1,6 @@
 import './styles/main.css'
 import { Audio, computeAudioEnvelope } from './engine/audio'
-import { Input } from './engine/input'
+import { Input, isInteractiveKeyTarget } from './engine/input'
 import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
 import { createResilientStorage, type StorageAdapter, type Quality } from './engine/save'
@@ -705,9 +705,10 @@ async function boot(): Promise<void> {
   loop.start()
 
   window.addEventListener('keydown', event => {
-    if (event.code === 'KeyC') toggleCamera()
-    if (event.code === 'KeyN') toggleNotebook()
-    if (event.code === 'KeyM' && live && ui && !scene?.isFinaleActive && !ui.isGameOverOpen) {
+    const interactiveTarget = isInteractiveKeyTarget(event.target)
+    if (!interactiveTarget && event.code === 'KeyC') toggleCamera()
+    if (!interactiveTarget && event.code === 'KeyN') toggleNotebook()
+    if (!interactiveTarget && event.code === 'KeyM' && live && ui && !scene?.isFinaleActive && !ui.isGameOverOpen) {
       ui.toggleExpandedMap()
     }
     if (event.code === 'Escape') {
@@ -716,7 +717,7 @@ async function boot(): Promise<void> {
       else if (ui?.isSettingsOpen) ui.closeSettings()
       else input.unlockPointer()
     }
-    if (event.code === 'Enter' && !live && !event.repeat) enter()
+    if (!interactiveTarget && event.code === 'Enter' && !live && !event.repeat) enter()
   })
   canvas.addEventListener('click', () => {
     if (live && !ui?.isBlockingInput && !scene?.isFinaleActive && !ui?.isGameOverOpen) input.lockPointer()

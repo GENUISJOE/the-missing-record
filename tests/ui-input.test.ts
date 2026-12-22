@@ -18,3 +18,42 @@ describe('menu confirmation', () => {
     expect(next.click).toHaveBeenCalledOnce()
   })
 })
+
+
+describe('keyboard navigation', () => {
+  it('does not steal arrow keys while a text control is focused', () => {
+    const moveFocus = vi.fn()
+    const back = vi.fn()
+    const ui = Object.assign(Object.create(Ui.prototype), {
+      screen: 'settings',
+      input: { consume: vi.fn(() => false) },
+      moveFocus,
+      back,
+    }) as Ui
+    const target = {
+      isContentEditable: false,
+      closest: (selector: string) => selector.includes('textarea') ? {} : null,
+    }
+    const event = { target, code: 'ArrowDown', preventDefault: vi.fn() } as unknown as KeyboardEvent
+    ;(ui as unknown as { onKey: (event: KeyboardEvent) => void }).onKey(event)
+    expect(moveFocus).not.toHaveBeenCalled()
+    expect(event.preventDefault).not.toHaveBeenCalled()
+  })
+})
+  it('keeps arrow navigation working when a menu button is focused', () => {
+    const moveFocus = vi.fn()
+    const ui = Object.assign(Object.create(Ui.prototype), {
+      screen: 'settings',
+      input: { consume: vi.fn(() => false) },
+      moveFocus,
+      back: vi.fn(),
+    }) as Ui
+    const target = {
+      isContentEditable: false,
+      closest: (selector: string) => selector.includes('button') ? {} : null,
+    }
+    const event = { target, code: 'ArrowDown', preventDefault: vi.fn() } as unknown as KeyboardEvent
+    ;(ui as unknown as { onKey: (event: KeyboardEvent) => void }).onKey(event)
+    expect(moveFocus).toHaveBeenCalledWith(1)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+  })
