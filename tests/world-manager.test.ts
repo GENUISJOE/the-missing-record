@@ -478,6 +478,40 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.controller.playerYaw).toBeCloseTo(2.1, 2)
   })
 
+  for (const failure of ['active-world-detach', 'archive-attach'] as const) {
+    it(`keeps the active world playable when replay reset fails during ${failure}`, async () => {
+      const fixture = createFixture()
+      await enterEconomy(fixture)
+      const economy = (fixture.manager as unknown as { economy: { scene: THREE.Scene; detachPlayer(): void; attachPlayer(): void } }).economy
+      const detachSpy = vi.spyOn(economy, 'detachPlayer')
+      const attachSpy = vi.spyOn(fixture.archive, 'attachPlayer')
+      if (failure === 'active-world-detach') {
+        detachSpy.mockImplementationOnce(() => { throw new Error('injected ECONOMY detachment failure') })
+      } else {
+        attachSpy.mockImplementationOnce(() => { throw new Error('injected Archive attachment failure during replay reset') })
+      }
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(fixture.manager.resetWorldForReplay('economy')).toBe(false)
+        expect(fixture.manager.activeWorldId).toBe('economy')
+        expect(fixture.controller.player.parent).toBe(economy.scene)
+        expect(fixture.inputLocked).toBe(false)
+        expect(fixture.manager.isTransitioning).toBe(false)
+        expect(detachSpy).toHaveBeenCalled()
+        if (failure === 'archive-attach') expect(attachSpy).toHaveBeenCalled()
+      } finally {
+        detachSpy.mockRestore()
+        attachSpy.mockRestore()
+        errorSpy.mockRestore()
+      }
+      // The failed reset did not dispose the active world; a subsequent retry can succeed.
+      expect(fixture.manager.resetWorldForReplay('economy')).toBe(true)
+      expect(fixture.manager.activeWorldId).toBe('archive')
+      expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+      expect(fixture.inputLocked).toBe(false)
+    })
+  }
+
   it('resets each notebook world independently and opens only its matching gateway', async () => {
     const fixture = createFixture({
       initialLandCollected: [LAND_EVIDENCE_ID],
