@@ -165,6 +165,35 @@ describe('input lifecycle', () => {
     expect(input.consume('jump')).toBe(true)
   })
 
+  it('waits for gamepad controls to return to neutral after the document becomes hidden', () => {
+    const p = pads[0]!
+    const axes = p.axes as number[]
+    button(p, 0, true)
+    axes[0] = 1
+    input.update()
+    expect(input.consume('confirm')).toBe(true)
+    expect(input.move.x).toBe(1)
+
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'hidden'
+    emitDocument('visibilitychange')
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'visible'
+    input.update()
+
+    expect(input.move).toEqual({ x: 0, y: 0 })
+    expect(input.held('confirm')).toBe(false)
+    expect(input.consume('confirm')).toBe(false)
+
+    button(p, 0, false)
+    axes[0] = 0
+    input.update()
+    button(p, 0, true)
+    axes[0] = 1
+    input.update()
+
+    expect(input.move.x).toBe(1)
+    expect(input.consume('confirm')).toBe(true)
+  })
+
   it('applies sensitivity and inversion without time-scaling touch look', () => {
     input.sensitivity = 2; input.invertY = true
     input.addTouchLook(10, 20); input.update(1 / 30)
