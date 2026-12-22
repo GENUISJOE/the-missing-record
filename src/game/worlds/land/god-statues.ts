@@ -55,7 +55,7 @@ export const GOD_STATUE_PLACEMENTS: ReadonlyArray<GodStatuePlacement> = [
     targetHeight: 2.35,
     maxFootprintX: 1.45,
     maxFootprintZ: 1.55,
-    license: 'CC0-1.0',
+    license: 'CC0 1.0 Public Domain',
     author: 'Minneapolis Institute of Art',
     sourceUrl: 'https://sketchfab.com/3d-models/goddess-isis-c-664-bce-30-ce-8cd1f63c87a143c7b6c8cda8cf6b644f',
   },
@@ -74,8 +74,8 @@ export const GOD_STATUE_PLACEMENTS: ReadonlyArray<GodStatuePlacement> = [
     targetHeight: 2.35,
     maxFootprintX: 1.45,
     maxFootprintZ: 1.55,
-    license: 'CC-BY-NC-4.0',
-    author: 'Benoît Rogez (Louvre scan)',
+    license: 'CC BY-NC 4.0 (non-commercial)',
+    author: 'Benoît Rogez',
     sourceUrl: 'https://sketchfab.com/3d-models/hathor-louvre-a505b256da1b42f8a02cdc0f72338264',
   },
   {
@@ -93,9 +93,9 @@ export const GOD_STATUE_PLACEMENTS: ReadonlyArray<GodStatuePlacement> = [
     targetHeight: 2.65,
     maxFootprintX: 1.75,
     maxFootprintZ: 1.55,
-    license: 'Polycam photogrammetry scan (local archive asset)',
-    author: 'Polycam contributor',
-    sourceUrl: 'public/models/egyptian-gods/osiris/source/poly.glb',
+    license: 'CC BY-NC-SA 4.0 (non-commercial; study purposes only)',
+    author: 'Peter Der Manuelian (created with Polycam)',
+    sourceUrl: 'https://sketchfab.com/3d-models/statue-of-osiris-acd3ca25a6804e8e8f7512116beea29b',
   },
 ] as const
 
@@ -252,9 +252,9 @@ export const JUDGMENT_OSIRIS_PLACEMENT = {
   targetHeight: 2.05,
   maxFootprintX: 1.35,
   maxFootprintZ: 1.25,
-  license: 'Polycam photogrammetry scan (local archive asset)',
-  author: 'Polycam contributor',
-  sourceUrl: 'public/models/egyptian-gods/osiris/source/poly.glb',
+  license: 'CC BY-NC-SA 4.0 (non-commercial; study purposes only)',
+  author: 'Peter Der Manuelian (created with Polycam)',
+  sourceUrl: 'https://sketchfab.com/3d-models/statue-of-osiris-acd3ca25a6804e8e8f7512116beea29b',
 }
 
 export async function loadJudgmentOsirisStatue(
