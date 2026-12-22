@@ -70,6 +70,22 @@ export class TouchControls {
     window.addEventListener('pointerup', end)
     window.addEventListener('pointercancel', end)
 
+    // Browsers may not send pointerup/pointercancel when a tab or app loses focus.
+    // Clear the DOM-side pointer IDs too, otherwise the next touch cannot reclaim the stick.
+    window.addEventListener('blur', () => {
+      this.stickId = null
+      this.lookId = null
+      this.knob.style.transform = ''
+      this.stick.style.left = ''
+      this.stick.style.top = ''
+      this.stick.classList.remove('is-active')
+      this.input.setTouchMove(0, 0)
+      for (const btn of layer.querySelectorAll<HTMLElement>('[data-touch]')) {
+        btn.classList.remove('is-down')
+        this.input.setTouchButton(btn.dataset.touch as 'jump' | 'interact', false)
+      }
+    })
+
     for (const btn of layer.querySelectorAll<HTMLElement>('[data-touch]')) {
       const action = btn.dataset.touch as 'jump' | 'interact'
       btn.addEventListener('pointerdown', e => {
