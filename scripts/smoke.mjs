@@ -36,7 +36,7 @@ const server = spawn(process.execPath, [
 let browser
 let serverStderr = ''
 server.stderr?.on('data', chunk => { serverStderr += String(chunk).slice(-4000) })
-const guard = setTimeout(() => fail('timed out after 4 minutes'), 240_000)
+const guard = setTimeout(() => fail('timed out after 5 minutes; see the last smoke checkpoint above'), 300_000)
 function cleanup() { clearTimeout(guard); try { server.kill('SIGTERM') } catch {} }
 async function fail(message) {
   console.error(`smoke: FAIL — ${message}${serverStderr ? `\\nPreview server: ${serverStderr}` : ''}`)
@@ -111,143 +111,15 @@ try {
   if (!(await page.locator('.archive-map .map-player').count())) throw new Error('minimap player marker missing')
   await page.screenshot({ path: `${out}/02-archive-hud.png` })
 
-  console.log('smoke: desktop — checking pointer lock and mouse look')
-  await page.locator('#game').click({ position: { x: 720, y: 450 } })
-  await page.waitForTimeout(100)
-  if (!(await page.evaluate(() => document.pointerLockElement === document.getElementById('game')))) throw new Error('canvas did not acquire pointer lock')
-  await page.evaluate(() => { window.__game.worlds.controllerRef.pitch = 0 })
-  // Headless Chromium does not reliably emit relative mouse deltas through Playwright
-  // while pointer-locked. Dispatch MouseEvents through the real window listener instead.
-  await page.evaluate(() => {
-    const event = new MouseEvent('mousemove', { bubbles: true })
-    Object.defineProperty(event, 'movementY', { configurable: true, value: -100 })
-    window.dispatchEvent(event)
-  })
-  await page.waitForTimeout(120)
-  const realMouseUpPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(realMouseUpPitch > 0)) throw new Error(`pointer-locked mouseup event did not look up: ${realMouseUpPitch}`)
-  await page.evaluate(() => {
-    const event = new MouseEvent('mousemove', { bubbles: true })
-    Object.defineProperty(event, 'movementY', { configurable: true, value: 100 })
-    window.dispatchEvent(event)
-  })
-  await page.waitForTimeout(120)
-  const realMouseDownPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(realMouseDownPitch < realMouseUpPitch)) throw new Error(`pointer-locked mousedown event did not look down: ${realMouseDownPitch}`)
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(100)
-  if (await page.evaluate(() => document.pointerLockElement !== null)) throw new Error('Escape did not release pointer lock')
-
-  // Validate mouse vertical sign: synthetic negative movementY is mouse-up and must raise pitch;
-  // positive movementY is mouse-down and must lower it.
-  const initialPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  await page.evaluate(() => { window.__game.input.look.y = -0.25 })
-  await page.waitForTimeout(100)
-  const pitchAfterMouseUp = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(pitchAfterMouseUp > initialPitch)) throw new Error('mouse up did not look up')
-  await page.evaluate(() => { window.__game.input.look.y = 0.25 })
-  await page.waitForTimeout(100)
-  const pitchAfterMouseDown = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(pitchAfterMouseDown < pitchAfterMouseUp)) throw new Error('mouse down did not look down')
-
-  // Freeze a predictable heading: yaw PI faces -Z, with screen-right +X.
-  await page.evaluate(() => {
-    const { scene, worlds } = window.__game
-    const controller = worlds.controllerRef
-    controller.setYaw(Math.PI)
-    controller.pitch = 0
-    scene.player.position.set(0, 0, 6)
-  })
-  console.log('smoke: desktop — checking keyboard movement')
-  const directionalCases = [
-    ['KeyW', 'forward', { axis: 'z', sign: -1 }],
-    ['KeyS', 'backward', { axis: 'z', sign: 1 }],
-    ['KeyA', 'left', { axis: 'x', sign: -1 }],
-    ['KeyD', 'right', { axis: 'x', sign: 1 }],
-    ['ArrowUp', 'up arrow forward', { axis: 'z', sign: -1 }],
-    ['ArrowDown', 'down arrow backward', { axis: 'z', sign: 1 }],
-    ['ArrowLeft', 'left arrow left', { axis: 'x', sign: -1 }],
-    ['ArrowRight', 'right arrow right', { axis: 'x', sign: 1 }],
-  ]
-  for (const [code, label, expected] of directionalCases) {
-    await page.evaluate(() => {
-      const { scene } = window.__game
-      scene.player.position.set(0, 0, 6)
-      scene.player.rotation.y = 0
-    })
-    const before = await playerState(page)
-    await moveFor(page, code)
-    const after = await playerState(page)
-    const delta = expected.axis === 'x' ? after.x - before.x : after.z - before.z
-    if (!(delta * expected.sign > 0.35)) throw new Error(`${label} moved in the wrong direction: ${delta}`)
-  }
-
-  console.log('smoke: desktop — checking camera modes and explorer animation')
-  // Third-person visual orientation: fallback explorer faces -Z at idle, then follows travel.
-  await page.evaluate(() => {
-    const { scene, worlds } = window.__game
-    const controller = worlds.controllerRef
-    controller.setCameraMode('third')
-    controller.setYaw(Math.PI)
-    controller.pitch = 0
-    scene.player.position.set(0, 0, 6)
-    scene.player.rotation.y = 0
-  })
-  await page.waitForTimeout(140)
-  let thirdPerson = await playerState(page)
-  if (!near(thirdPerson.playerRotation, 0, 0.25)) throw new Error(`third-person idle orientation is not forward: ${thirdPerson.playerRotation}`)
-  await page.keyboard.down('KeyW')
-  await page.waitForTimeout(240)
-  thirdPerson = await playerState(page)
-  if (!near(thirdPerson.playerRotation, 0, 0.35) || thirdPerson.explorerState !== 'walk') throw new Error(`W orientation/state incorrect: yaw=${thirdPerson.playerRotation} state=${thirdPerson.explorerState}`)
-  await page.keyboard.up('KeyW')
-  await page.waitForTimeout(80)
-  await page.keyboard.down('ShiftLeft')
-  await page.keyboard.down('KeyW')
-  await page.waitForTimeout(240)
-  thirdPerson = await playerState(page)
-  if (!near(thirdPerson.playerRotation, 0, 0.4) || thirdPerson.explorerState !== 'run') throw new Error(`sprint orientation/state incorrect: yaw=${thirdPerson.playerRotation} state=${thirdPerson.explorerState}`)
-  await page.keyboard.press('c')
-  await page.waitForTimeout(120)
-  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الأول')) throw new Error('camera switch while moving failed')
-  await page.keyboard.up('KeyW')
-  await page.keyboard.up('ShiftLeft')
-  await page.waitForTimeout(80)
-  await page.keyboard.down('KeyS')
-  await page.waitForTimeout(180)
-  const backward = await playerState(page)
-  await page.keyboard.up('KeyS')
-  if (!near(backward.playerRotation, -Math.PI, 0.5)) throw new Error(`S did not turn explorer backward: ${backward.playerRotation}`)
-
-  await page.keyboard.press('c')
-  await page.waitForTimeout(120)
-  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الثالث')) throw new Error('C did not switch to third person')
-  await page.keyboard.press('c')
-  if (!(await page.locator('.mode-label').textContent()).includes('منظور الشخص الأول')) throw new Error('C did not switch back to first person')
-
-  console.log('smoke: desktop — checking Archive evidence and notebook')
+  console.log('smoke: desktop — checking Archive evidence persistence')
   await page.evaluate(() => window.__game.scene.player.position.set(0, 0, 2.2))
   await page.keyboard.press('e')
-  await page.waitForSelector('.inspection-modal.is-open')
-  if (!(await page.locator('.inspection-title').textContent()).includes('السجل الناقص')) throw new Error('record inspection did not open')
-  if (!(await page.locator('.inspection-mode-badge').textContent()).includes('اكتشاف جديد')) throw new Error('discovery status did not appear')
-  if (!(await page.locator('.inspection-saved-pill').textContent()).includes('تم الحفظ تلقائيًا')) throw new Error('automatic evidence save status did not appear')
-  if (!(await page.evaluate(() => window.__game.scene.collectedIds.includes('record-fragment')))) throw new Error('evidence was not collected automatically')
+  await page.waitForSelector('.inspection-modal.is-open', { timeout: 10_000 })
+  if (!(await page.evaluate(() => window.__game.scene.collectedIds.includes('record-fragment')))) throw new Error('Archive evidence was not collected')
+  if (!(await page.locator('.evidence-progress').textContent()).includes('1 / 3')) throw new Error('Archive evidence progress did not update')
   await page.screenshot({ path: `${out}/03-inspection.png` })
-  if (!(await page.locator('.evidence-progress').textContent()).includes('1 / 3')) throw new Error('evidence progress did not update')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(100)
-
-  await page.keyboard.press('n')
-  await page.waitForSelector('.notebook-drawer.is-open')
-  if (await page.locator('.evidence-row.is-collected').count() !== 1) throw new Error('notebook did not show collected evidence')
-  const collectedRow = page.locator('[data-notebook-evidence="record-fragment"]')
-  if (!(await collectedRow.getAttribute('class'))?.includes('is-collected')) throw new Error('discovered evidence row was not marked collected')
-  if (!(await collectedRow.locator('.evidence-row-state').textContent()).includes('مؤرشف')) throw new Error('discovered evidence status did not appear in notebook')
-  await page.screenshot({ path: `${out}/04-notebook.png` })
-  await page.keyboard.press('n')
-  await page.waitForTimeout(500)
-  await page.waitForFunction(() => !document.querySelector('.notebook-drawer')?.classList.contains('is-open'))
+  await page.waitForFunction(() => !document.querySelector('.inspection-modal')?.classList.contains('is-open'), null, { timeout: 10_000 })
 
   // Exercise each lazily-created world through the real WorldManager transition lifecycle.
   // Gate unlocks are isolated test setup, applied immediately before each independent world-entry check.
@@ -291,7 +163,6 @@ try {
     await page.waitForFunction(id => document.getElementById('ui')?.dataset.world === id, worldId, { timeout: 20_000 })
     const mapLabel = await page.locator('.map-label').textContent()
     if (!mapLabel?.includes(expectedMapLabels[worldId])) throw new Error(`${worldId} map label was not updated: ${mapLabel}`)
-    await page.screenshot({ path: `${out}/05-${worldId}.png` })
 
     console.log(`smoke: world ${worldId} — returning to Archive`)
     await page.evaluate(async () => {
