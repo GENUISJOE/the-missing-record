@@ -16,6 +16,7 @@ import {
   buildDatePalm,
   buildGrainSack,
   buildNileBoat,
+  buildNpcQuestBeacon,
   buildPierCastFishingNet,
   buildPierDryingFishingNet,
   buildRepairedCanalSection,
@@ -24,6 +25,7 @@ import {
   buildStylizedDonkey,
   buildStylizedGoat,
   buildStylizedScribe,
+  buildStylizedSteward,
   buildVillageHouse,
   buildWickerBasket,
   buildWoodenBridge,
@@ -37,6 +39,7 @@ import {
   stepGoatRig,
   stepScribeRig,
   stepSluiceGateRig,
+  stepStewardRig,
   updateDonkeyReins,
   type BirdAnimRig,
   type CattleAnimRig,
@@ -45,12 +48,16 @@ import {
   type GoatAnimRig,
   type ScribeAnimRig,
   type SluiceGateRig,
+  type StewardAnimRig,
 } from './economy-visuals'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
 
 export const ECONOMY_BOUNDS = { minX: -36, maxX: 36, minZ: -34, maxZ: 31 } as const
 export const ECONOMY_CAMERA_BOUNDS = { minX: -39, maxX: 39, minZ: -37, maxZ: 34, minY: -2.5, maxY: 18 } as const
 export const ECONOMY_SPAWN = { x: 0, y: 0, z: 14, yaw: Math.PI } as const
+export const ECONOMY_STEWARD_POS = { x: -18.5, y: 0.045, z: -15.4 } as const
+export const ECONOMY_SCRIBE_POS = { x: 13.2, y: 0, z: 5.95 } as const
+export const ECONOMY_SCRIBE_PAVILION_POS = { x: 14.5, y: 0, z: 8.05 } as const
 
 export const BOAT_START_POS = { x: 22.8, z: 14.5 } as const
 export const BOAT_START_HEADING = Math.PI
@@ -254,7 +261,7 @@ const HARVEST_IDS = ['crop-west', 'crop-centre', 'crop-east'] as const
 const DEFAULT_STATE: EconomyActivityState = { irrigationGatesOpen: false, irrigationCanalRepaired: false, plantedPlots: [], harvestedSections: [], produce: 0, fishingStarted: false, fishCaught: 0, boatCargoLoaded: false, boatCargoProduce: 0, boatCargoFish: 0, boatJourneyProgress: 0, boatSpeed: 0, boatHeading: BOAT_START_HEADING, boatPosX: BOAT_START_POS.x, boatPosZ: BOAT_START_POS.z, boatDocked: false, boatArrived: false, boatUnloaded: false, donkeyCargoLoaded: false, donkeyCargoProduce: 0, caravanJourneyProgress: 0, caravanArrived: false, donkeyUnloaded: false, marketGrain: 0, marketFish: 0, grainWeighed: false, fishExchanged: false, tradeCompleted: false, stateAdminInspected: false, stateMapExamined: false, oldRecordViewed: false, stateRecordViewed: false, discrepancyIdentified: false, mechanismActivated: false, chamberOpen: false, chamberEntered: false, missingRecordCollected: false, scribeConfirmed: false }
 
 const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Vector3; prerequisite?: EconomyActivityId }> = {
-  'scribe-briefing': { label: 'استمع إلى تكليف الكاتب داخل مخزن الحبوب', position: new THREE.Vector3(12, 0, 8) },
+  'scribe-briefing': { label: 'استمع إلى تكليف الكاتب داخل مخزن الحبوب', position: new THREE.Vector3(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.y, ECONOMY_SCRIBE_POS.z) },
   irrigation: { label: 'افتح بوابة القناة ثم أصلح الجزء المتضرر', position: new THREE.Vector3(-18, 0, 6), prerequisite: 'scribe-briefing' },
   sowing: { label: 'ازرع الأخاديد المحددة في الحقل', position: new THREE.Vector3(-10, 0, -3), prerequisite: 'irrigation' },
   harvest: { label: 'احصد أقسام الحقل الناضج', position: new THREE.Vector3(10, 0, -4), prerequisite: 'sowing' },
@@ -262,10 +269,10 @@ const stationInfo: Record<EconomyActivityId, { label: string; position: THREE.Ve
   'boat-transport': { label: 'حمّل البضائع وأبحر يدويًا عبر قناة السوق حتى ترسو أمام الرصيف', position: new THREE.Vector3(19.0, 0, 14.5), prerequisite: 'fishing' },
   'donkey-transport': { label: 'حمّل الحمير وانضم إلى القافلة', position: new THREE.Vector3(4, 0, 4), prerequisite: 'boat-transport' },
   'market-trade': { label: 'قِس الحبوب وبادل السمك في السوق', position: new THREE.Vector3(4, 0, -13), prerequisite: 'donkey-transport' },
-  'state-role': { label: 'استمع إلى شرح المشرف عند خريطة الزراعة', position: new THREE.Vector3(-20, 0, -16), prerequisite: 'market-trade' },
+  'state-role': { label: 'استمع إلى شرح المشرف عند خريطة الزراعة', position: new THREE.Vector3(ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.y, ECONOMY_STEWARD_POS.z), prerequisite: 'market-trade' },
   'record-comparison': { label: 'قارن سجل التجارة القديم بسجل الدولة', position: new THREE.Vector3(-20, 0, -23), prerequisite: 'state-role' },
   'hidden-chamber': { label: 'فعّل آلية الأرضية واستخرج سجل الزراعة المفقود', position: new THREE.Vector3(8, 0, 8), prerequisite: 'record-comparison' },
-  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(12, 0, 8), prerequisite: 'hidden-chamber' },
+  'scribe-confirm': { label: 'سلّم سجل الزراعة إلى الكاتب ليؤكده', position: new THREE.Vector3(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.y, ECONOMY_SCRIBE_POS.z), prerequisite: 'hidden-chamber' },
 }
 
 function evidence(id: string, title: string, location: string, description: string, clue: string, position: THREE.Vector3): WorldEvidenceRecord {
@@ -352,6 +359,17 @@ export class EconomyWorld implements PlayableWorld {
   private chamberStairs!: THREE.Object3D
   private missingRecord!: THREE.Object3D
   private scribeGroup!: THREE.Group
+  private scribeBeacon!: THREE.Group
+  private stewardGroup!: THREE.Group
+  private stewardBeacon!: THREE.Group
+  private stewardSpeaking = false
+  private stewardSpeakTimer = 0
+  private handoverScroll!: THREE.Group
+  private scribeHandoverPhase: 'idle' | 'giving' | 'examining' | 'returning' | 'complete' = 'idle'
+  private scribeHandoverTimer = 0
+  private pendingScribeCompletion = false
+  private readonly tempHandoverStart = new THREE.Vector3()
+  private readonly tempHandoverEnd = new THREE.Vector3()
   private donkeyLeft!: THREE.Group
   private donkeyRight!: THREE.Group
   private readonly goatEntries: Array<{
@@ -441,6 +459,9 @@ export class EconomyWorld implements PlayableWorld {
         this.state.marketFish += 3
       }
       if (this.state.donkeyUnloaded) this.state.marketGrain += 2
+    }
+    if (this.state.scribeConfirmed) {
+      this.scribeHandoverPhase = 'complete'
     }
 
     if (renderer.gl && typeof window !== 'undefined') {
@@ -565,6 +586,12 @@ export class EconomyWorld implements PlayableWorld {
   }
   getActivityState(): EconomyActivityState {
     return { ...this.state, plantedPlots: [...this.state.plantedPlots], harvestedSections: [...this.state.harvestedSections] }
+  }
+  getScribeHandoverPhase(): 'idle' | 'giving' | 'examining' | 'returning' | 'complete' {
+    return this.scribeHandoverPhase
+  }
+  setStewardSpeaking(speaking: boolean): void {
+    this.stewardSpeaking = speaking
   }
 
   clearDiscoveries(): void {
@@ -976,8 +1003,8 @@ export class EconomyWorld implements PlayableWorld {
       }
     }
 
-    const sdx = p.x - 12
-    const sdz = p.z - 8
+    const sdx = p.x - ECONOMY_SCRIBE_POS.x
+    const sdz = p.z - ECONOMY_SCRIBE_POS.z
     const scribeDist = Math.hypot(sdx, sdz)
     const lookWorldYaw = Math.atan2(sdx, sdz)
     const lookDelta = Math.atan2(
@@ -991,7 +1018,94 @@ export class EconomyWorld implements PlayableWorld {
       scribeDist,
       this.state.missingRecordCollected || this.state.scribeConfirmed,
       lookDelta,
+      this.scribeHandoverPhase === 'examining',
     )
+
+    if (this.stewardSpeakTimer > 0) {
+      this.stewardSpeakTimer = Math.max(0, this.stewardSpeakTimer - safeDt)
+    }
+    if (this.stewardGroup) {
+      const adx = p.x - ECONOMY_STEWARD_POS.x
+      const adz = p.z - ECONOMY_STEWARD_POS.z
+      const stewardDist = Math.hypot(adx, adz)
+      const stewardLookWorld = Math.atan2(adx, adz)
+      const stewardLookDelta = Math.atan2(
+        Math.sin(stewardLookWorld - this.stewardGroup.rotation.y),
+        Math.cos(stewardLookWorld - this.stewardGroup.rotation.y),
+      )
+      stepStewardRig(
+        this.stewardGroup.userData.rig as StewardAnimRig | undefined,
+        this.elapsed,
+        dt,
+        stewardDist,
+        this.stewardSpeaking || this.stewardSpeakTimer > 0,
+        stewardLookDelta,
+      )
+    }
+
+    if (this.scribeBeacon) {
+      const scribeBriefingActive = !this.activities.has('scribe-briefing') && this.isStationAvailable('scribe-briefing')
+      const scribeConfirmActive =
+        !this.activities.has('scribe-confirm')
+        && this.isStationAvailable('scribe-confirm')
+        && this.scribeHandoverPhase === 'idle'
+      this.scribeBeacon.visible = scribeBriefingActive || scribeConfirmActive
+      if (this.scribeBeacon.visible) {
+        this.scribeBeacon.position.y = 2.38 + Math.sin(this.elapsed * 3.1) * 0.08
+        this.scribeBeacon.rotation.y = this.elapsed * 1.4
+      }
+    }
+    if (this.stewardBeacon) {
+      this.stewardBeacon.visible = !this.activities.has('state-role') && this.isStationAvailable('state-role')
+      if (this.stewardBeacon.visible) {
+        this.stewardBeacon.position.y = 2.38 + Math.sin(this.elapsed * 3.1 + 0.8) * 0.08
+        this.stewardBeacon.rotation.y = -this.elapsed * 1.4
+      }
+    }
+
+    // Staged physical handover: player gives register -> Scribe inspects -> Scribe returns it -> mission completes
+    if (
+      this.scribeHandoverPhase === 'giving'
+      || this.scribeHandoverPhase === 'examining'
+      || this.scribeHandoverPhase === 'returning'
+    ) {
+      this.scribeHandoverTimer += safeDt
+      this.handoverScroll.visible = true
+      const playerAnchor = this.tempHandoverStart.set(p.x, p.y + 1.15, p.z)
+      const scribeAnchor = this.tempHandoverEnd.set(
+        ECONOMY_SCRIBE_POS.x + Math.sin(this.scribeGroup.rotation.y) * 0.42,
+        ECONOMY_SCRIBE_POS.y + 1.18,
+        ECONOMY_SCRIBE_POS.z + Math.cos(this.scribeGroup.rotation.y) * 0.42,
+      )
+      if (this.scribeHandoverTimer < 1.1) {
+        this.scribeHandoverPhase = 'giving'
+        const u = THREE.MathUtils.clamp(this.scribeHandoverTimer / 1.1, 0, 1)
+        const ease = u * u * (3 - 2 * u)
+        this.handoverScroll.position.lerpVectors(playerAnchor, scribeAnchor, ease)
+        this.handoverScroll.position.y += Math.sin(u * Math.PI) * 0.28
+        this.handoverScroll.rotation.set(0.2, this.elapsed * 2.2, 0)
+      } else if (this.scribeHandoverTimer < 3.1) {
+        this.scribeHandoverPhase = 'examining'
+        const local = this.scribeHandoverTimer - 1.1
+        this.handoverScroll.position.copy(scribeAnchor)
+        this.handoverScroll.position.y += 0.05 + Math.sin(local * 3.2) * 0.03
+        this.handoverScroll.rotation.set(-0.35 + Math.sin(local * 2.1) * 0.08, this.scribeGroup.rotation.y + Math.PI * 0.5, 0)
+      } else if (this.scribeHandoverTimer < 4.3) {
+        this.scribeHandoverPhase = 'returning'
+        const u = THREE.MathUtils.clamp((this.scribeHandoverTimer - 3.1) / 1.2, 0, 1)
+        const ease = u * u * (3 - 2 * u)
+        this.handoverScroll.position.lerpVectors(scribeAnchor, playerAnchor, ease)
+        this.handoverScroll.position.y += Math.sin(u * Math.PI) * 0.26
+        this.handoverScroll.rotation.set(0.15, this.elapsed * -1.8, 0)
+      } else {
+        this.handoverScroll.visible = false
+        this.scribeHandoverPhase = 'complete'
+        this.state.scribeConfirmed = true
+        this.completeActivity('scribe-confirm')
+        this.pendingScribeCompletion = true
+        this.emitProgress()
+      }
+    }
 
     for (const [id, marker] of this.stationMarkers) {
       marker.visible = !this.activities.has(id) && this.isStationAvailable(id)
@@ -1109,7 +1223,7 @@ export class EconomyWorld implements PlayableWorld {
       }
       return { ...project(0, 13), label: 'بوابة العودة للأرشيف', kind: 'gate' }
     }
-    if (next === 'scribe-briefing') return { ...project(12, 8), label: 'الكاتب (بدء التحقيق)', kind: 'npc' }
+    if (next === 'scribe-briefing') return { ...project(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.z), label: 'الكاتب (بدء التحقيق)', kind: 'npc' }
     if (next === 'irrigation') {
       return !this.state.irrigationGatesOpen
         ? { ...project(-18, 6), label: 'فتح بوابة القناة', kind: 'station' }
@@ -1137,7 +1251,7 @@ export class EconomyWorld implements PlayableWorld {
       return { ...project(4, -12), label: 'تفريغ بالسوق', kind: 'station' }
     }
     if (next === 'market-trade') return { ...project(1.5, -12.2), label: 'السوق والميزان', kind: 'station' }
-    if (next === 'state-role') return { ...project(-18, -14), label: 'مبنى الإدارة', kind: 'station' }
+    if (next === 'state-role') return { ...project(ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.z), label: 'المشرف الزراعي (خريطة الزراعة)', kind: 'npc' }
     if (next === 'record-comparison') {
       if (!this.state.oldRecordViewed) return { ...project(-22.5, -18), label: 'سجل السوق القديم', kind: 'station' }
       if (!this.state.stateRecordViewed) return { ...project(-17.5, -18), label: 'سجل الدولة', kind: 'station' }
@@ -1148,7 +1262,7 @@ export class EconomyWorld implements PlayableWorld {
       if (!this.state.chamberEntered) return { ...project(8, 6.2), label: 'مدخل الحجرة الخفية', kind: 'station' }
       return { ...project(8, 8), label: 'سجل الزراعة المفقود', kind: 'evidence' }
     }
-    return { ...project(12, 8), label: 'سلّم السجل للكاتب', kind: 'npc' }
+    return { ...project(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.z), label: 'سلّم السجل للكاتب', kind: 'npc' }
   }
 
   consumeInteraction(): WorldInteraction | undefined {
@@ -1163,6 +1277,10 @@ export class EconomyWorld implements PlayableWorld {
       return undefined
     }
     if (this.inputLocked) return undefined
+    if (this.pendingScribeCompletion) {
+      this.pendingScribeCompletion = false
+      return { type: 'economy-activity', activityId: 'scribe-confirm' }
+    }
     const p = this.controller.player.position
     if (
       this.returnOpen
@@ -1210,10 +1328,9 @@ export class EconomyWorld implements PlayableWorld {
         return this.state.tradeCompleted ? { type: 'economy-activity', activityId: next } : undefined
       }
       if (next === 'state-role') {
+        if (!this.isNearActivity(next)) return undefined
         this.handleAdministrationInteraction()
-        return this.state.stateAdminInspected && this.state.stateMapExamined
-          ? { type: 'economy-activity', activityId: next }
-          : undefined
+        return { type: 'economy-steward-map' }
       }
       if (next === 'record-comparison') {
         this.handleComparisonInteraction()
@@ -1225,7 +1342,7 @@ export class EconomyWorld implements PlayableWorld {
       }
       if (next === 'scribe-confirm') {
         this.handleScribeInteraction()
-        return this.state.scribeConfirmed ? { type: 'economy-activity', activityId: next } : undefined
+        return undefined
       }
       if (this.isNearActivity(next)) return { type: 'economy-activity', activityId: next }
     }
@@ -1289,6 +1406,10 @@ export class EconomyWorld implements PlayableWorld {
     if (id === 'fishing') return this.isNearFishing()
     if (id === 'boat-transport') return this.isNearBoat() || this.isNearUnloadDock()
     if (id === 'donkey-transport') return Math.hypot(p.x - 4, p.z - 4) < 4.5 || Math.hypot(p.x - 4, p.z + 12) < 4.5
+    if (id === 'state-role') {
+      return Math.hypot(p.x - ECONOMY_STEWARD_POS.x, p.z - ECONOMY_STEWARD_POS.z) < 4.5
+        || Math.hypot(p.x + 20, p.z + 16) < 4.5
+    }
     return Math.hypot(p.x - stationInfo[id].position.x, p.z - stationInfo[id].position.z) < 4.5
   }
   private activityLabel(id: EconomyActivityId): string {
@@ -1306,8 +1427,7 @@ export class EconomyWorld implements PlayableWorld {
       if (!this.state.fishExchanged) return `بادل السمك (${this.state.marketFish})`
       return 'ثبّت نتيجة التبادل في سجل السوق'
     }
-    if (id === 'state-role')
-      return this.state.stateAdminInspected ? 'افحص خريطة تنظيم الزراعة' : 'استمع إلى شرح دور الدولة ثم افحص الخريطة'
+    if (id === 'state-role') return 'استمع إلى شرح المشرف عند خريطة الزراعة'
     if (id === 'record-comparison')
       return !this.state.oldRecordViewed
         ? 'افحص سجل السوق القديم'
@@ -1322,7 +1442,12 @@ export class EconomyWorld implements PlayableWorld {
           : !this.state.missingRecordCollected
             ? 'ابحث عن سجل الزراعة داخل الحجرة'
             : 'تأكيد العثور على سجل الزراعة المفقود'
-    if (id === 'scribe-confirm') return 'سلّم سجل الزراعة إلى الكاتب'
+    if (id === 'scribe-confirm') {
+      if (this.scribeHandoverPhase === 'giving') return 'تُسلِّم السجل إلى الكاتب…'
+      if (this.scribeHandoverPhase === 'examining') return 'يعاين الكاتب سجل الزراعة وأختامه…'
+      if (this.scribeHandoverPhase === 'returning') return 'يُعيد الكاتب السجل إليك بعد اعتماده…'
+      return 'سلّم سجل الزراعة إلى الكاتب'
+    }
     if (id === 'boat-transport') {
       if (!this.state.boatCargoLoaded && !this.state.boatUnloaded) return 'حمّل الحبوب والسمك على القارب'
       if (this.mountedTransport === 'boat') {
@@ -1493,13 +1618,10 @@ export class EconomyWorld implements PlayableWorld {
   }
   private handleAdministrationInteraction(): void {
     if (!this.isNearActivity('state-role')) return
-    if (!this.state.stateAdminInspected) {
-      this.state.stateAdminInspected = true
-      this.emitProgress()
-      return
-    }
+    this.state.stateAdminInspected = true
     this.state.stateMapExamined = true
-    this.administrationMap.rotation.y = 0.08
+    this.stewardSpeakTimer = 6.0
+    this.administrationMap.rotation.y = 0
     this.emitProgress()
   }
   private handleComparisonInteraction(): void {
@@ -1538,8 +1660,13 @@ export class EconomyWorld implements PlayableWorld {
     }
   }
   private handleScribeInteraction(): void {
-    if (this.isNearActivity('scribe-confirm') && this.state.missingRecordCollected) {
-      this.state.scribeConfirmed = true
+    if (
+      this.scribeHandoverPhase === 'idle'
+      && this.isNearActivity('scribe-confirm')
+      && this.state.missingRecordCollected
+    ) {
+      this.scribeHandoverPhase = 'giving'
+      this.scribeHandoverTimer = 0
       this.emitProgress()
     }
   }
@@ -1772,7 +1899,8 @@ export class EconomyWorld implements PlayableWorld {
     this.marketGrain.visible = this.state.marketGrain > 0
     this.marketFish.visible = this.state.marketFish > 0
     this.marketScale.rotation.z = this.state.grainWeighed ? -0.18 : 0
-    this.administrationMap.rotation.y = this.state.stateMapExamined ? 0.08 : 0
+    this.administrationMap.rotation.y = 0
+    if (this.state.scribeConfirmed) this.scribeHandoverPhase = 'complete'
     this.oldRecord.visible = this.state.oldRecordViewed
     this.stateRecord.visible = this.state.stateRecordViewed
     this.mechanism.rotation.y = this.state.mechanismActivated ? -0.6 : 0
@@ -2570,16 +2698,34 @@ export class EconomyWorld implements PlayableWorld {
     this.missingRecord = registerGroup
     this.add(this.missingRecord)
 
-    // Village Scribe NPC at (12, 0, 8) + grounded dry-land scribe pavilion at (13.6, 0, 8.05) clear of the granary wall and Nile shoreline
+    // Village Scribe NPC moved clear of granary east wall (x = 11.8 collider) facing NW toward the stairwell exit and approach path
     this.scribeGroup = buildStylizedScribe(this.visualRes)
-    this.scribeGroup.position.set(12, 0, 8)
-    this.scribeGroup.rotation.y = -0.65
+    this.scribeGroup.position.set(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.y, ECONOMY_SCRIBE_POS.z)
+    this.scribeGroup.rotation.y = -2.42
+    this.scribeBeacon = buildNpcQuestBeacon(this.visualRes, '#f2b750', '#ad681f')
+    this.scribeBeacon.position.set(0, 2.38, 0)
+    this.scribeGroup.add(this.scribeBeacon)
     this.add(this.scribeGroup)
-    this.collider(12, 8, 0.38, 0.38)
+    this.collider(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.z, 0.38, 0.38)
+
+    // Scroll prop used during the staged handover (player -> Scribe -> inspect -> return to player)
+    const handoverScroll = new THREE.Group()
+    handoverScroll.name = 'scribe handover agricultural register'
+    handoverScroll.add(
+      this.box(0.56, 0.04, 0.38, 0, 0, 0, mats.missingScroll),
+      this.cyl(0.036, 0.036, 0.44, 8, -0.29, 0.025, 0, mats.woodDark),
+      this.cyl(0.036, 0.036, 0.44, 8, 0.29, 0.025, 0, mats.woodDark),
+      this.cyl(0.055, 0.055, 0.03, 10, 0.12, 0.03, 0.09, mats.gold),
+    )
+    handoverScroll.children[1].rotation.x = Math.PI / 2
+    handoverScroll.children[2].rotation.x = Math.PI / 2
+    handoverScroll.visible = false
+    this.handoverScroll = handoverScroll
+    this.add(this.handoverScroll)
 
     const scribeDesk = new THREE.Group()
     scribeDesk.name = 'scribe station pavilion'
-    scribeDesk.position.set(13.6, 0, 8.05)
+    scribeDesk.position.set(ECONOMY_SCRIBE_PAVILION_POS.x, ECONOMY_SCRIBE_PAVILION_POS.y, ECONOMY_SCRIBE_PAVILION_POS.z)
     scribeDesk.add(
       // Grounded dressed limestone foundation plinth seated solidly into dry ground (y = -0.08 .. +0.05)
       this.box(2.68, 0.13, 2.68, 0, -0.015, -0.1, mats.limestone),
@@ -2589,20 +2735,28 @@ export class EconomyWorld implements PlayableWorld {
       this.box(0.85, 0.72, 0.62, 0, 0.45, 0, mats.wood),
       this.cyl(0.045, 0.045, 0.5, 8, 0.1, 0.85, 0, mats.linen),
       buildAmphora(mats.terracotta, 0.75),
-      // Shaded linen canopy anchored firmly into the limestone plinth (west edge x = 12.425 clears granary wall at x = 11.7)
+      // Shaded linen canopy anchored firmly into the limestone plinth (west edge x = 13.12 clears granary collider x = 11.8)
       this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.32, -1.15, mats.woodDark),
       this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.32, -1.15, mats.woodDark),
       this.cyl(0.055, 0.065, 2.55, 6, -1.05, 1.32, 0.95, mats.woodDark),
       this.cyl(0.055, 0.065, 2.55, 6, 1.05, 1.32, 0.95, mats.woodDark),
       this.box(2.35, 0.08, 2.35, 0.0, 2.62, -0.1, mats.awningCream),
       this.box(0.28, 0.05, 0.22, -0.2, 0.84, 0.15, mats.lapis),
-      // Low stepping stone connecting the NPC standing spot directly onto the pavilion terrace
-      this.box(0.86, 0.06, 1.45, -1.45, 0.01, -0.05, mats.limestoneTrim),
+      // Low stepping stone connecting the Scribe standing spot directly onto the pavilion terrace
+      this.box(0.84, 0.06, 0.84, -0.92, 0.01, -1.62, mats.limestoneTrim),
     )
     scribeDesk.children[4].rotation.z = Math.PI / 2
     scribeDesk.children[5].position.set(-0.62, 0.09, -0.1)
     this.add(scribeDesk)
-    this.collider(13.6, 8.05, 0.45, 0.35)
+    this.collider(ECONOMY_SCRIBE_PAVILION_POS.x, ECONOMY_SCRIBE_PAVILION_POS.z, 0.45, 0.35)
+    for (const [px, pz] of [
+      [-1.05, -1.15],
+      [1.05, -1.15],
+      [-1.05, 0.95],
+      [1.05, 0.95],
+    ] as const) {
+      this.collider(ECONOMY_SCRIBE_PAVILION_POS.x + px, ECONOMY_SCRIBE_PAVILION_POS.z + pz, 0.12, 0.12, 0, -0.1, 2.55)
+    }
 
     // Dedicated livestock paddock safely west of caravan lane at (-5.8, 0, 7.2)
     const livestock = new THREE.Group()
@@ -2960,9 +3114,10 @@ export class EconomyWorld implements PlayableWorld {
     }
 
     this.add(admin)
-    this.collider(-20, -22.2, 4.8, 2.55)
+    // Extend facade collider to z = -19.4 to seal the 0.57m snag pocket behind the portico columns (min z = -19.08)
+    this.collider(-20, -22.2, 4.8, 2.8)
 
-    // Framed cadastral agricultural Nile map mounted on facade between central columns
+    // Framed cadastral agricultural Nile map mounted flush on facade between central columns
     const mapGroup = new THREE.Group()
     mapGroup.name = 'agricultural administration map'
     mapGroup.position.set(-20, 2.15, -19.52)
@@ -2972,6 +3127,17 @@ export class EconomyWorld implements PlayableWorld {
     )
     this.administrationMap = mapGroup
     this.add(this.administrationMap)
+
+    // Agriculture Steward NPC standing on the plaza approach road clear of terrace steps, lecterns, and wheat plot
+    this.stewardGroup = buildStylizedSteward(this.visualRes)
+    this.stewardGroup.name = 'agriculture steward npc'
+    this.stewardGroup.position.set(ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.y, ECONOMY_STEWARD_POS.z)
+    this.stewardGroup.rotation.y = -0.35
+    this.stewardBeacon = buildNpcQuestBeacon(this.visualRes, '#42c3a2', '#105d4e')
+    this.stewardBeacon.position.set(0, 2.38, 0)
+    this.stewardGroup.add(this.stewardBeacon)
+    this.add(this.stewardGroup)
+    this.collider(ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.z, 0.36, 0.36)
 
     // Old marketplace papyrus scroll & royal state register scroll resting atop the lecterns
     const oldRec = new THREE.Group()

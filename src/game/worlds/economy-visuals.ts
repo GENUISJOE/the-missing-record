@@ -68,6 +68,8 @@ export type EconomyVisualResources = {
     missingScroll: THREE.MeshStandardMaterial
     chamberStone: THREE.MeshStandardMaterial
     flameGlow: THREE.MeshStandardMaterial
+    stewardRobe: THREE.MeshStandardMaterial
+    stewardTrim: THREE.MeshStandardMaterial
   }
   dispose: () => void
 }
@@ -283,43 +285,190 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     for (let y = 0; y < h; y += 16) ctx.fillRect(0, y, w, 2)
   }, 2, 1, maxAnisotropy))
 
-  const adminMapTex = trackTex(makeCanvasTexture(512, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#dcc38c'
+  const adminMapTex = trackTex(makeCanvasTexture(1024, 512, (ctx, w, h) => {
+    // Aged papyrus base & double ornamental frame
+    ctx.fillStyle = '#e5cfa0'
     ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#6c4926'
-    ctx.lineWidth = 8
-    ctx.strokeRect(8, 8, w - 16, h - 16)
-    // Nile River Ribbon on right side of map
-    ctx.fillStyle = '#2d7c94'
+    ctx.strokeStyle = '#5c3c1e'
+    ctx.lineWidth = 10
+    ctx.strokeRect(10, 10, w - 20, h - 20)
+    ctx.strokeStyle = '#a07234'
+    ctx.lineWidth = 3
+    ctx.strokeRect(22, 22, w - 44, h - 44)
+
+    // Title banner along top
+    ctx.fillStyle = 'rgba(104, 68, 32, 0.92)'
+    ctx.fillRect(w * 0.24, 28, w * 0.52, 44)
+    ctx.strokeStyle = '#eab44f'
+    ctx.lineWidth = 2
+    ctx.strokeRect(w * 0.24, 28, w * 0.52, 44)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#f8e9c4'
+    ctx.font = 'bold 26px "Cairo", "Tajawal", "Segoe UI", sans-serif'
+    ctx.fillText('خريطة تنظيم الزراعة والري', w * 0.5, 50)
+
+    // Compass rose in top-right corner
+    ctx.fillStyle = '#4b3119'
     ctx.beginPath()
-    ctx.moveTo(w * 0.78, 16)
-    ctx.quadraticCurveTo(w * 0.72, h * 0.5, w * 0.80, h - 16)
-    ctx.lineTo(w * 0.91, h - 16)
-    ctx.quadraticCurveTo(w * 0.84, h * 0.5, w * 0.90, 16)
+    ctx.moveTo(w - 64, 40)
+    ctx.lineTo(w - 50, 74)
+    ctx.lineTo(w - 64, 66)
+    ctx.lineTo(w - 78, 74)
     ctx.closePath()
     ctx.fill()
-    // Three irrigation canals branching west
-    ctx.fillStyle = '#489bb0'
-    for (const cy of [62, 128, 194]) ctx.fillRect(72, cy, w * 0.72, 10)
-    // Cultivated emerald & gold agricultural plots
-    ctx.fillStyle = '#629142'
-    ctx.fillRect(88, 78, 92, 40)
-    ctx.fillRect(88, 146, 92, 40)
-    ctx.fillStyle = '#d4a342'
-    ctx.fillRect(210, 78, 96, 40)
-    ctx.fillRect(210, 146, 96, 40)
-    // Granary & Market icons
-    ctx.fillStyle = '#8b4e30'
-    ctx.fillRect(318, 86, 36, 26)
-    ctx.fillStyle = '#b44a32'
-    ctx.fillRect(228, 22, 68, 24)
-    // Cartouche & border glyphs
-    ctx.strokeStyle = '#9c6e2c'
+    ctx.fillStyle = '#4b3119'
+    ctx.font = 'bold 18px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('ش', w - 64, 90)
+
+    // Main map viewport area (y: 84 .. 416)
+    // Fertile green valley backdrop
+    ctx.fillStyle = 'rgba(116, 152, 78, 0.22)'
+    ctx.fillRect(150, 86, w - 340, 324)
+
+    // Nile River ribbon along East (right side)
+    ctx.fillStyle = '#25738c'
+    ctx.beginPath()
+    ctx.moveTo(w - 190, 82)
+    ctx.quadraticCurveTo(w - 220, 245, w - 180, 412)
+    ctx.lineTo(w - 66, 412)
+    ctx.quadraticCurveTo(w - 106, 245, w - 76, 82)
+    ctx.closePath()
+    ctx.fill()
+    // Subtle Nile wave strokes
+    ctx.strokeStyle = 'rgba(218, 242, 248, 0.42)'
+    ctx.lineWidth = 2
+    for (let wy = 112; wy < 395; wy += 36) {
+      ctx.beginPath()
+      ctx.moveTo(w - 165, wy)
+      ctx.quadraticCurveTo(w - 135, wy - 6, w - 105, wy)
+      ctx.stroke()
+    }
+    ctx.fillStyle = '#f2fbff'
+    ctx.font = 'bold 20px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('نهر النيل', w - 132, 250)
+
+    // Market canal basin branching west into harbor
+    ctx.fillStyle = '#338aa3'
+    ctx.fillRect(w - 292, 168, 128, 38)
+
+    // Three irrigation canals extending west from Nile
+    ctx.fillStyle = '#3d99b0'
+    for (const cy of [154, 248, 336]) {
+      ctx.fillRect(140, cy, w - 310, 14)
+    }
+    // Sluice feeder connector on west bank
+    ctx.fillRect(184, 260, 14, 78)
+
+    // Main dirt roads connecting zones
+    ctx.strokeStyle = '#c49d62'
+    ctx.lineWidth = 8
+    ctx.beginPath()
+    ctx.moveTo(476, 128)
+    ctx.lineTo(476, 388)
+    ctx.moveTo(192, 126)
+    ctx.lineTo(476, 126)
+    ctx.moveTo(476, 304)
+    ctx.lineTo(725, 304)
+    ctx.stroke()
+
+    // Helper for labeled map boxes
+    const drawSite = (x: number, y: number, bw: number, bh: number, fill: string, stroke: string, label: string, subY = 0) => {
+      ctx.fillStyle = fill
+      ctx.fillRect(x, y, bw, bh)
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = 3
+      ctx.strokeRect(x, y, bw, bh)
+      ctx.fillStyle = '#2d1c0d'
+      ctx.font = 'bold 17px "Cairo", "Tajawal", sans-serif'
+      ctx.fillText(label, x + bw * 0.5, y + bh * 0.5 + subY)
+    }
+
+    // Cultivated sowing & harvest plots with wheat marks
+    drawSite(246, 184, 152, 54, '#6b9c46', '#3d5e24', 'حقول البذر')
+    drawSite(516, 184, 158, 54, '#dfb14d', '#8c6618', 'حقول الحصاد')
+    drawSite(216, 356, 156, 44, '#5e8e3f', '#3d5e24', 'أراضٍ زراعية')
+
+    // Sluice gate symbol (west canal junction)
+    ctx.fillStyle = '#2e6b7f'
+    ctx.beginPath()
+    ctx.arc(191, 286, 16, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#f2cc6b'
     ctx.lineWidth = 3
-    ctx.strokeRect(22, 22, 42, 74)
-    ctx.fillStyle = '#5c3c1e'
-    for (let i = 0; i < 4; i += 1) ctx.fillRect(30, 32 + i * 15, 26, 6)
+    ctx.stroke()
+    ctx.fillStyle = '#2d1c0d'
+    ctx.font = 'bold 16px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('بوابة الري', 102, 288)
+
+    // State Administration (NW)
+    drawSite(58, 96, 148, 52, '#d8be8e', '#5a3a1e', 'مبنى الإدارة')
+    // Market & Scale (North-center)
+    drawSite(400, 96, 164, 52, '#bf5a3b', '#6d2a16', 'السوق والميزان')
+    ctx.fillStyle = '#fff5e4'
+    ctx.font = 'bold 16px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('السوق والميزان', 482, 122)
+    // Canal Harbor Dock
+    ctx.fillStyle = '#2d1c0d'
+    ctx.font = 'bold 15px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('مرسى السوق', w - 230, 155)
+
+    // Granary & Scribe (SE)
+    drawSite(566, 274, 154, 54, '#9e623d', '#4d2b16', '')
+    ctx.fillStyle = '#fff4de'
+    ctx.font = 'bold 17px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('المخزن والكاتب', 643, 301)
+
+    // Fishing Pier (East riverbank)
+    drawSite(728, 284, 96, 44, '#8b5e36', '#422810', '')
+    ctx.fillStyle = '#fff4de'
+    ctx.font = 'bold 16px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('المرفأ', 776, 306)
+
+    // Return Gateway (South-center)
+    drawSite(402, 358, 152, 42, '#eab44f', '#6b4710', 'بوابة العودة')
+
+    // Canal label
+    ctx.fillStyle = '#154454'
+    ctx.font = 'bold 15px "Cairo", "Tajawal", sans-serif'
+    ctx.fillText('قنوات الري', 385, 146)
+
+    // Bottom Legend Strip (y: 422 .. 482)
+    ctx.fillStyle = 'rgba(246, 232, 198, 0.92)'
+    ctx.fillRect(36, 422, w - 72, 58)
+    ctx.strokeStyle = '#7a5429'
+    ctx.lineWidth = 2
+    ctx.strokeRect(36, 422, w - 72, 58)
+
+    const legendItems: Array<[number, string, string, string]> = [
+      [w - 115, '#25738c', 'rect', 'نهر / قناة'],
+      [w - 290, '#6b9c46', 'rect', 'حقول البذر'],
+      [w - 470, '#dfb14d', 'rect', 'حقول الحصاد'],
+      [w - 650, '#9e623d', 'rect', 'مبانٍ ومخزن'],
+      [w - 835, '#2ea88d', 'ring', 'هدفك التالي'],
+    ]
+    for (const [lx, color, shape, text] of legendItems) {
+      if (shape === 'rect') {
+        ctx.fillStyle = color
+        ctx.fillRect(lx + 38, 441, 20, 20)
+        ctx.strokeStyle = '#3b2410'
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(lx + 38, 441, 20, 20)
+      } else {
+        ctx.strokeStyle = color
+        ctx.lineWidth = 4
+        ctx.beginPath()
+        ctx.arc(lx + 48, 451, 9, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      ctx.fillStyle = '#36210f'
+      ctx.textAlign = 'right'
+      ctx.font = 'bold 16px "Cairo", "Tajawal", sans-serif'
+      ctx.fillText(text, lx + 28, 452)
+    }
   }, 1, 1, maxAnisotropy))
+  adminMapTex.wrapS = THREE.ClampToEdgeWrapping
+  adminMapTex.wrapT = THREE.ClampToEdgeWrapping
 
   const makeScrollTex = (accent: string, warm: string) =>
     trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
@@ -490,6 +639,8 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     missingScroll: trackMat(new THREE.MeshStandardMaterial({ map: missingScrollTex, emissive: '#8e5b1e', emissiveIntensity: 0.36, roughness: 0.6 })),
     chamberStone: trackMat(new THREE.MeshStandardMaterial({ map: stoneDarkTex, color: '#7f6953', roughness: 0.9, metalness: 0.04 })),
     flameGlow: trackMat(new THREE.MeshStandardMaterial({ color: '#ffcf6b', emissive: '#ff8a1f', emissiveIntensity: 1.5, roughness: 0.3 })),
+    stewardRobe: trackMat(new THREE.MeshStandardMaterial({ color: '#1f5e6e', roughness: 0.78, metalness: 0.05 })),
+    stewardTrim: trackMat(new THREE.MeshStandardMaterial({ color: '#9e3e28', roughness: 0.76, metalness: 0.04 })),
   }
 
   return {
@@ -676,6 +827,17 @@ export type ScribeAnimRig = {
   rightArmPivot: THREE.Group
   attentiveBlend: number
   handoverBlend: number
+  examineBlend: number
+}
+
+export type StewardAnimRig = {
+  root: THREE.Group
+  torsoPivot: THREE.Group
+  headPivot: THREE.Group
+  leftArmPivot: THREE.Group
+  rightArmPivot: THREE.Group
+  attentiveBlend: number
+  speakBlend: number
 }
 
 export type DonkeyAnimRig = {
@@ -728,21 +890,24 @@ export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
     g.add(box(0.11, 0.04, 0.24, sx, 0.06, 0.04, mats.wood))
     g.add(cyl(0.055, 0.05, 0.46, 8, sx, 0.31, 0, mats.skinWarm))
   }
-  // White pleated Egyptian shendyt kilt + golden girdle sash
+  // Pleated white Egyptian shendyt kilt with rich lapis-blue apron trim & golden girdle sash for strong visual contrast
   g.add(cyl(0.18, 0.23, 0.52, 12, 0, 0.76, 0, mats.linenKilt))
   g.add(cyl(0.19, 0.19, 0.08, 12, 0, 1.02, 0, mats.gold))
-  g.add(box(0.11, 0.46, 0.04, 0, 0.77, 0.21, mats.linenKilt))
+  g.add(box(0.14, 0.48, 0.042, 0, 0.77, 0.205, mats.lapis))
+  g.add(box(0.08, 0.44, 0.046, 0, 0.77, 0.212, mats.linenKilt))
 
   // Articulated waist/torso pivot at y = 1.02
   const torsoPivot = new THREE.Group()
   torsoPivot.position.set(0, 1.02, 0)
-  // Muscular warm-ochre torso & broad collar necklace (usekh)
-  torsoPivot.add(cyl(0.21, 0.17, 0.52, 12, 0, 0.28, 0, mats.skinWarm))
-  torsoPivot.add(cyl(0.22, 0.24, 0.09, 14, 0, 0.48, 0, mats.lapis))
-  torsoPivot.add(cyl(0.20, 0.21, 0.04, 14, 0, 0.52, 0, mats.gold))
-  const sash = box(0.09, 0.58, 0.24, -0.06, 0.30, 0.01, mats.linenKilt)
+  // Muscular warm-ochre torso, deep lapis royal scribe mantle strip & broad usekh collar necklace
+  torsoPivot.add(cyl(0.215, 0.175, 0.52, 12, 0, 0.28, 0, mats.skinWarm))
+  torsoPivot.add(cyl(0.225, 0.245, 0.11, 14, 0, 0.47, 0, mats.lapis))
+  torsoPivot.add(cyl(0.205, 0.215, 0.045, 14, 0, 0.525, 0, mats.gold))
+  const sash = box(0.115, 0.60, 0.255, -0.05, 0.29, 0.008, mats.lapis)
   sash.rotation.z = -0.36
-  torsoPivot.add(sash)
+  const sashTrim = box(0.036, 0.60, 0.262, -0.05, 0.29, 0.008, mats.gold)
+  sashTrim.rotation.z = -0.36
+  torsoPivot.add(sash, sashTrim)
   torsoPivot.add(cyl(0.065, 0.075, 0.12, 10, 0, 0.59, 0, mats.skinWarm))
 
   // Articulated head pivot
@@ -805,6 +970,7 @@ export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
     rightArmPivot,
     attentiveBlend: 0,
     handoverBlend: 0,
+    examineBlend: 0,
   }
   g.userData.rig = rig
   return g
@@ -817,39 +983,208 @@ export function stepScribeRig(
   playerDistance: number,
   isHandoverOrConfirmed: boolean,
   lookAngleDelta: number,
+  isExamining = false,
 ): void {
   if (!rig) return
   const alpha = 1 - Math.exp(-5.5 * Math.min(dt, 0.1))
-  const targetAttentive = playerDistance < 4.6 ? 1 : 0
+  const targetAttentive = playerDistance < 5.4 ? 1 : 0
   const targetHandover = isHandoverOrConfirmed ? 1 : 0
+  const targetExamine = isExamining ? 1 : 0
   rig.attentiveBlend += (targetAttentive - rig.attentiveBlend) * alpha
   rig.handoverBlend += (targetHandover - rig.handoverBlend) * alpha
+  rig.examineBlend += (targetExamine - rig.examineBlend) * alpha
 
   const att = rig.attentiveBlend
   const hand = rig.handoverBlend
-  const writeActive = Math.max(0, 1 - Math.max(att, hand))
+  const exam = rig.examineBlend
+  const writeActive = Math.max(0, 1 - Math.max(att, hand, exam))
 
-  // Subtle steady breathing
+  // Subtle steady breathing; bows slightly closer when examining the register seals
   rig.torsoPivot.position.y = 1.02 + Math.sin(elapsed * 2.1) * 0.007
-  rig.torsoPivot.rotation.x = -0.05 * writeActive + 0.06 * hand
+  rig.torsoPivot.rotation.x = -0.05 * writeActive + 0.06 * hand + 0.12 * exam
   rig.torsoPivot.rotation.y = Math.sin(elapsed * 0.7) * 0.03 * writeActive
 
-  // Head gazes down at scroll when writing, turns toward player when close
+  // Head gazes down at scroll when writing or inspecting seals, turns toward player when greeting
   const clampedLook = THREE.MathUtils.clamp(lookAngleDelta, -0.82, 0.82)
   const idleLookYaw = Math.sin(elapsed * 0.55) * 0.18 * Math.max(0, Math.sin(elapsed * 0.25))
-  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleLookYaw, clampedLook, att)
-  rig.headPivot.rotation.x = THREE.MathUtils.lerp(0.14 + Math.sin(elapsed * 1.4) * 0.04, -0.04 + Math.sin(elapsed * 2.6) * 0.05 * hand, Math.max(att, hand))
+  rig.headPivot.rotation.y = THREE.MathUtils.lerp(
+    THREE.MathUtils.lerp(idleLookYaw, clampedLook, att),
+    Math.sin(elapsed * 3.1) * 0.14,
+    exam,
+  )
+  rig.headPivot.rotation.x = THREE.MathUtils.lerp(
+    THREE.MathUtils.lerp(0.14 + Math.sin(elapsed * 1.4) * 0.04, -0.04 + Math.sin(elapsed * 2.6) * 0.05 * hand, Math.max(att, hand)),
+    0.26 + Math.sin(elapsed * 4.2) * 0.05,
+    exam,
+  )
 
-  // Left arm holds scroll steady, lowers & extends forward slightly on handover/confirmation
-  rig.leftArmPivot.rotation.x = -0.18 * hand - 0.06 * att + Math.sin(elapsed * 2.1) * 0.015
-  rig.leftArmPivot.rotation.z = 0.06 * hand
+  // Left arm lifts scroll forward clearly during active examination and handover
+  rig.leftArmPivot.rotation.x = -0.18 * hand - 0.06 * att - 0.34 * exam + Math.sin(elapsed * 2.1) * 0.015
+  rig.leftArmPivot.rotation.z = 0.06 * hand + 0.08 * exam
 
-  // Right arm scribbles gently on scroll while idle, lifts cleanly in greeting/confirmation when approached
+  // Right arm scribbles while idle, greets on approach, or carefully traces/checks the register during examination
   const scribbleX = Math.sin(elapsed * 6.2) * 0.055 * writeActive
   const scribbleY = Math.cos(elapsed * 4.7) * 0.065 * writeActive
-  rig.rightArmPivot.rotation.x = scribbleX - 0.34 * att - 0.22 * hand
-  rig.rightArmPivot.rotation.y = scribbleY + 0.18 * att
-  rig.rightArmPivot.rotation.z = -0.12 * att - 0.14 * hand
+  const examGestureX = Math.sin(elapsed * 5.2) * 0.08 * exam
+  const examGestureY = Math.cos(elapsed * 3.4) * 0.09 * exam
+  rig.rightArmPivot.rotation.x = scribbleX + examGestureX - 0.34 * att - 0.22 * hand - 0.42 * exam
+  rig.rightArmPivot.rotation.y = scribbleY + examGestureY + 0.18 * att
+  rig.rightArmPivot.rotation.z = -0.12 * att - 0.14 * hand - 0.24 * exam
+}
+
+export function buildStylizedSteward(res: EconomyVisualResources): THREE.Group {
+  const { mats } = res
+  const g = new THREE.Group()
+  g.name = 'agriculture steward NPC'
+
+  // Woven reed mat anchored flush at NPC origin
+  g.add(cyl(0.60, 0.62, 0.04, 14, 0, 0.02, 0, mats.thatch))
+  // Sandals & ankles
+  for (const sx of [-0.11, 0.11]) {
+    g.add(box(0.11, 0.04, 0.24, sx, 0.06, 0.04, mats.woodDark))
+    g.add(cyl(0.052, 0.048, 0.46, 8, sx, 0.31, 0, mats.skinWarm))
+  }
+  // Full-length pleated Ancient Egyptian administrator linen robe with deep teal-lapis lower band
+  g.add(cyl(0.19, 0.26, 0.56, 12, 0, 0.74, 0, mats.linenKilt))
+  g.add(cyl(0.245, 0.265, 0.12, 12, 0, 0.50, 0, mats.stewardRobe))
+  g.add(cyl(0.20, 0.20, 0.08, 12, 0, 1.02, 0, mats.stewardTrim))
+  g.add(box(0.09, 0.09, 0.05, 0, 1.02, 0.20, mats.gold))
+  g.add(box(0.12, 0.52, 0.045, 0, 0.74, 0.22, mats.stewardRobe))
+
+  // Articulated waist/torso pivot
+  const torsoPivot = new THREE.Group()
+  torsoPivot.position.set(0, 1.02, 0)
+  // Upper tunic in deep Nile teal with broad gold-and-crimson usekh collar
+  torsoPivot.add(cyl(0.22, 0.185, 0.54, 12, 0, 0.28, 0, mats.stewardRobe))
+  torsoPivot.add(cyl(0.23, 0.25, 0.10, 14, 0, 0.48, 0, mats.stewardTrim))
+  torsoPivot.add(cyl(0.21, 0.22, 0.045, 14, 0, 0.535, 0, mats.gold))
+  const sash = box(0.10, 0.58, 0.25, 0.05, 0.29, 0.01, mats.linenKilt)
+  sash.rotation.z = 0.36
+  torsoPivot.add(sash)
+  torsoPivot.add(cyl(0.064, 0.074, 0.12, 10, 0, 0.60, 0, mats.skinWarm))
+
+  // Articulated head pivot with Egyptian bob wig & gold headband
+  const headPivot = new THREE.Group()
+  headPivot.position.set(0, 0.66, 0)
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.142, 12, 10), mats.skinWarm)
+  head.position.set(0, 0.10, 0.01)
+  head.scale.set(0.92, 1.08, 0.98)
+  headPivot.add(head)
+  const wigCrown = new THREE.Mesh(new THREE.SphereGeometry(0.158, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.60), mats.hairDark)
+  wigCrown.position.set(0, 0.12, -0.01)
+  headPivot.add(wigCrown)
+  for (const sx of [-0.115, 0.115]) {
+    headPivot.add(box(0.078, 0.23, 0.16, sx, 0.06, -0.02, mats.hairDark))
+  }
+  headPivot.add(box(0.18, 0.21, 0.12, 0, 0.07, -0.11, mats.hairDark))
+  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.015, 6, 16), mats.gold)
+  circlet.rotation.x = Math.PI / 2
+  circlet.position.set(0, 0.17, -0.01)
+  headPivot.add(circlet)
+  torsoPivot.add(headPivot)
+
+  // Left arm holding rolled cadastral map scroll
+  const leftArmPivot = new THREE.Group()
+  leftArmPivot.position.set(-0.25, 0.46, 0.02)
+  const lUpper = cyl(0.054, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.stewardRobe)
+  lUpper.rotation.z = 0.22
+  lUpper.rotation.x = -0.32
+  const lFore = cyl(0.044, 0.04, 0.26, 8, 0.02, -0.24, 0.18, mats.skinWarm)
+  lFore.rotation.x = Math.PI * 0.42
+  const mapRoll = cyl(0.036, 0.036, 0.36, 10, 0.08, -0.23, 0.28, mats.adminMap)
+  mapRoll.rotation.z = Math.PI * 0.36
+  const rollBand = cyl(0.04, 0.04, 0.05, 10, 0.08, -0.23, 0.28, mats.stewardTrim)
+  rollBand.rotation.z = Math.PI * 0.36
+  leftArmPivot.add(lUpper, lFore, mapRoll, rollBand)
+  torsoPivot.add(leftArmPivot)
+
+  // Right arm holding bronze-tipped administrator's measuring staff & gesturing to the map
+  const rightArmPivot = new THREE.Group()
+  rightArmPivot.position.set(0.25, 0.46, 0.02)
+  const rUpper = cyl(0.054, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.stewardRobe)
+  rUpper.rotation.z = -0.22
+  rUpper.rotation.x = -0.25
+  const rFore = cyl(0.044, 0.04, 0.26, 8, -0.04, -0.24, 0.19, mats.skinWarm)
+  rFore.rotation.x = Math.PI * 0.38
+  const staff = cyl(0.018, 0.022, 1.38, 7, -0.05, -0.34, 0.28, mats.woodDark)
+  const staffCap = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), mats.gold)
+  staffCap.position.set(-0.05, 0.37, 0.28)
+  rightArmPivot.add(rUpper, rFore, staff, staffCap)
+  torsoPivot.add(rightArmPivot)
+
+  g.add(torsoPivot)
+  const rig: StewardAnimRig = {
+    root: g,
+    torsoPivot,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    attentiveBlend: 0,
+    speakBlend: 0,
+  }
+  g.userData.rig = rig
+  return g
+}
+
+export function stepStewardRig(
+  rig: StewardAnimRig | undefined,
+  elapsed: number,
+  dt: number,
+  playerDistance: number,
+  isSpeaking: boolean,
+  lookAngleDelta: number,
+): void {
+  if (!rig) return
+  const alpha = 1 - Math.exp(-5.5 * Math.min(dt, 0.1))
+  const targetAtt = playerDistance < 5.6 ? 1 : 0
+  const targetSpeak = isSpeaking ? 1 : 0
+  rig.attentiveBlend += (targetAtt - rig.attentiveBlend) * alpha
+  rig.speakBlend += (targetSpeak - rig.speakBlend) * alpha
+
+  const att = rig.attentiveBlend
+  const spk = rig.speakBlend
+  const sway = Math.sin(elapsed * 1.45)
+
+  // Calm breathing + expressive posture while speaking
+  rig.torsoPivot.position.y = 1.02 + Math.sin(elapsed * 2.0 + 0.9) * 0.008
+  rig.torsoPivot.rotation.y = sway * 0.03 * (1 - spk) + Math.sin(elapsed * 2.2) * 0.08 * spk
+  rig.torsoPivot.rotation.x = 0.04 * spk
+
+  // Head tracks player smoothly when nearby, nods slightly during map explanation
+  const clampedLook = THREE.MathUtils.clamp(lookAngleDelta, -0.82, 0.82)
+  const idleYaw = Math.sin(elapsed * 0.45) * 0.16
+  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleYaw, clampedLook, Math.max(att, spk))
+  rig.headPivot.rotation.x = Math.sin(elapsed * 3.1) * 0.07 * spk + Math.sin(elapsed * 1.2) * 0.025
+
+  // Left arm lifts the rolled map slightly forward when explaining
+  rig.leftArmPivot.rotation.x = -0.22 * spk - 0.08 * att + Math.sin(elapsed * 2.1) * 0.02
+  rig.leftArmPivot.rotation.z = 0.08 * spk
+
+  // Right arm raises staff/hand in clear speaking gesture toward player and wall map
+  rig.rightArmPivot.rotation.x = -0.35 * spk - 0.14 * att + Math.sin(elapsed * 3.8) * 0.12 * spk
+  rig.rightArmPivot.rotation.z = -0.22 * spk - 0.08 * att
+  rig.rightArmPivot.rotation.y = Math.cos(elapsed * 2.4) * 0.16 * spk
+}
+
+export function buildNpcQuestBeacon(res: EconomyVisualResources, colorHex = '#42c3a2', emissiveHex = '#105d4e'): THREE.Group {
+  const beacon = new THREE.Group()
+  beacon.name = 'npc-quest-beacon'
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: emissiveHex,
+    emissiveIntensity: 0.95,
+    roughness: 0.25,
+    metalness: 0.4,
+  })
+  const gemGeo = new THREE.OctahedronGeometry(0.14, 0)
+  const ringGeo = new THREE.TorusGeometry(0.22, 0.026, 8, 20)
+  res.materials.push(mat)
+  res.geometries.push(gemGeo, ringGeo)
+  const gem = new THREE.Mesh(gemGeo, mat)
+  const ring = new THREE.Mesh(ringGeo, res.mats.gold)
+  ring.rotation.x = Math.PI / 2
+  beacon.add(gem, ring)
+  return beacon
 }
 
 export function buildStylizedDonkey(res: EconomyVisualResources, furMat: THREE.Material): THREE.Group {

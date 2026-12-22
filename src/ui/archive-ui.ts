@@ -163,6 +163,7 @@ export class ArchiveUi {
   private lastCollectedKey = ''
   private activeWorld: 'archive' | 'land' | 'economy' | 'kingdom' = 'archive'
   private economyBriefingAccept?: () => void
+  private economyStewardAccept?: () => void
   private bannerTimer = 0
 
   constructor(private readonly actions: ArchiveUiActions) {
@@ -652,6 +653,48 @@ export class ArchiveUi {
     this.inspectionPanel.scrollTop = 0
   }
 
+  showEconomyStewardMapModal(accept: () => void): void {
+    this.economyStewardAccept = accept
+    if (this.settingsOpen) this.closeSettings()
+    this.inspectionOpen = true
+    this.setInert(this.inspection, false)
+    this.inspection.classList.remove('is-judgment')
+    this.inspection.classList.add('is-open')
+    this.inspection.setAttribute('aria-hidden', 'false')
+    this.inspectionPanel.dataset.mode = 'briefing'
+    this.inspectionModeBadge.textContent = 'شرح خريطة الزراعة'
+    this.inspectionSavedPill.textContent = 'المشرف الزراعي · مبنى الإدارة'
+    this.inspection.querySelector('.inspection-kicker')!.textContent = 'ساحة مبنى الإدارة — خريطة تنظيم الزراعة والري'
+    this.inspection.querySelector('.inspection-title')!.textContent = 'كيف تقرأ خريطة الاقتصاد؟'
+    this.inspectionBody.innerHTML = `
+      <p class="inspection-description">أهلًا بك أيها المحقق. تعرض هذه الخريطة الجدارية كيف تنظّم الدولة الري والزراعة والتخزين والنقل والتبادل عبر الوادي.</p>
+      <section class="edu-section">
+        <h3>المواقع الرئيسية على الخريطة</h3>
+        <dl class="edu-terms">
+          <div class="edu-term-item"><dt>نهر النيل ومرسى السوق</dt><dd>الممر المائي شرقًا حيث تنطلق القوارب من المرفأ وتدخل قناة السوق شمالًا لإفراغ الحبوب والسمك.</dd></div>
+          <div class="edu-term-item"><dt>قنوات الري وبوابة الري</dt><dd>توزّع القنوات الثلاث ماء النيل من البوابة نحو حقول البذر والحصاد في غرب الوادي ووسطه.</dd></div>
+          <div class="edu-term-item"><dt>السوق والميزان ومبنى الإدارة</dt><dd>في السوق تُوزن الحبوب ويُبادل السمك، وهنا في مبنى الإدارة تُراجع سجلات الدولة وتُقارن بسجل التجارة القديم.</dd></div>
+          <div class="edu-term-item"><dt>المخزن والكاتب وبوابة العودة</dt><dd>يقع مخزن الحبوب جنوب شرق القرية حيث ينتظرك الكاتب أمام مدخل المخزن، وتعود من البوابة الجنوبية إلى الأرشيف بعد إتمام المهام.</dd></div>
+        </dl>
+      </section>
+      <section class="edu-section">
+        <h3>دليل الرموز والألوان</h3>
+        <dl class="edu-terms">
+          <div class="edu-term-item"><dt>الأزرق (نهر / قناة)</dt><dd>يشير إلى نهر النيل وقنوات الري الثلاث ومرسى السوق.</dd></div>
+          <div class="edu-term-item"><dt>الأخضر والذهبي (حقول البذر والحصاد)</dt><dd>الأخضر لحقول الزراعة والبذر، والذهبي لحقول القمح الناضج الجاهزة للحصاد.</dd></div>
+          <div class="edu-term-item"><dt>الحجري والبنّي (مبانٍ ومخزن)</dt><dd>يمثّل مبنى الإدارة والسوق ومخزن الحبوب وبيوت القرية والمرفأ.</dd></div>
+          <div class="edu-term-item"><dt>النقطة المضيئة (◎ الهدف التالي)</dt><dd>تتحرك تلقائيًا على الخريطة المصغّرة لإرشادك إلى النشاط أو الشخصية التالية فور إتمام كل خطوة.</dd></div>
+        </dl>
+      </section>
+      <section class="edu-section edu-significance">
+        <h3>خطوتك التالية</h3>
+        <p>تابع الآن إلى منضدتَي القراءة أسفل الرواق لمقارنة سجل السوق القديم بسجل الدولة واكتشاف فرق الكمية.</p>
+      </section>
+      <button type="button" class="quiet-button" data-action="accept-economy-steward-map">فهمت الخريطة · متابعة التحقيق</button>`
+    this.backToNotebookBtn.hidden = true
+    this.inspectionPanel.scrollTop = 0
+  }
+
   showKingdomDialogue(
     missionId: KingdomMissionId,
     speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker',
@@ -1043,6 +1086,7 @@ export class ArchiveUi {
 
   closeInspection(): void {
     this.inspectionOpen = false
+    this.economyStewardAccept = undefined
     this.inspection.classList.remove('is-open', 'is-judgment')
     this.inspection.setAttribute('aria-hidden', 'true')
     this.setInert(this.inspection, true)
@@ -1219,6 +1263,7 @@ export class ArchiveUi {
     if (!target) return
     const action = target.dataset.action
     if (action === 'accept-economy-briefing') { this.economyBriefingAccept?.(); this.economyBriefingAccept = undefined; return }
+    if (action === 'accept-economy-steward-map') { const cb = this.economyStewardAccept; this.economyStewardAccept = undefined; cb?.(); return }
     if (action === 'enter') this.actions.enter()
     if (action === 'camera') this.actions.toggleCamera()
     if (action === 'notebook') this.actions.toggleNotebook()

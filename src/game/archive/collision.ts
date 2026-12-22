@@ -69,6 +69,40 @@ export function resolveCircleBoxCollisions(
   }
 }
 
+function intersectRayBoxSlab(
+  originX: number,
+  originZ: number,
+  dirX: number,
+  dirZ: number,
+  halfX: number,
+  halfZ: number,
+  maxT: number,
+): { hit: boolean; tMin: number } {
+  let tMin = 0
+  let tMax = maxT
+  const axes: Array<[number, number, number]> = [
+    [originX, dirX, halfX],
+    [originZ, dirZ, halfZ],
+  ]
+  for (const [o, d, h] of axes) {
+    if (Math.abs(d) < 1e-8) {
+      if (o < -h || o > h) return { hit: false, tMin: 0 }
+    } else {
+      let s0 = (-h - o) / d
+      let s1 = (h - o) / d
+      if (s0 > s1) {
+        const tmp = s0
+        s0 = s1
+        s1 = tmp
+      }
+      tMin = Math.max(tMin, s0)
+      tMax = Math.min(tMax, s1)
+      if (tMin > tMax) return { hit: false, tMin: 0 }
+    }
+  }
+  return { hit: true, tMin }
+}
+
 export function computeCameraArmFraction(
   originX: number,
   originZ: number,
@@ -86,6 +120,7 @@ export function computeCameraArmFraction(
     maxZ: Math.abs(originX) < 5.4 ? 14.55 : 13.75,
   }
   let t = 1
+  let colliderClamped = false
   if (originX + armX < bounds.minX && armX < -1e-4) t = Math.min(t, (bounds.minX - originX) / armX)
   if (originX + armX > bounds.maxX && armX > 1e-4) t = Math.min(t, (bounds.maxX - originX) / armX)
   if (originZ + armZ < bounds.minZ && armZ < -1e-4) t = Math.min(t, (bounds.minZ - originZ) / armZ)
@@ -106,39 +141,23 @@ export function computeCameraArmFraction(
     const hx = box.hx + margin
     const hz = box.hz + margin
 
-    let tMin = 0
-    let tMax = t
-    const axes: Array<[number, number, number]> = [
-      [lx0, dax, hx],
-      [lz0, daz, hz],
-    ]
-    let hit = true
-    for (const [o, d, h] of axes) {
-      if (Math.abs(d) < 1e-8) {
-        if (o < -h || o > h) {
-          hit = false
-          break
-        }
-      } else {
-        let s0 = (-h - o) / d
-        let s1 = (h - o) / d
-        if (s0 > s1) {
-          const tmp = s0
-          s0 = s1
-          s1 = tmp
-        }
-        tMin = Math.max(tMin, s0)
-        tMax = Math.min(tMax, s1)
-        if (tMin > tMax) {
-          hit = false
-          break
-        }
+    const expanded = intersectRayBoxSlab(lx0, lz0, dax, daz, hx, hz, t)
+    if (!expanded.hit) continue
+
+    if (expanded.tMin > 0.02 && expanded.tMin < t) {
+      t = Math.max(0.04, expanded.tMin - 0.02)
+      colliderClamped = true
+    } else if (expanded.tMin <= 0.02) {
+      // Player is inside the expanded camera margin: test the solid unexpanded face so
+      // turning toward a wall clamps the camera in front of it instead of passing inside,
+      // while backing away into open space leaves t untouched.
+      const solid = intersectRayBoxSlab(lx0, lz0, dax, daz, box.hx, box.hz, t)
+      if (solid.hit && solid.tMin > 0 && solid.tMin < t) {
+        t = Math.max(0.04, solid.tMin - 0.02)
+        colliderClamped = true
       }
-    }
-    if (hit && tMin > 0.02 && tMin < t) {
-      t = Math.max(0.22, tMin - 0.02)
     }
   }
 
-  return THREE.MathUtils.clamp(t, 0.22, 1)
+  return THREE.MathUtils.clamp(t, colliderClamped ? 0.04 : 0.22, 1)
 }

@@ -300,7 +300,10 @@ export class ExplorerController {
         THREE.MathUtils.clamp(anchor.y + baseHeight + pitchLift + (1 - t) * 0.25, Math.max(bounds.minY ?? 0.55, outdoorMinY), bounds.maxY ?? 11.0) + this.cameraShake.y,
         anchor.z + armZ * t + this.cameraShake.z,
       )
-      this.camera.position.lerp(this.tempCamera, 1 - Math.pow(0.001, dt))
+      const currentDist = Math.hypot(this.camera.position.x - anchor.x, this.camera.position.z - anchor.z)
+      const desiredDist = Math.hypot(armX * t, armZ * t)
+      const pullIn = t < 0.98 || desiredDist < currentDist - 0.12
+      this.camera.position.lerp(this.tempCamera, pullIn ? 1 - Math.pow(1e-6, dt) : 1 - Math.pow(0.001, dt))
     }
     this.camera.lookAt(this.tempTarget)
     if (this.cameraRoll) this.camera.rotateZ(this.cameraRoll)

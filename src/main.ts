@@ -587,6 +587,15 @@ async function boot(): Promise<void> {
       openJudgmentChallenge()
     } else if (interaction.type === 'economy-briefing') {
       ui?.showEconomyBriefing(() => { closeOverlay(); void worlds?.request({ type: 'economy-activity', activityId: 'scribe-briefing' }) })
+    } else if (interaction.type === 'economy-steward-map') {
+      input.unlockPointer()
+      worlds?.setInputLocked(true)
+      audio?.play('ui')
+      ui?.showEconomyStewardMapModal(() => {
+        closeOverlay()
+        ui?.showRestorationBanner('شرح المشرف الزراعي خريطة الزراعة والري — قارن الآن سجل السوق بسجل الدولة.')
+        void worlds?.request({ type: 'economy-activity', activityId: 'state-role' })
+      })
     } else if (interaction.type === 'kingdom-dialogue') {
       if (interaction.stage === 'progress') {
         audio?.play('pickup')

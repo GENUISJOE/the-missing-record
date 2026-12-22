@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { ArchiveScene } from '../src/game/archive'
-import { resolveCircleBoxCollisions } from '../src/game/archive/collision'
+import { computeCameraArmFraction, resolveCircleBoxCollisions } from '../src/game/archive/collision'
 import { PLAYER_COLLISION_RADIUS } from '../src/game/archive/types'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
@@ -17,7 +17,11 @@ import {
   BOAT_WATERWAY_NILE,
   ECONOMY_CAMERA_BOUNDS,
   ECONOMY_EVIDENCE,
+  ECONOMY_SCRIBE_PAVILION_POS,
+  ECONOMY_SCRIBE_POS,
+  ECONOMY_STEWARD_POS,
   EconomyWorld,
+  projectEconomyPoint,
 } from '../src/game/worlds/economy'
 import { loadEconomyProgress, saveEconomyProgress } from '../src/game/worlds/economy-progress'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
@@ -507,10 +511,15 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
           closePath: () => {},
           fill: () => {},
           strokeRect: () => {},
+          stroke: () => {},
           arc: () => {},
+          fillText: () => {},
           set fillStyle(_v: unknown) {},
           set strokeStyle(_v: unknown) {},
           set lineWidth(_v: unknown) {},
+          set font(_v: unknown) {},
+          set textAlign(_v: unknown) {},
+          set textBaseline(_v: unknown) {},
         }),
       }),
     }
@@ -659,15 +668,20 @@ describe('Economy Phase 3 investigation activities', () => {
     expect(world.completeActivity('market-trade')).toBe(false)
   })
 
-  it('requires administration explanation and map examination before completion', () => {
+  it('uses the Agriculture Steward NPC to explain the unrotated map before completing state-role', () => {
     const { world, controller, pressed } = createWorld({ initialActivities: [...phase2, 'market-trade'] })
-    interactAt(controller, pressed, -20, -16)
-    expect(world.consumeInteraction()).toBeUndefined()
+    const mapGroup = world.scene.getObjectByName('agricultural administration map')!
+    const steward = world.scene.getObjectByName('agriculture steward npc')!
+    expect(steward).toBeDefined()
+    expect(mapGroup.rotation.y).toBe(0)
+
+    interactAt(controller, pressed, ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.z + 1.4)
+    expect(world.consumeInteraction()).toEqual({ type: 'economy-steward-map' })
     expect(world.getActivityState().stateAdminInspected).toBe(true)
-    interactAt(controller, pressed, -20, -16)
-    expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'state-role' })
-    expect(world.completeActivity('state-role')).toBe(true)
     expect(world.getActivityState().stateMapExamined).toBe(true)
+    expect(mapGroup.rotation.y).toBe(0)
+    expect(world.completeActivity('state-role')).toBe(true)
+    expect(mapGroup.rotation.y).toBe(0)
   })
 
   it('requires both records and explicit discrepancy identification', () => {
@@ -700,10 +714,29 @@ describe('Economy Phase 3 investigation activities', () => {
     interactAt(controller, pressed, 8, 8)
     expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'hidden-chamber' })
     expect(world.completeActivity('hidden-chamber')).toBe(true)
-    controller.player.position.set(12, 0, 8)
-    interactAt(controller, pressed, 12, 8)
+    controller.player.position.set(ECONOMY_SCRIBE_POS.x - 1.0, 0, ECONOMY_SCRIBE_POS.z - 0.6)
+    interactAt(controller, pressed, ECONOMY_SCRIBE_POS.x - 1.0, ECONOMY_SCRIBE_POS.z - 0.6)
+    expect(world.consumeInteraction()).toBeUndefined()
+    expect(world.getScribeHandoverPhase()).toBe('giving')
+    expect(world.getActivityState().scribeConfirmed).toBe(false)
+
+    // Advance through giving -> examining -> returning without prematurely completing
+    for (let i = 0; i < 30; i += 1) world.step(0.05) // t = 1.5s (examining)
+    expect(world.getScribeHandoverPhase()).toBe('examining')
+    expect(world.getActivityState().scribeConfirmed).toBe(false)
+    // Duplicate interactions mid-handover are ignored
+    pressed.add('interact')
+    expect(world.consumeInteraction()).toBeUndefined()
+
+    for (let i = 0; i < 40; i += 1) world.step(0.05) // t = 3.5s (returning)
+    expect(world.getScribeHandoverPhase()).toBe('returning')
+    expect(world.getActivityState().scribeConfirmed).toBe(false)
+
+    for (let i = 0; i < 20; i += 1) world.step(0.05) // t = 4.5s (complete)
+    expect(world.getScribeHandoverPhase()).toBe('complete')
+    expect(world.getActivityState().scribeConfirmed).toBe(true)
+    expect(world.isActivityComplete('scribe-confirm')).toBe(true)
     expect(world.consumeInteraction()).toEqual({ type: 'economy-activity', activityId: 'scribe-confirm' })
-    expect(world.completeActivity('scribe-confirm')).toBe(true)
   })
 
   it('auto-marks chamber entry during step(dt) and allows collecting economy-missing-register anywhere in the chamber even if earlier clues were skipped', () => {
@@ -795,7 +828,7 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(goatRigs.length).toBeGreaterThanOrEqual(2)
 
     // Approach scribe closely to trigger attentive welcome reaction
-    controller.player.position.set(11.5, 0, 8)
+    controller.player.position.set(ECONOMY_SCRIBE_POS.x - 1.0, 0, ECONOMY_SCRIBE_POS.z - 0.6)
     const scribeArmBefore = scribeRigs[0].rightArmPivot.rotation.x
     const goatXBefore = goatRigs[0].group.position.x
     const goatNeckBefore = goatRigs[0].neckPivot.rotation.x
@@ -951,16 +984,17 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     expect(bridgeWalk.x).toBeCloseTo(0, 2)
     expect(bridgeWalk.z).toBeCloseTo(2.0, 2)
 
-    // 4. Scribe station pavilion exists on dry land clear of the granary wall, south canal, and Nile water, while scribe-confirm stays at (12, 0, 8)
+    // 4. Scribe station pavilion exists on dry land clear of the granary wall, south canal, and Nile water, while scribe-confirm stays at ECONOMY_SCRIBE_POS
     const pavilion = world.scene.getObjectByName('scribe station pavilion')!
     expect(pavilion).toBeDefined()
     const pavilionBox = new THREE.Box3().setFromObject(pavilion)
     expect(pavilionBox.max.x).toBeLessThan(18.0) // well west of Nile water (x = 18.8)
     expect(pavilionBox.max.z).toBeLessThan(10.23) // north of south canal north wall
-    expect(pavilion.position.x).toBeCloseTo(13.6, 2)
-    expect(pavilion.position.z).toBeCloseTo(8.05, 2)
-    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.x).toBeCloseTo(12, 2)
-    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.z).toBeCloseTo(8, 2)
+    expect(pavilionBox.min.x).toBeGreaterThan(11.8) // east of granary wall collider
+    expect(pavilion.position.x).toBeCloseTo(ECONOMY_SCRIBE_PAVILION_POS.x, 2)
+    expect(pavilion.position.z).toBeCloseTo(ECONOMY_SCRIBE_PAVILION_POS.z, 2)
+    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.x).toBeCloseTo(ECONOMY_SCRIBE_POS.x, 2)
+    expect(world.scene.getObjectByName('economy station scribe-confirm')?.position.z).toBeCloseTo(ECONOMY_SCRIBE_POS.z, 2)
   })
 
   it('tracks active nextTarget across Economy progression to scribe handover and Return Gate', () => {
@@ -1036,5 +1070,97 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     // Water shader boat position uniform stays synchronized and dust motes shader time advances
     const dustMat = dustMotes!.material as THREE.ShaderMaterial
     expect(dustMat.uniforms.uTime.value).toBeGreaterThan(1.5)
+  })
+
+  it('places Agriculture Steward and Scribe clearly with active beacons, accurate nextTarget, and speaking/examining animations', () => {
+    const stateRoleWorld = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade'],
+    })
+    const steward = stateRoleWorld.world.scene.getObjectByName('agriculture steward npc')!
+    const stewardBeacon = steward.getObjectByName('npc-quest-beacon')!
+    const mapGroup = stateRoleWorld.world.scene.getObjectByName('agricultural administration map')!
+    expect(steward.position.x).toBeCloseTo(ECONOMY_STEWARD_POS.x, 2)
+    expect(steward.position.z).toBeCloseTo(ECONOMY_STEWARD_POS.z, 2)
+    expect(mapGroup.rotation.y).toBe(0)
+
+    const expectedStewardPin = projectEconomyPoint(ECONOMY_STEWARD_POS.x, ECONOMY_STEWARD_POS.z)
+    expect(stateRoleWorld.world.getHudState().map?.nextTarget).toMatchObject({
+      kind: 'npc',
+      label: 'المشرف الزراعي (خريطة الزراعة)',
+      x: expectedStewardPin.x,
+      z: expectedStewardPin.z,
+    })
+
+    stateRoleWorld.controller.player.position.set(ECONOMY_STEWARD_POS.x, 0, ECONOMY_STEWARD_POS.z + 1.5)
+    stateRoleWorld.world.setStewardSpeaking(true)
+    const stewardRig = steward.userData.rig as { rightArmPivot: THREE.Group; speakBlend: number }
+    const armBefore = stewardRig.rightArmPivot.rotation.x
+    for (let i = 0; i < 10; i += 1) stateRoleWorld.world.step(0.05)
+    expect(stewardBeacon.visible).toBe(true)
+    expect(stewardRig.speakBlend).toBeGreaterThan(0.5)
+    expect(stewardRig.rightArmPivot.rotation.x).not.toBeCloseTo(armBefore, 2)
+
+    const handoverWorld = createWorld({
+      initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing', 'boat-transport', 'donkey-transport', 'market-trade', 'state-role', 'record-comparison', 'hidden-chamber'],
+      initialCollected: ['economy-canal-symbol', 'economy-broken-seal', 'economy-market-discrepancy', 'economy-clay-tablet', 'economy-missing-register'],
+      initialState: { chamberOpen: true, chamberEntered: true, missingRecordCollected: true },
+    })
+    const expectedScribePin = projectEconomyPoint(ECONOMY_SCRIBE_POS.x, ECONOMY_SCRIBE_POS.z)
+    expect(handoverWorld.world.getHudState().map?.nextTarget).toMatchObject({
+      kind: 'npc',
+      label: 'سلّم السجل للكاتب',
+      x: expectedScribePin.x,
+      z: expectedScribePin.z,
+    })
+    handoverWorld.world.step(0.05)
+    const scribeBeacon = handoverWorld.world.scene.getObjectsByProperty('name', 'npc-quest-beacon')
+      .find(obj => obj.parent?.position.x === ECONOMY_SCRIBE_POS.x)!
+    expect(scribeBeacon.visible).toBe(true)
+
+    // Verify missingRecordCollected survives save/load and beacon hides once confirmed
+    const store = storage()
+    saveEconomyProgress(store, {
+      collected: ['economy-missing-register'],
+      activities: ['hidden-chamber'],
+      state: { missingRecordCollected: true, scribeConfirmed: false },
+    })
+    expect(loadEconomyProgress(store).state?.missingRecordCollected).toBe(true)
+
+    handoverWorld.world.completeActivity('scribe-confirm') // guard: still false until handover finishes
+    expect(handoverWorld.world.isActivityComplete('scribe-confirm')).toBe(false)
+  })
+
+  it('seals the admin portico pocket and clamps third-person camera arms cleanly in front of walls', () => {
+    const { world, controller } = createWorld()
+    const ctx = world.getCollisionContext()
+
+    // Admin portico gap between column (min z -19.08) and facade (now max z -19.4) blocks wedging behind columns
+    const pocket = new THREE.Vector3(-21.2, 0, -19.35)
+    resolveCircleBoxCollisions(pocket, PLAYER_COLLISION_RADIUS, ctx.colliders, ctx.bounds, 0)
+    expect(pocket.z).toBeGreaterThan(-19.25)
+
+    // Standing inside the expanded camera margin just east of granary wall (x = 11.8) looking away
+    // must clamp the arm in front of x = 11.8 rather than piercing into the granary.
+    const originX = 12.08
+    const originZ = 8.0
+    const armX = -3.8
+    const t = computeCameraArmFraction(originX, originZ, armX, 0, ctx.colliders, 0.22, ECONOMY_CAMERA_BOUNDS, 0)
+    expect(t).toBeLessThan(0.1)
+    expect(originX + armX * t).toBeGreaterThan(11.8)
+
+    // Backing away from the admin facade along the open central doorway leaves the full arm free
+    const awayT = computeCameraArmFraction(-20, -19.12, 0, 3.8, ctx.colliders, 0.22, ECONOMY_CAMERA_BOUNDS, 0)
+    expect(awayT).toBe(1)
+
+    // Looking back into the admin facade from inside its expanded margin clamps in front of z = -19.4
+    const intoFacadeT = computeCameraArmFraction(-20, -19.12, 0, -3.8, ctx.colliders, 0.22, ECONOMY_CAMERA_BOUNDS, 0)
+    expect(intoFacadeT).toBeLessThan(0.1)
+    expect(-19.12 - 3.8 * intoFacadeT).toBeGreaterThan(-19.4)
+
+    // Stepping controller near granary wall in third-person pulls camera quickly outside the wall
+    controller.setCameraMode('third')
+    controller.setPose(new THREE.Vector3(12.25, 0, 8.0), Math.PI / 2)
+    world.step(0.05)
+    expect(controller.camera.position.x).toBeGreaterThan(11.8)
   })
 })

@@ -45,6 +45,7 @@ export type WorldInteraction =
   | { type: 'enter-world'; worldId: 'land' | 'economy' | 'kingdom' }
   | { type: 'economy-activity'; activityId: EconomyActivityId }
   | { type: 'economy-briefing' }
+  | { type: 'economy-steward-map' }
   | { type: 'kingdom-dialogue'; missionId: KingdomMissionId; speaker: 'pharaoh' | 'vizier' | 'craftsman' | 'worker'; stage: 'briefing' | 'progress' | 'complete'; statusText?: string }
   | { type: 'return-to-archive'; immediate?: boolean }
   | { type: 'sealed-gateway'; worldId: 'economy' | 'kingdom' }
