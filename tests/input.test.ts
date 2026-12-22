@@ -110,6 +110,23 @@ describe('input lifecycle', () => {
     emit('gamepaddisconnected', { gamepad: pad(1) }); input.update()
     expect(input.consume('jump')).toBe(false)
   })
+  it('clears held touch controls and pending input when the window loses focus', () => {
+    input.setTouchMove(0.7, -0.4)
+    input.setTouchButton('jump', true)
+    input.addTouchLook(12, -8)
+    input.update()
+    expect(input.held('jump')).toBe(true)
+    expect(input.move).toEqual({ x: 0.7, y: -0.4 })
+
+    emit('blur')
+    input.update()
+
+    expect(input.move).toEqual({ x: 0, y: 0 })
+    expect(input.held('jump')).toBe(false)
+    expect(input.consume('jump')).toBe(false)
+    expect(input.takeLook()).toEqual({ x: 0, y: 0 })
+  })
+
   it('applies sensitivity and inversion without time-scaling touch look', () => {
     input.sensitivity = 2; input.invertY = true
     input.addTouchLook(10, 20); input.update(1 / 30)
