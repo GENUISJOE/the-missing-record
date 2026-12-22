@@ -112,14 +112,24 @@ try {
   await page.waitForTimeout(100)
   if (!(await page.evaluate(() => document.pointerLockElement === document.getElementById('game')))) throw new Error('canvas did not acquire pointer lock')
   await page.evaluate(() => { window.__game.worlds.controllerRef.pitch = 0 })
-  await page.mouse.move(720, 350)
+  // Headless Chromium does not reliably emit relative mouse deltas through Playwright
+  // while pointer-locked. Dispatch MouseEvents through the real window listener instead.
+  await page.evaluate(() => {
+    const event = new MouseEvent('mousemove', { bubbles: true })
+    Object.defineProperty(event, 'movementY', { configurable: true, value: -100 })
+    window.dispatchEvent(event)
+  })
   await page.waitForTimeout(120)
   const realMouseUpPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(realMouseUpPitch > 0)) throw new Error(`real mouse up did not look up: ${realMouseUpPitch}`)
-  await page.mouse.move(720, 450)
+  if (!(realMouseUpPitch > 0)) throw new Error(`pointer-locked mouseup event did not look up: ${realMouseUpPitch}`)
+  await page.evaluate(() => {
+    const event = new MouseEvent('mousemove', { bubbles: true })
+    Object.defineProperty(event, 'movementY', { configurable: true, value: 100 })
+    window.dispatchEvent(event)
+  })
   await page.waitForTimeout(120)
   const realMouseDownPitch = await page.evaluate(() => window.__game.worlds.controllerRef.pitch)
-  if (!(realMouseDownPitch < realMouseUpPitch)) throw new Error(`real mouse down did not look down: ${realMouseDownPitch}`)
+  if (!(realMouseDownPitch < realMouseUpPitch)) throw new Error(`pointer-locked mousedown event did not look down: ${realMouseDownPitch}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
   if (await page.evaluate(() => document.pointerLockElement !== null)) throw new Error('Escape did not release pointer lock')
