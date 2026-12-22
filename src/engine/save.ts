@@ -86,8 +86,16 @@ export function insertScore(board: ScoreEntry[], entry: ScoreEntry): { board: Sc
 
 export class SaveStore {
   data: SaveData
+  private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | undefined
 
-  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | undefined = globalThis.localStorage) {
+  constructor(storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+    // Accessing the localStorage property itself can throw in restricted browser contexts.
+    // Resolve it inside the guard, not in a default parameter evaluated before the constructor.
+    try {
+      this.storage = storage ?? globalThis.localStorage
+    } catch {
+      this.storage = storage
+    }
     let raw: string | null = null
     try {
       raw = this.storage?.getItem(SAVE_KEY) ?? null
