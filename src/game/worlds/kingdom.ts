@@ -17,6 +17,7 @@ import {
   resolveKingdomZone,
 } from './kingdom-layout'
 import {
+  applyTiledBoxUv,
   buildAmphora,
   buildBrickWorkshop,
   buildDatePalm,
@@ -33,6 +34,7 @@ import {
   buildWickerBasket,
   createKingdomSkyDome,
   createKingdomVisualResources,
+  noShadow,
   stepKingdomNpcRig,
   type KingdomNpcRig,
   type KingdomVisualResources,
@@ -933,7 +935,7 @@ export class KingdomWorld implements PlayableWorld {
   private addShadowed(obj: THREE.Object3D, castShadow = true, receiveShadow = true): void {
     obj.traverse(child => {
       if ((child as THREE.Mesh).isMesh) {
-        child.castShadow = castShadow
+        child.castShadow = castShadow && !child.userData.noCastShadow
         child.receiveShadow = receiveShadow
       }
     })
@@ -941,31 +943,56 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private buildSettlement(): void {
-    const { mats } = this.visualRes
+    const { mats, geo } = this.visualRes
     buildDesertHorizon(this.visualRes, this.scene)
 
-    // Flagstone streets & central plazas rendered seamlessly from shared layout metadata
+    // Flagstone streets & central plazas rendered seamlessly from shared layout metadata.
+    // Distinct top elevations (0.003..0.028) prevent overlap z-fighting while bottoms seat cleanly below outerSand (-0.05).
+    const streetTopById: Record<string, number> = {
+      'central-avenue': 0.028,
+      'admin-boulevard': 0.023,
+      'palace-walk': 0.017,
+      'residential-lane': 0.013,
+      'artisan-lane': 0.009,
+    }
+    const roadHeight = 0.1
+    const streetTile = 2.6
     for (const seg of KINGDOM_STREETS) {
       for (let i = 0; i < seg.points.length - 1; i += 1) {
         const [x1, z1] = seg.points[i]
         const [x2, z2] = seg.points[i + 1]
         const len = Math.hypot(x2 - x1, z2 - z1)
-        const road = new THREE.Mesh(new THREE.BoxGeometry(seg.width, 0.06, len + seg.width * 0.45), mats.streetStone)
-        road.position.set((x1 + x2) * 0.5, 0.02, (z1 + z2) * 0.5)
+        const roadLen = len + seg.width * 0.45
+        const roadGeo = applyTiledBoxUv(
+          new THREE.BoxGeometry(seg.width, roadHeight, roadLen),
+          seg.width,
+          roadHeight,
+          roadLen,
+          streetTile,
+          streetTile,
+        )
+        this.visualRes.geometries.push(roadGeo)
+        const road = new THREE.Mesh(roadGeo, mats.streetStone)
+        const topY = (streetTopById[seg.id] ?? 0.015) - i * 0.003
+        road.position.set((x1 + x2) * 0.5, topY - roadHeight * 0.5, (z1 + z2) * 0.5)
         road.rotation.y = Math.atan2(x2 - x1, z2 - z1)
+        road.castShadow = false
         road.receiveShadow = true
         this.scene.add(road)
       }
     }
 
-    // Ceremonial plazas under Pharaoh (18, 13) & Vizier (5, -3)
+    // Ceremonial plazas under Pharaoh (18, 13) & Vizier (5, -3) — top at 0.048 (2.0 cm above highest street, flush under NPC plinths at 0.05)
+    const plazaHeight = 0.1
     for (const [px, pz, w, d] of [
       [18, 11.5, 9.2, 8.2],
       [5, -3.5, 8.6, 7.6],
       [-13, 8.5, 6.2, 5.2],
     ] as const) {
-      const plaza = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), mats.courtyardPaving)
-      plaza.position.set(px, 0.025, pz)
+      const plaza = new THREE.Mesh(geo.box, mats.courtyardPaving)
+      plaza.scale.set(w, plazaHeight, d)
+      plaza.position.set(px, 0.048 - plazaHeight * 0.5, pz)
+      plaza.castShadow = false
       plaza.receiveShadow = true
       this.scene.add(plaza)
     }
@@ -994,13 +1021,17 @@ export class KingdomWorld implements PlayableWorld {
     const pedestal = new THREE.Group()
     pedestal.name = 'Narmer Palette Royal Pedestal'
     pedestal.position.set(16.5, 0, -1.0)
-    const stepBase = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.18, 1.06), mats.limestone)
+    const stepBase = noShadow(new THREE.Mesh(geo.box, mats.limestone))
+    stepBase.scale.set(1.06, 0.18, 1.06)
     stepBase.position.y = 0.09
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.78, 0.68), mats.limestoneTrim)
+    const shaft = new THREE.Mesh(geo.box, mats.limestoneTrim)
+    shaft.scale.set(0.68, 0.78, 0.68)
     shaft.position.y = 0.57
-    const lapisBand = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.11, 0.74), mats.lapis)
+    const lapisBand = noShadow(new THREE.Mesh(geo.box, mats.lapis))
+    lapisBand.scale.set(0.74, 0.11, 0.74)
     lapisBand.position.y = 0.94
-    const goldCap = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.84), mats.gold)
+    const goldCap = noShadow(new THREE.Mesh(geo.box, mats.gold))
+    goldCap.scale.set(0.84, 0.08, 0.84)
     goldCap.position.y = 1.04
     const haloMat = new THREE.MeshStandardMaterial({
       color: '#ffdf88',
@@ -1010,7 +1041,7 @@ export class KingdomWorld implements PlayableWorld {
       metalness: 0.6,
     })
     this.visualRes.materials.push(haloMat)
-    this.palettePedestalGlow = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), haloMat)
+    this.palettePedestalGlow = noShadow(new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), haloMat))
     this.palettePedestalGlow.rotation.x = -Math.PI / 2
     this.palettePedestalGlow.position.y = 1.088
     pedestal.add(stepBase, shaft, lapisBand, goldCap, this.palettePedestalGlow)
@@ -1087,18 +1118,24 @@ export class KingdomWorld implements PlayableWorld {
       [13, 9],
       [-16, 12],
     ]
+    const brazierPedGeo = geo.cyl(0.28, 0.34, 8)
+    const brazierBowlGeo = geo.cyl(0.32, 0.18, 10)
+    const emberSphereGeo = geo.sphere(8, 6)
     for (const [cx, cz] of propClusters) {
       const cluster = new THREE.Group()
       cluster.position.set(cx, 0, cz)
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.9, 8), mats.limestone)
+      const pedestal = new THREE.Mesh(brazierPedGeo.geometry, mats.limestone)
+      pedestal.scale.set(brazierPedGeo.radiusScale, 0.9, brazierPedGeo.radiusScale)
       pedestal.position.y = 0.45
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.18, 0.22, 10), mats.bronze)
+      const bowl = noShadow(new THREE.Mesh(brazierBowlGeo.geometry, mats.bronze))
+      bowl.scale.set(brazierBowlGeo.radiusScale, 0.22, brazierBowlGeo.radiusScale)
       bowl.position.y = 0.96
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), mats.ember)
+      const glow = noShadow(new THREE.Mesh(emberSphereGeo, mats.ember))
+      glow.scale.setScalar(0.16)
       glow.position.y = 1.08
-      const jar = buildAmphora(mats.terracotta, 0.85)
+      const jar = buildAmphora(mats.terracotta, 0.85, this.visualRes)
       jar.position.set(cx < 0 ? -0.55 : 0.55, 0, 0.35)
-      const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.28, 0.26)
+      const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.28, 0.26, this.visualRes)
       basket.position.set(cx < 0 ? -0.45 : 0.45, 0, -0.4)
       cluster.add(pedestal, bowl, glow, jar, basket)
       this.addShadowed(cluster)
@@ -1109,7 +1146,7 @@ export class KingdomWorld implements PlayableWorld {
     const sackCluster = new THREE.Group()
     sackCluster.position.set(8.2, 0, -4.5)
     for (let i = 0; i < 3; i += 1) {
-      const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.4, 0.54, 0.34)
+      const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.4, 0.54, 0.34, this.visualRes)
       sack.position.set((i - 1) * 0.48, 0, (i % 2) * 0.28)
       sackCluster.add(sack)
     }
@@ -1167,32 +1204,42 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private buildReturnGateway(): void {
-    const { mats } = this.visualRes
+    const { mats, geo } = this.visualRes
     const root = new THREE.Group()
     root.name = 'Kingdom Return Pylon Gateway'
     root.position.set(0, 0, -30)
 
     // Monumental Egyptian sandstone/limestone pylons flanking the return portal
+    const pylonGeo = geo.cyl(1.15, 1.5, 4)
+    const gateBrazierGeo = geo.cyl(0.28, 0.34, 8)
+    const emberGeo = geo.sphere(8, 6)
     for (const sx of [-3.2, 3.2]) {
-      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.5, 5.6, 4), mats.limestone)
+      const pylon = new THREE.Mesh(pylonGeo.geometry, mats.limestone)
       pylon.rotation.y = Math.PI / 4
-      pylon.scale.set(1.05, 1, 0.75)
+      pylon.scale.set(1.05 * pylonGeo.radiusScale, 5.6, 0.75 * pylonGeo.radiusScale)
       pylon.position.set(sx, 2.8, 0)
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.42, 1.65), mats.palaceFrieze)
+      const cornice = new THREE.Mesh(geo.box, mats.palaceFrieze)
+      cornice.scale.set(2.35, 0.42, 1.65)
       cornice.position.set(sx, 5.75, 0)
-      const brazier = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.85, 8), mats.bronze)
+      const brazier = new THREE.Mesh(gateBrazierGeo.geometry, mats.bronze)
+      brazier.scale.set(gateBrazierGeo.radiusScale, 0.85, gateBrazierGeo.radiusScale)
       brazier.position.set(sx * 0.85, 0.425, 1.35)
-      const ember = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), mats.ember)
+      const ember = noShadow(new THREE.Mesh(emberGeo, mats.ember))
+      ember.scale.setScalar(0.18)
       ember.position.set(sx * 0.85, 0.92, 1.35)
       root.add(pylon, cornice, brazier, ember)
     }
 
     // Architrave lintel & winged solar disc emblem
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.95, 1.55), mats.limestoneTrim)
+    const lintel = new THREE.Mesh(geo.box, mats.limestoneTrim)
+    lintel.scale.set(8.8, 0.95, 1.55)
     lintel.position.set(0, 5.3, 0)
-    const frieze = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.44, 1.65), mats.palaceFrieze)
+    const frieze = new THREE.Mesh(geo.box, mats.palaceFrieze)
+    frieze.scale.set(9.0, 0.44, 1.65)
     frieze.position.set(0, 5.95, 0)
-    const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.2, 16), mats.gold)
+    const sunDiscGeo = geo.cyl(0.36, 0.36, 16)
+    const sunDisc = noShadow(new THREE.Mesh(sunDiscGeo.geometry, mats.gold))
+    sunDisc.scale.set(sunDiscGeo.radiusScale, 0.2, sunDiscGeo.radiusScale)
     sunDisc.rotation.x = Math.PI / 2
     sunDisc.position.set(0, 5.32, 0.8)
     root.add(lintel, frieze, sunDisc)
@@ -1207,10 +1254,12 @@ export class KingdomWorld implements PlayableWorld {
       opacity: 0.85,
     })
     this.visualRes.materials.push(this.returnGlow)
-    const veil = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.5, 0.14), this.returnGlow)
+    const veil = noShadow(new THREE.Mesh(geo.box, this.returnGlow))
+    veil.scale.set(3.2, 4.5, 0.14)
     veil.position.set(0, 2.25, -0.1)
 
-    this.returnBarrier = new THREE.Mesh(new THREE.BoxGeometry(3.1, 4.4, 0.22), mats.bronze)
+    this.returnBarrier = new THREE.Mesh(geo.box, mats.bronze)
+    this.returnBarrier.scale.set(3.1, 4.4, 0.22)
     this.returnBarrier.position.set(0, 2.2, 0.12)
     root.add(veil, this.returnBarrier)
 

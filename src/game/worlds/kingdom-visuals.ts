@@ -2,10 +2,22 @@ import * as THREE from 'three'
 import type { BoxCollider } from '../archive/types'
 import { KINGDOM_BOUNDS } from './kingdom-layout'
 
+export type KingdomGeoCache = {
+  box: THREE.BoxGeometry
+  cyl: (rt: number, rb: number, seg: number) => { geometry: THREE.CylinderGeometry; radiusScale: number }
+  sphere: (segW?: number, segH?: number) => THREE.SphereGeometry
+  hemi: (segW?: number, segH?: number, thetaLength?: number) => THREE.SphereGeometry
+  amphora: () => THREE.LatheGeometry
+  basket: () => THREE.LatheGeometry
+  palmTrunk: () => THREE.CylinderGeometry
+  palmDates: () => THREE.DodecahedronGeometry
+}
+
 export type KingdomVisualResources = {
   textures: THREE.Texture[]
   materials: THREE.Material[]
   geometries: THREE.BufferGeometry[]
+  geo: KingdomGeoCache
   skyUniforms: {
     uTopColor: { value: THREE.Color }
     uHorizonColor: { value: THREE.Color }
@@ -50,6 +62,129 @@ export type KingdomVisualResources = {
     ember: THREE.MeshStandardMaterial
   }
   dispose: () => void
+}
+
+function deriveSurfaceMaps(
+  sourceTex: THREE.CanvasTexture,
+  options: { roughMin: number; roughMax: number; invertRough?: boolean; size?: number },
+): { bumpMap?: THREE.CanvasTexture; roughnessMap?: THREE.CanvasTexture } {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return {}
+  const srcImage = sourceTex.image as HTMLCanvasElement | undefined
+  if (!srcImage || typeof srcImage.width !== 'number' || typeof srcImage.height !== 'number' || srcImage.width <= 1) {
+    return {}
+  }
+  const size = options.size ?? Math.min(256, srcImage.width)
+  const sampleCanvas = document.createElement('canvas')
+  sampleCanvas.width = size
+  sampleCanvas.height = size
+  const sampleCtx = sampleCanvas.getContext('2d')
+  if (!sampleCtx || typeof sampleCtx.getImageData !== 'function' || typeof sampleCtx.createImageData !== 'function') {
+    return {}
+  }
+  sampleCtx.drawImage(srcImage, 0, 0, size, size)
+  const srcData = sampleCtx.getImageData(0, 0, size, size).data
+  const pixelCount = size * size
+  const lum = new Float32Array(pixelCount)
+  let minL = 1
+  let maxL = 0
+  for (let i = 0; i < pixelCount; i += 1) {
+    const o = i * 4
+    const l = (0.299 * srcData[o] + 0.587 * srcData[o + 1] + 0.114 * srcData[o + 2]) / 255
+    lum[i] = l
+    if (l < minL) minL = l
+    if (l > maxL) maxL = l
+  }
+  const span = Math.max(0.08, maxL - minL)
+
+  const bumpCanvas = document.createElement('canvas')
+  bumpCanvas.width = size
+  bumpCanvas.height = size
+  const bumpCtx = bumpCanvas.getContext('2d')
+  const roughCanvas = document.createElement('canvas')
+  roughCanvas.width = size
+  roughCanvas.height = size
+  const roughCtx = roughCanvas.getContext('2d')
+  if (!bumpCtx || !roughCtx) return {}
+
+  const bumpImg = bumpCtx.createImageData(size, size)
+  const roughImg = roughCtx.createImageData(size, size)
+  const rMin = Math.max(0, Math.min(1, options.roughMin))
+  const rMax = Math.max(rMin, Math.min(1, options.roughMax))
+  const invertRough = options.invertRough ?? true
+  for (let i = 0; i < pixelCount; i += 1) {
+    const o = i * 4
+    const norm = Math.max(0, Math.min(1, (lum[i] - minL) / span))
+    const bVal = Math.round(norm * 255)
+    const rFactor = invertRough ? 1 - norm : norm
+    const rVal = Math.round((rMin + rFactor * (rMax - rMin)) * 255)
+    bumpImg.data[o] = bVal
+    bumpImg.data[o + 1] = bVal
+    bumpImg.data[o + 2] = bVal
+    bumpImg.data[o + 3] = 255
+    roughImg.data[o] = rVal
+    roughImg.data[o + 1] = rVal
+    roughImg.data[o + 2] = rVal
+    roughImg.data[o + 3] = 255
+  }
+  bumpCtx.putImageData(bumpImg, 0, 0)
+  roughCtx.putImageData(roughImg, 0, 0)
+
+  const configureLinear = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.NoColorSpace
+    tex.wrapS = sourceTex.wrapS
+    tex.wrapT = sourceTex.wrapT
+    tex.repeat.copy(sourceTex.repeat)
+    tex.anisotropy = sourceTex.anisotropy
+    tex.needsUpdate = true
+    return tex
+  }
+  return {
+    bumpMap: configureLinear(bumpCanvas),
+    roughnessMap: configureLinear(roughCanvas),
+  }
+}
+
+export function applyTiledBoxUv(
+  geo: THREE.BoxGeometry,
+  w: number,
+  h: number,
+  d: number,
+  tileU: number,
+  tileV: number,
+): THREE.BoxGeometry {
+  const uv = geo.attributes.uv
+  const norm = geo.attributes.normal
+  if (!uv || !norm) return geo
+  for (let i = 0; i < uv.count; i += 1) {
+    const nx = Math.abs(norm.getX(i))
+    const ny = Math.abs(norm.getY(i))
+    let su = 1
+    let sv = 1
+    if (ny > 0.5) {
+      su = w / tileU
+      sv = d / tileV
+    } else if (nx > 0.5) {
+      su = d / tileV
+      sv = h / tileU
+    } else {
+      su = w / tileU
+      sv = h / tileU
+    }
+    uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv)
+  }
+  uv.needsUpdate = true
+  return geo
+}
+
+export function noShadow<T extends THREE.Object3D>(obj: T): T {
+  obj.traverse(child => {
+    if ((child as THREE.Mesh).isMesh) {
+      child.userData.noCastShadow = true
+      child.castShadow = false
+    }
+  })
+  return obj
 }
 
 function makeCanvasTexture(
@@ -136,6 +271,114 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
     return m
   }
 
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g)
+    return g
+  }
+  const trackDerived = (
+    tex: THREE.CanvasTexture,
+    options: { roughMin: number; roughMax: number; invertRough?: boolean; size?: number },
+  ) => {
+    const maps = deriveSurfaceMaps(tex, options)
+    if (maps.bumpMap) trackTex(maps.bumpMap)
+    if (maps.roughnessMap) trackTex(maps.roughnessMap)
+    return maps
+  }
+
+  const cylCache = new Map<string, { geometry: THREE.CylinderGeometry; radiusScale: number }>()
+  const sphereCache = new Map<string, THREE.SphereGeometry>()
+  const hemiCache = new Map<string, THREE.SphereGeometry>()
+  let amphoraGeo: THREE.LatheGeometry | undefined
+  let basketGeo: THREE.LatheGeometry | undefined
+  let palmTrunkGeo: THREE.CylinderGeometry | undefined
+  let palmDatesGeo: THREE.DodecahedronGeometry | undefined
+
+  const geo: KingdomGeoCache = {
+    box: trackGeo(new THREE.BoxGeometry(1, 1, 1)),
+    cyl: (rt, rb, seg) => {
+      const refRadius = rb > 0 ? rb : rt > 0 ? rt : 1
+      const topRatio = Number((rt / refRadius).toFixed(2))
+      const botRatio = Number((rb / refRadius).toFixed(2))
+      const key = `${topRatio}:${botRatio}:${seg}`
+      let entry = cylCache.get(key)
+      if (!entry) {
+        entry = {
+          geometry: trackGeo(new THREE.CylinderGeometry(topRatio, botRatio, 1, seg)),
+          radiusScale: 1,
+        }
+        cylCache.set(key, entry)
+      }
+      return { geometry: entry.geometry, radiusScale: refRadius }
+    },
+    sphere: (segW = 10, segH = 8) => {
+      const key = `${segW}:${segH}`
+      let cached = sphereCache.get(key)
+      if (!cached) {
+        cached = trackGeo(new THREE.SphereGeometry(1, segW, segH))
+        sphereCache.set(key, cached)
+      }
+      return cached
+    },
+    hemi: (segW = 10, segH = 8, thetaLength = Math.PI * 0.5) => {
+      const key = `${segW}:${segH}:${thetaLength.toFixed(2)}`
+      let cached = hemiCache.get(key)
+      if (!cached) {
+        cached = trackGeo(new THREE.SphereGeometry(1, segW, segH, 0, Math.PI * 2, 0, thetaLength))
+        hemiCache.set(key, cached)
+      }
+      return cached
+    },
+    amphora: () => {
+      if (!amphoraGeo) {
+        amphoraGeo = trackGeo(new THREE.LatheGeometry([
+          new THREE.Vector2(0, 0),
+          new THREE.Vector2(0.11, 0),
+          new THREE.Vector2(0.21, 0.22),
+          new THREE.Vector2(0.19, 0.44),
+          new THREE.Vector2(0.08, 0.58),
+          new THREE.Vector2(0.12, 0.66),
+          new THREE.Vector2(0.07, 0.66),
+        ], 12))
+      }
+      return amphoraGeo
+    },
+    basket: () => {
+      if (!basketGeo) {
+        basketGeo = trackGeo(new THREE.LatheGeometry([
+          new THREE.Vector2(0, 0),
+          new THREE.Vector2(0.72, 0),
+          new THREE.Vector2(1.0, 0.78),
+          new THREE.Vector2(1.04, 1.0),
+          new THREE.Vector2(0.92, 1.0),
+          new THREE.Vector2(0.65, 0.16),
+          new THREE.Vector2(0, 0.13),
+        ], 14))
+      }
+      return basketGeo
+    },
+    palmTrunk: () => {
+      if (!palmTrunkGeo) {
+        palmTrunkGeo = new THREE.CylinderGeometry(0.11, 0.24, 1, 8, 8)
+        palmTrunkGeo.translate(0, 0.5, 0)
+        const attr = palmTrunkGeo.attributes.position
+        const bend = 0.22
+        for (let i = 0; i < attr.count; i += 1) {
+          const t = attr.getY(i)
+          attr.setX(i, attr.getX(i) + t * t * bend)
+        }
+        palmTrunkGeo.computeVertexNormals()
+        trackGeo(palmTrunkGeo)
+      }
+      return palmTrunkGeo
+    },
+    palmDates: () => {
+      if (!palmDatesGeo) {
+        palmDatesGeo = trackGeo(new THREE.DodecahedronGeometry(0.2, 0))
+      }
+      return palmDatesGeo
+    },
+  }
+
   const sandTex = trackTex(makeCanvasTexture(512, 512, (ctx, w, h) => {
     ctx.fillStyle = '#cf9e67'
     ctx.fillRect(0, 0, w, h)
@@ -174,7 +417,7 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
       ctx.fillStyle = i % 2 === 0 ? 'rgba(255,246,225,0.18)' : 'rgba(110,76,42,0.14)'
       ctx.fillRect((i * 61) % w, (i * 107) % h, 2, 2)
     }
-  }, 4, 16, maxAnisotropy))
+  }, 1, 1, maxAnisotropy))
 
   const courtyardTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     drawBrickCourses(ctx, w, h, '#dcc498', 'rgba(118,92,60,0.28)', 6, 4, 0.05)
@@ -259,20 +502,91 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
     ctx.fill()
   }, 1, 1, maxAnisotropy))
 
+  const sandMaps = trackDerived(sandTex, { roughMin: 0.88, roughMax: 0.99, size: 256 })
+  const streetMaps = trackDerived(streetTex, { roughMin: 0.78, roughMax: 0.95, size: 256 })
+  const courtyardMaps = trackDerived(courtyardTex, { roughMin: 0.74, roughMax: 0.92, size: 128 })
+  const mudMaps = trackDerived(mudRawTex, { roughMin: 0.84, roughMax: 0.99, size: 256 })
+  const plasterWarmMaps = trackDerived(plasterWarmTex, { roughMin: 0.8, roughMax: 0.95, size: 128 })
+  const plasterCreamMaps = trackDerived(plasterCreamTex, { roughMin: 0.74, roughMax: 0.9, size: 128 })
+  const woodMaps = trackDerived(woodTex, { roughMin: 0.72, roughMax: 0.92, size: 128 })
+
+  const surfaceProps = (
+    maps: { bumpMap?: THREE.CanvasTexture; roughnessMap?: THREE.CanvasTexture },
+    bumpScale: number,
+    fallbackRoughness: number,
+    roughScale = 1,
+  ) => ({
+    ...(maps.bumpMap ? { bumpMap: maps.bumpMap, bumpScale } : {}),
+    ...(maps.roughnessMap ? { roughnessMap: maps.roughnessMap, roughness: roughScale } : { roughness: fallbackRoughness }),
+  })
+
   const mats = {
-    sandDesert: trackMat(new THREE.MeshStandardMaterial({ map: sandTex, color: '#d7a872', roughness: 0.94, metalness: 0 })),
-    sandDune: trackMat(new THREE.MeshStandardMaterial({ map: sandTex, color: '#cfa06b', roughness: 0.96, metalness: 0 })),
-    streetStone: trackMat(new THREE.MeshStandardMaterial({ map: streetTex, color: '#e2c794', roughness: 0.87, metalness: 0.02 })),
-    courtyardPaving: trackMat(new THREE.MeshStandardMaterial({ map: courtyardTex, color: '#e6d2aa', roughness: 0.84, metalness: 0.02 })),
-    mudbrickRaw: trackMat(new THREE.MeshStandardMaterial({ map: mudRawTex, color: '#aa7349', roughness: 0.94 })),
-    mudbrickDark: trackMat(new THREE.MeshStandardMaterial({ map: mudRawTex, color: '#7e5235', roughness: 0.95 })),
-    plasterWarm: trackMat(new THREE.MeshStandardMaterial({ map: plasterWarmTex, color: '#d4ab79', roughness: 0.89 })),
-    plasterCream: trackMat(new THREE.MeshStandardMaterial({ map: plasterCreamTex, color: '#e8d7b4', roughness: 0.82 })),
-    limestone: trackMat(new THREE.MeshStandardMaterial({ map: plasterCreamTex, color: '#eadcc0', roughness: 0.78, metalness: 0.02 })),
-    limestoneTrim: trackMat(new THREE.MeshStandardMaterial({ color: '#f2e5cb', roughness: 0.74, metalness: 0.03 })),
+    sandDesert: trackMat(new THREE.MeshStandardMaterial({
+      map: sandTex,
+      ...surfaceProps(sandMaps, 0.05, 0.94),
+      color: '#d7a872',
+      metalness: 0,
+    })),
+    sandDune: trackMat(new THREE.MeshStandardMaterial({
+      map: sandTex,
+      ...surfaceProps(sandMaps, 0.045, 0.96),
+      color: '#cfa06b',
+      metalness: 0,
+    })),
+    streetStone: trackMat(new THREE.MeshStandardMaterial({
+      map: streetTex,
+      ...surfaceProps(streetMaps, 0.06, 0.87),
+      color: '#e2c794',
+      metalness: 0.02,
+    })),
+    courtyardPaving: trackMat(new THREE.MeshStandardMaterial({
+      map: courtyardTex,
+      ...surfaceProps(courtyardMaps, 0.045, 0.84),
+      color: '#e6d2aa',
+      metalness: 0.02,
+    })),
+    mudbrickRaw: trackMat(new THREE.MeshStandardMaterial({
+      map: mudRawTex,
+      ...surfaceProps(mudMaps, 0.085, 0.94),
+      color: '#aa7349',
+    })),
+    mudbrickDark: trackMat(new THREE.MeshStandardMaterial({
+      map: mudRawTex,
+      ...surfaceProps(mudMaps, 0.09, 0.95),
+      color: '#7e5235',
+    })),
+    plasterWarm: trackMat(new THREE.MeshStandardMaterial({
+      map: plasterWarmTex,
+      ...surfaceProps(plasterWarmMaps, 0.045, 0.89),
+      color: '#d4ab79',
+    })),
+    plasterCream: trackMat(new THREE.MeshStandardMaterial({
+      map: plasterCreamTex,
+      ...surfaceProps(plasterCreamMaps, 0.035, 0.82),
+      color: '#e8d7b4',
+    })),
+    limestone: trackMat(new THREE.MeshStandardMaterial({
+      map: plasterCreamTex,
+      ...surfaceProps(plasterCreamMaps, 0.042, 0.78, 0.95),
+      color: '#eadcc0',
+      metalness: 0.02,
+    })),
+    limestoneTrim: trackMat(new THREE.MeshStandardMaterial({
+      ...surfaceProps(plasterCreamMaps, 0.025, 0.74, 0.88),
+      color: '#f2e5cb',
+      metalness: 0.03,
+    })),
     palaceFrieze: trackMat(new THREE.MeshStandardMaterial({ map: friezeTex, roughness: 0.78 })),
-    wood: trackMat(new THREE.MeshStandardMaterial({ map: woodTex, color: '#8f5b38', roughness: 0.84 })),
-    woodDark: trackMat(new THREE.MeshStandardMaterial({ map: woodTex, color: '#5c3822', roughness: 0.86 })),
+    wood: trackMat(new THREE.MeshStandardMaterial({
+      map: woodTex,
+      ...surfaceProps(woodMaps, 0.05, 0.84),
+      color: '#8f5b38',
+    })),
+    woodDark: trackMat(new THREE.MeshStandardMaterial({
+      map: woodTex,
+      ...surfaceProps(woodMaps, 0.055, 0.86),
+      color: '#5c3822',
+    })),
     thatch: trackMat(new THREE.MeshStandardMaterial({ map: thatchTex, color: '#d1ac63', roughness: 0.93 })),
     wicker: trackMat(new THREE.MeshStandardMaterial({ map: thatchTex, color: '#ad7d42', roughness: 0.9 })),
     terracotta: trackMat(new THREE.MeshStandardMaterial({ color: '#b75c3e', roughness: 0.82 })),
@@ -301,6 +615,7 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
     textures,
     materials,
     geometries,
+    geo,
     skyUniforms,
     mats,
     dispose: () => {
@@ -350,10 +665,22 @@ export function createKingdomSkyDome(res: KingdomVisualResources): THREE.Mesh {
   return mesh
 }
 
-function box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
-  m.position.set(x, y, z)
-  return m
+function makePrims(res: KingdomVisualResources) {
+  return {
+    box: (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): THREE.Mesh => {
+      const m = new THREE.Mesh(res.geo.box, mat)
+      m.position.set(x, y, z)
+      m.scale.set(w, h, d)
+      return m
+    },
+    cyl: (rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material): THREE.Mesh => {
+      const { geometry, radiusScale } = res.geo.cyl(rt, rb, seg)
+      const m = new THREE.Mesh(geometry, mat)
+      m.position.set(x, y, z)
+      m.scale.set(radiusScale, h, radiusScale)
+      return m
+    },
+  }
 }
 
 function cyl(rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material): THREE.Mesh {
@@ -404,77 +731,106 @@ export function buildArabicSignPlaque(
     metalness: 0.14,
   })
   res.materials.push(faceMat)
+  const { box } = makePrims(res)
   const frameMat = variant === 'stone' ? mats.limestoneTrim : mats.woodDark
   g.add(
     box(width + 0.18, height + 0.16, 0.12, 0, 0, -0.02, frameMat),
     box(width, height, 0.08, 0, 0, 0.04, faceMat),
     box(width + 0.24, 0.07, 0.16, 0, height * 0.5 + 0.08, 0, mats.gold),
   )
-  return g
+  return noShadow(g)
 }
 
-export function buildAmphora(mat: THREE.Material, scale = 1): THREE.Mesh {
-  const pts = [
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.11, 0),
-    new THREE.Vector2(0.21, 0.22),
-    new THREE.Vector2(0.19, 0.44),
-    new THREE.Vector2(0.08, 0.58),
-    new THREE.Vector2(0.12, 0.66),
-    new THREE.Vector2(0.07, 0.66),
-  ]
-  const m = new THREE.Mesh(new THREE.LatheGeometry(pts, 12), mat)
+export function buildAmphora(mat: THREE.Material, scale = 1, res?: KingdomVisualResources): THREE.Mesh {
+  const geo = res
+    ? res.geo.amphora()
+    : new THREE.LatheGeometry([
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.11, 0),
+      new THREE.Vector2(0.21, 0.22),
+      new THREE.Vector2(0.19, 0.44),
+      new THREE.Vector2(0.08, 0.58),
+      new THREE.Vector2(0.12, 0.66),
+      new THREE.Vector2(0.07, 0.66),
+    ], 12)
+  const m = new THREE.Mesh(geo, mat)
   m.scale.setScalar(scale)
-  return m
+  return noShadow(m)
 }
 
-export function buildWickerBasket(mat: THREE.Material, fillMat?: THREE.Material, radius = 0.35, height = 0.32): THREE.Group {
+export function buildWickerBasket(
+  mat: THREE.Material,
+  fillMat?: THREE.Material,
+  radius = 0.35,
+  height = 0.32,
+  res?: KingdomVisualResources,
+): THREE.Group {
   const g = new THREE.Group()
-  const pts = [
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(radius * 0.72, 0),
-    new THREE.Vector2(radius, height * 0.78),
-    new THREE.Vector2(radius * 1.04, height),
-    new THREE.Vector2(radius * 0.92, height),
-    new THREE.Vector2(radius * 0.65, 0.05),
-    new THREE.Vector2(0, 0.04),
-  ]
-  g.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 14), mat))
+  if (res) {
+    const body = new THREE.Mesh(res.geo.basket(), mat)
+    body.scale.set(radius, height, radius)
+    g.add(body)
+  } else {
+    const pts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(radius * 0.72, 0),
+      new THREE.Vector2(radius, height * 0.78),
+      new THREE.Vector2(radius * 1.04, height),
+      new THREE.Vector2(radius * 0.92, height),
+      new THREE.Vector2(radius * 0.65, 0.05),
+      new THREE.Vector2(0, 0.04),
+    ]
+    g.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 14), mat))
+  }
   if (fillMat) {
-    const mound = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.85, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), fillMat)
-    mound.scale.set(1, 0.52, 1)
+    const moundGeo = res
+      ? res.geo.hemi(10, 6, Math.PI * 0.5)
+      : new THREE.SphereGeometry(radius * 0.85, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5)
+    const mound = new THREE.Mesh(moundGeo, fillMat)
+    if (res) {
+      mound.scale.set(radius * 0.85, radius * 0.85 * 0.52, radius * 0.85)
+    } else {
+      mound.scale.set(1, 0.52, 1)
+    }
     mound.position.y = height * 0.74
     g.add(mound)
   }
-  return g
+  return noShadow(g)
 }
 
-export function buildGrainSack(mat: THREE.Material, ropeMat: THREE.Material, sx = 0.42, sy = 0.56, sz = 0.36): THREE.Group {
+export function buildGrainSack(
+  mat: THREE.Material,
+  ropeMat: THREE.Material,
+  sx = 0.42,
+  sy = 0.56,
+  sz = 0.36,
+  res?: KingdomVisualResources,
+): THREE.Group {
   const g = new THREE.Group()
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), mat)
-  body.scale.set(sx, sy, sz)
+  const bodyGeo = res ? res.geo.sphere(10, 8) : new THREE.SphereGeometry(0.5, 10, 8)
+  const body = new THREE.Mesh(bodyGeo, mat)
+  if (res) {
+    body.scale.set(sx * 0.5, sy * 0.5, sz * 0.5)
+  } else {
+    body.scale.set(sx, sy, sz)
+  }
   body.position.y = sy * 0.45
-  const neck = cyl(sx * 0.24, sx * 0.36, 0.14, 8, 0, sy * 0.9, 0, mat)
+  const neck = res
+    ? makePrims(res).cyl(sx * 0.24, sx * 0.36, 0.14, 8, 0, sy * 0.9, 0, mat)
+    : cyl(sx * 0.24, sx * 0.36, 0.14, 8, 0, sy * 0.9, 0, mat)
   const tie = new THREE.Mesh(new THREE.TorusGeometry(sx * 0.26, 0.025, 6, 12), ropeMat)
   tie.rotation.x = Math.PI / 2
   tie.position.y = sy * 0.85
   g.add(body, neck, tie)
-  return g
+  return noShadow(g)
 }
 
 export function buildDatePalm(res: KingdomVisualResources, height = 6.6, seed = 0): THREE.Group {
   const { mats } = res
+  const { box } = makePrims(res)
   const palm = new THREE.Group()
-  const trunkGeo = new THREE.CylinderGeometry(0.11, 0.24, 1, 8, 8)
-  trunkGeo.translate(0, 0.5, 0)
-  const attr = trunkGeo.attributes.position
+  const trunkGeo = res.geo.palmTrunk()
   const bend = 0.22
-  for (let i = 0; i < attr.count; i += 1) {
-    const t = attr.getY(i)
-    attr.setX(i, attr.getX(i) + t * t * bend)
-  }
-  trunkGeo.computeVertexNormals()
-  res.geometries.push(trunkGeo)
 
   const lean = seed * 1.4
   const trunk = new THREE.Mesh(trunkGeo, mats.palmTrunk)
@@ -484,9 +840,10 @@ export function buildDatePalm(res: KingdomVisualResources, height = 6.6, seed = 
 
   const crown = new THREE.Group()
   crown.position.set(Math.cos(lean) * bend, height, -Math.sin(lean) * bend)
+  const datesGeo = res.geo.palmDates()
   for (let d = 0; d < 3; d += 1) {
     const a = (d / 3) * Math.PI * 2
-    const dates = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), mats.gold)
+    const dates = noShadow(new THREE.Mesh(datesGeo, mats.gold))
     dates.position.set(Math.cos(a) * 0.26, -0.3, Math.sin(a) * 0.26)
     dates.scale.set(0.85, 1.35, 0.85)
     crown.add(dates)
@@ -508,6 +865,7 @@ export function buildDatePalm(res: KingdomVisualResources, height = 6.6, seed = 
 
 export function buildLotusColumn(res: KingdomVisualResources, height = 4.2, radius = 0.28, polychrome = false): THREE.Group {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.add(cyl(radius * 1.38, radius * 1.48, 0.22, 12, 0, 0.11, 0, mats.limestone))
   g.add(cyl(radius * 0.88, radius * 1.05, height - 0.82, 12, 0, 0.22 + (height - 0.82) * 0.5, 0, polychrome ? mats.plasterCream : mats.limestone))
@@ -530,6 +888,7 @@ export function buildOrdinaryHome(
   doorSide: 'n' | 's' | 'e' | 'w',
 ): THREE.Group {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const h = 2.7
   const g = new THREE.Group()
   g.name = 'Kingdom Ordinary Mudbrick Home'
@@ -537,10 +896,10 @@ export function buildOrdinaryHome(
 
   // Compact earthen plinth, raw mudbrick body, slightly recessed thatch parapet & exposed timber roof beams
   g.add(
-    box(w + 0.36, 0.14, d + 0.36, 0, 0.07, 0, mats.mudbrickDark),
+    noShadow(box(w + 0.36, 0.14, d + 0.36, 0, 0.07, 0, mats.mudbrickDark)),
     box(w, h, d, 0, h * 0.5 + 0.14, 0, mats.mudbrickRaw),
     box(w + 0.22, 0.2, d + 0.22, 0, h + 0.22, 0, mats.mudbrickDark),
-    box(w - 0.32, 0.14, d - 0.32, 0, h + 0.31, 0, mats.thatch),
+    noShadow(box(w - 0.32, 0.14, d - 0.32, 0, h + 0.31, 0, mats.thatch)),
   )
   for (let i = -2; i <= 2; i += 1) {
     g.add(box(0.12, 0.12, d + 0.5, i * (w * 0.2), h + 0.12, 0, mats.woodDark))
@@ -560,12 +919,12 @@ export function buildOrdinaryHome(
     box(2.15, 0.07, 1.18, 0, 2.04, fz + 0.58, mats.thatch),
     // Small mudbrick cooking hearth & woven mat
     cyl(0.36, 0.44, 0.56, 10, -1.65, 0.28, fz + 0.55, mats.mudbrickDark),
-    cyl(0.24, 0.24, 0.08, 10, -1.65, 0.56, fz + 0.55, mats.ember),
-    box(1.4, 0.03, 0.95, 0.35, 0.02, fz + 0.65, mats.thatch),
+    noShadow(cyl(0.24, 0.24, 0.08, 10, -1.65, 0.56, fz + 0.55, mats.ember)),
+    noShadow(box(1.4, 0.03, 0.95, 0.35, 0.02, fz + 0.65, mats.thatch)),
   )
-  const jar = buildAmphora(mats.terracotta, 0.92)
+  const jar = buildAmphora(mats.terracotta, 0.92, res)
   jar.position.set(1.45, 0.12, fz + 0.45)
-  const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.3, 0.28)
+  const basket = buildWickerBasket(mats.wicker, mats.strawDry, 0.3, 0.28, res)
   basket.position.set(1.9, 0.08, fz + 0.5)
   faceG.add(jar, basket)
   g.add(faceG)
@@ -584,6 +943,7 @@ export function buildMiddleHome(
   doorSide: 'n' | 's' | 'e' | 'w',
 ): THREE.Group {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const h1 = 3.1
   const g = new THREE.Group()
   g.name = 'Kingdom Middle-Class Residence'
@@ -591,7 +951,7 @@ export function buildMiddleHome(
 
   // Raised limestone-sandstone step plinth + warm plastered ground floor + upper partial roof terrace pavilion
   g.add(
-    box(w + 0.46, 0.22, d + 0.46, 0, 0.11, 0, mats.mudbrickDark),
+    noShadow(box(w + 0.46, 0.22, d + 0.46, 0, 0.11, 0, mats.mudbrickDark)),
     box(w, h1, d, 0, h1 * 0.5 + 0.22, 0, mats.plasterWarm),
     box(w + 0.14, 0.24, d + 0.14, 0, h1 + 0.18, 0, mats.plasterCream),
     // Upper half-story terrace room + shaded timber roof loggia
@@ -616,13 +976,13 @@ export function buildMiddleHome(
   )
   for (const wx of [-w * 0.28, w * 0.28]) {
     faceG.add(
-      box(0.76, 0.46, 0.1, wx, h1 - 0.55, fz + 0.04, mats.woodDark),
-      box(0.84, 0.09, 0.16, wx, h1 - 0.8, fz + 0.05, mats.limestone),
+      noShadow(box(0.76, 0.46, 0.1, wx, h1 - 0.55, fz + 0.04, mats.woodDark)),
+      noShadow(box(0.84, 0.09, 0.16, wx, h1 - 0.8, fz + 0.05, mats.limestone)),
     )
   }
-  const jar = buildAmphora(mats.terracotta, 1.05)
+  const jar = buildAmphora(mats.terracotta, 1.05, res)
   jar.position.set(1.75, 0.18, fz + 0.45)
-  const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.4, 0.52, 0.34)
+  const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.4, 0.52, 0.34, res)
   sack.position.set(-1.75, 0.12, fz + 0.45)
   faceG.add(jar, sack)
   g.add(faceG)
@@ -641,6 +1001,7 @@ export function buildWealthyEstate(
   doorSide: 'n' | 's' | 'e' | 'w',
 ): THREE.Group {
   const { mats } = res
+  const { box } = makePrims(res)
   const h1 = 3.8
   const h2 = 2.4
   const g = new THREE.Group()
@@ -649,7 +1010,7 @@ export function buildWealthyEstate(
 
   // Raised limestone podium + crisp cream-plastered double-story villa + painted frieze band + roof pergola
   g.add(
-    box(w + 0.7, 0.34, d + 0.7, 0, 0.17, 0, mats.limestone),
+    noShadow(box(w + 0.7, 0.34, d + 0.7, 0, 0.17, 0, mats.limestone)),
     box(w, h1, d, 0, h1 * 0.5 + 0.34, 0, mats.plasterCream),
     box(w + 0.12, 0.38, d + 0.12, 0, h1 + 0.15, 0, mats.palaceFrieze),
     box(w * 0.78, h2, d * 0.72, 0, h1 + h2 * 0.5 + 0.34, d * 0.06, mats.plasterCream),
@@ -662,7 +1023,7 @@ export function buildWealthyEstate(
   const fz = (doorSide === 'e' || doorSide === 'w' ? w : d) * 0.5
   faceG.add(
     // Stone portico floor & monumental painted doorway
-    box(w * 0.68, 0.24, 1.45, 0, 0.12, fz + 0.72, mats.courtyardPaving),
+    noShadow(box(w * 0.68, 0.24, 1.45, 0, 0.12, fz + 0.72, mats.courtyardPaving)),
     box(2.0, 2.75, 0.22, 0, 1.72, fz + 0.06, mats.limestoneTrim),
     box(1.32, 2.38, 0.16, 0, 1.54, fz + 0.1, mats.woodDark),
     box(2.35, 0.3, 0.36, 0, 3.18, fz + 0.14, mats.palaceFrieze),
@@ -676,8 +1037,8 @@ export function buildWealthyEstate(
   }
   // Compact ornamental garden pool & date palms in courtyard apron
   faceG.add(
-    box(3.1, 0.16, 1.35, 0, 0.08, fz + 2.32, mats.limestoneTrim),
-    box(2.65, 0.06, 0.96, 0, 0.15, fz + 2.32, mats.waterPool),
+    noShadow(box(3.1, 0.16, 1.35, 0, 0.08, fz + 2.32, mats.limestoneTrim)),
+    noShadow(box(2.65, 0.06, 0.96, 0, 0.15, fz + 2.32, mats.waterPool)),
   )
   for (const px of [-w * 0.34, w * 0.34]) {
     const palm = buildDatePalm(res, 5.0, px)
@@ -707,13 +1068,14 @@ export function buildRoyalPalace(
   z: number,
 ): THREE.Group {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.name = 'Kingdom Royal Palace'
   g.position.set(x, 0, z)
 
   // Monumental limestone palace core + raised ceremonial terrace facing West (-X)
   g.add(
-    box(13.8, 0.55, 14.2, 0.8, 0.275, 0, mats.limestone),
+    noShadow(box(13.8, 0.55, 14.2, 0.8, 0.275, 0, mats.limestone)),
     box(11.4, 7.2, 12.6, 1.8, 4.15, 0, mats.plasterCream),
     box(11.8, 0.65, 13.0, 1.8, 7.95, 0, mats.palaceFrieze),
     box(12.2, 0.35, 13.4, 1.8, 8.42, 0, mats.limestoneTrim),
@@ -723,10 +1085,11 @@ export function buildRoyalPalace(
   )
 
   // Twin battered entrance pylons facing West (-X) at x_local = -4.2 (world x ≈ 20.3)
+  const palacePylonGeo = res.geo.cyl(1.45, 1.95, 4)
   for (const pz of [-4.2, 4.2]) {
-    const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.95, 8.4, 4), mats.limestone)
+    const pylon = new THREE.Mesh(palacePylonGeo.geometry, mats.limestone)
     pylon.rotation.y = Math.PI / 4
-    pylon.scale.set(0.82, 1, 1.35)
+    pylon.scale.set(0.82 * palacePylonGeo.radiusScale, 8.4, 1.35 * palacePylonGeo.radiusScale)
     pylon.position.set(-4.3, 4.75, pz)
     const cornice = box(2.5, 0.48, 3.8, -4.3, 9.1, pz, mats.palaceFrieze)
     const cap = box(2.75, 0.26, 4.05, -4.3, 9.46, pz, mats.limestoneTrim)
@@ -742,15 +1105,14 @@ export function buildRoyalPalace(
     box(0.45, 5.6, 3.8, -3.9, 3.35, 0, mats.limestoneTrim),
     box(0.35, 4.9, 2.6, -4.02, 3.0, 0, mats.woodDark),
     box(0.65, 0.72, 4.4, -4.05, 6.42, 0, mats.palaceFrieze),
-    new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.18, 16), mats.gold),
+    noShadow(cyl(0.45, 0.45, 0.18, 16, -4.26, 6.42, 0, mats.gold)),
   )
   g.children[g.children.length - 1].rotation.z = Math.PI / 2
-  g.children[g.children.length - 1].position.set(-4.26, 6.42, 0)
 
   // Ceremonial portico colonnade & stepped western dais ramp
   g.add(
-    box(4.8, 0.44, 9.4, -6.2, 0.22, 0, mats.courtyardPaving),
-    box(1.4, 0.22, 6.8, -9.1, 0.11, 0, mats.limestoneTrim),
+    noShadow(box(4.8, 0.44, 9.4, -6.2, 0.22, 0, mats.courtyardPaving)),
+    noShadow(box(1.4, 0.22, 6.8, -9.1, 0.11, 0, mats.limestoneTrim)),
     box(3.4, 0.36, 9.6, -5.9, 5.8, 0, mats.limestoneTrim),
   )
   for (const cz of [-3.4, -1.4, 1.4, 3.4]) {
@@ -759,13 +1121,16 @@ export function buildRoyalPalace(
     g.add(col)
   }
   // Twin sphinx-inspired guardian plinths flanking palace steps
+  const guardHeadGeo = res.geo.sphere(10, 8)
   for (const sz of [-4.1, 4.1]) {
+    const head = new THREE.Mesh(guardHeadGeo, mats.gold)
+    head.scale.setScalar(0.32)
+    head.position.set(-8.75, 1.55, sz)
     g.add(
       box(2.2, 0.75, 1.15, -8.3, 0.375, sz, mats.limestone),
       box(1.5, 0.65, 0.7, -8.2, 1.07, sz, mats.sandDune),
-      new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), mats.gold),
+      head,
     )
-    g.children[g.children.length - 1].position.set(-8.75, 1.55, sz)
   }
 
   // Grand royal sign plaque mounted above the portico architrave facing West (-X)
@@ -790,12 +1155,13 @@ export function buildGovernorOffice(
   z: number,
 ): { group: THREE.Group; scrollProp: THREE.Object3D } {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.name = 'Kingdom Governor Office'
   g.position.set(x, 0, z)
 
   // Open-south courtyard paved floor around (-18, -12), separated cleanly from Weaving Hall at x = -20.7
-  g.add(box(5.6, 0.1, 8.2, 0.2, 0.05, -0.5, mats.courtyardPaving))
+  g.add(noShadow(box(5.6, 0.1, 8.2, 0.2, 0.05, -0.5, mats.courtyardPaving)))
 
   // Enclosed rear archive room on North side (local z = -3.1 => world z = -15.1)
   g.add(
@@ -828,7 +1194,7 @@ export function buildGovernorOffice(
     cyl(0.05, 0.05, 0.52, 8, 0.16, 0.04, 0, mats.gold),
     box(0.55, 0.28, 0.36, 0.45, 0.14, 0, mats.wood),
   )
-  g.add(scrollProp)
+  g.add(noShadow(scrollProp))
 
   const officeSign = buildArabicSignPlaque(res, 'مكتب الحاكم الإقليمي', 3.4, 0.72, 'stone')
   officeSign.position.set(0.2, 3.02, 2.52)
@@ -850,12 +1216,13 @@ export function buildStateGranary(
   z: number,
 ): { group: THREE.Group; binIndicators: THREE.Mesh[]; ledgerScroll: THREE.Mesh } {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.name = 'Kingdom State Granary'
   g.position.set(x, 0, z)
 
   // Paved granary courtyard centered at (5, -13) with south entrance toward Vizier (5, -3)
-  g.add(box(12.2, 0.1, 10.2, 0, 0.05, -1.0, mats.courtyardPaving))
+  g.add(noShadow(box(12.2, 0.1, 10.2, 0, 0.05, -1.0, mats.courtyardPaving)))
   // Rear north wall, west wall, and east wall
   g.add(
     box(12.2, 2.6, 0.65, 0, 1.35, -5.8, mats.plasterWarm),
@@ -885,14 +1252,13 @@ export function buildStateGranary(
     const silo = new THREE.Mesh(siloGeo, mats.plasterCream)
     silo.position.set(sx, 0.1, -3.7)
     // Lower loading hatch & top rim
-    const hatch = box(0.75, 0.92, 0.22, sx, 0.72, -2.35, mats.woodDark)
+    const hatch = noShadow(box(0.75, 0.92, 0.22, sx, 0.72, -2.35, mats.woodDark))
     const rim = cyl(0.38, 0.42, 0.22, 12, sx, 4.3, -3.7, mats.terracotta)
-    const tallySeal = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.08), mats.crimsonBanner)
-    tallySeal.position.set(sx, 1.35, -2.32)
+    const tallySeal = noShadow(box(0.42, 0.22, 0.08, sx, 1.35, -2.32, mats.crimsonBanner))
     g.add(silo, hatch, rim, tallySeal)
     binIndicators.push(tallySeal)
 
-    const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.44, 0.58, 0.36)
+    const sack = buildGrainSack(mats.linenRaw, mats.wicker, 0.44, 0.58, 0.36, res)
     sack.position.set(sx + 0.85, 0.1, -2.0)
     g.add(sack)
     pushCollider(colliders, x + sx, z - 3.7, 1.4, 1.4)
@@ -903,7 +1269,7 @@ export function buildStateGranary(
     box(1.5, 0.9, 0.95, 3.5, 0.5, 0.2, mats.wood),
     box(1.65, 0.1, 1.1, 3.5, 0.98, 0.2, mats.limestone),
   )
-  const ledgerScroll = box(0.75, 0.05, 0.5, 3.5, 1.06, 0.2, mats.scroll)
+  const ledgerScroll = noShadow(box(0.75, 0.05, 0.5, 3.5, 1.06, 0.2, mats.scroll))
   g.add(ledgerScroll)
 
   // Entrance lintel beam & carved Arabic sign above South gate piers
@@ -934,20 +1300,25 @@ export function buildBrickWorkshop(
   wallRepaired: THREE.Group
 } {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.name = 'Kingdom Mudbrick Workshop'
   g.position.set(x, 0, z)
 
-  // Packed earthen courtyard around (-13, 2)
-  g.add(box(7.8, 0.06, 7.2, 0, 0.03, 0, mats.streetStone))
+  // Packed earthen courtyard around (-13, 2) with proportional tiled stone UVs
+  const floorGeo = applyTiledBoxUv(new THREE.BoxGeometry(7.8, 0.06, 7.2), 7.8, 0.06, 7.2, 2.6, 2.6)
+  res.geometries.push(floorGeo)
+  const floorMesh = noShadow(new THREE.Mesh(floorGeo, mats.streetStone))
+  floorMesh.position.set(0, 0.03, 0)
+  g.add(floorMesh)
 
   // Weathered mudbrick wall along north edge (local z = -2.9) — changes dynamically when repaired!
   const wallDamaged = new THREE.Group()
   wallDamaged.add(
     box(6.4, 2.3, 0.55, 0, 1.15, -2.9, mats.mudbrickRaw),
     // Missing eroded corner gap + fallen rubble
-    box(1.1, 0.45, 0.45, 1.6, 0.25, -2.4, mats.mudbrickDark),
-    box(0.65, 0.35, 0.45, 2.2, 0.2, -2.3, mats.mudbrickRaw),
+    noShadow(box(1.1, 0.45, 0.45, 1.6, 0.25, -2.4, mats.mudbrickDark)),
+    noShadow(box(0.65, 0.35, 0.45, 2.2, 0.2, -2.3, mats.mudbrickRaw)),
   )
   const wallRepaired = new THREE.Group()
   wallRepaired.add(
@@ -959,18 +1330,18 @@ export function buildBrickWorkshop(
 
   // Mud & straw mixing basin on west side (local x = -2.6, z = 0)
   g.add(box(1.9, 0.42, 1.9, -2.6, 0.21, 0, mats.mudbrickDark))
-  const clayMix = box(1.5, 0.14, 1.5, -2.6, 0.38, 0, mats.clayWet)
+  const clayMix = noShadow(box(1.5, 0.14, 1.5, -2.6, 0.38, 0, mats.clayWet))
   const strawBale = box(0.95, 0.48, 0.75, -2.7, 0.24, 1.65, mats.strawDry)
   g.add(clayMix, strawBale)
 
   // Wooden brick-pressing molds & 3 molded bricks drying in courtyard (visible progressively 1..3)
   g.add(
-    box(1.5, 0.24, 0.9, 2.2, 0.12, -1.0, mats.wood),
-    box(1.3, 0.16, 0.7, 2.2, 0.26, -1.0, mats.woodDark),
+    noShadow(box(1.5, 0.24, 0.9, 2.2, 0.12, -1.0, mats.wood)),
+    noShadow(box(1.3, 0.16, 0.7, 2.2, 0.26, -1.0, mats.woodDark)),
   )
   const bricks: THREE.Mesh[] = []
   for (let i = 0; i < 3; i += 1) {
-    const b = box(0.46, 0.2, 0.26, 1.85 + i * 0.56, 0.16, 0.25, mats.mudbrickRaw)
+    const b = noShadow(box(0.46, 0.2, 0.26, 1.85 + i * 0.56, 0.16, 0.25, mats.mudbrickRaw))
     b.visible = false
     g.add(b)
     bricks.push(b)
@@ -984,7 +1355,7 @@ export function buildBrickWorkshop(
   g.add(
     box(7.0, 0.16, 0.22, 0, 2.92, -2.2, mats.wood),
     // Craftsman's water jar, plaster float & wooden brick stamp table
-    buildAmphora(mats.terracotta, 0.88),
+    buildAmphora(mats.terracotta, 0.88, res),
   )
   g.children[g.children.length - 1].position.set(-1.35, 0.06, -1.9)
   const workshopSign = buildArabicSignPlaque(res, 'ورشة الطوب اللبن', 3.1, 0.66, 'wood')
@@ -1005,12 +1376,13 @@ export function buildWeavingHall(
   z: number,
 ): { group: THREE.Group; warpThreads: THREE.Mesh; clothStrips: THREE.Mesh[] } {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const g = new THREE.Group()
   g.name = 'Kingdom Weaving Workshop'
   g.position.set(x, 0, z)
 
   // Packed stone courtyard extending west from (-22, -13) without overlapping Governor Office
-  g.add(box(7.2, 0.08, 8.6, -2.4, 0.04, -0.5, mats.courtyardPaving))
+  g.add(noShadow(box(7.2, 0.08, 8.6, -2.4, 0.04, -0.5, mats.courtyardPaving)))
 
   // West storage room wall & North rear shelter wall
   g.add(
@@ -1036,26 +1408,26 @@ export function buildWeavingHall(
   const loomX = -1.8
   const loomZ = -1.6
   g.add(
-    box(3.2, 0.03, 2.0, loomX, 0.06, loomZ, mats.thatch),
+    noShadow(box(3.2, 0.03, 2.0, loomX, 0.06, loomZ, mats.thatch)),
     // Two anchored wooden warp beams staked into floor
-    cyl(0.075, 0.075, 2.5, 8, loomX, 0.16, loomZ - 0.85, mats.woodDark),
-    cyl(0.075, 0.075, 2.5, 8, loomX, 0.16, loomZ + 0.85, mats.woodDark),
+    noShadow(cyl(0.075, 0.075, 2.5, 8, loomX, 0.16, loomZ - 0.85, mats.woodDark)),
+    noShadow(cyl(0.075, 0.075, 2.5, 8, loomX, 0.16, loomZ + 0.85, mats.woodDark)),
     // Heddle support pegs & shuttle bar
-    cyl(0.04, 0.045, 0.45, 6, loomX - 1.25, 0.26, loomZ, mats.wood),
-    cyl(0.04, 0.045, 0.45, 6, loomX + 1.25, 0.26, loomZ, mats.wood),
-    cyl(0.035, 0.035, 2.6, 6, loomX, 0.44, loomZ, mats.wood),
+    noShadow(cyl(0.04, 0.045, 0.45, 6, loomX - 1.25, 0.26, loomZ, mats.wood)),
+    noShadow(cyl(0.04, 0.045, 0.45, 6, loomX + 1.25, 0.26, loomZ, mats.wood)),
+    noShadow(cyl(0.035, 0.035, 2.6, 6, loomX, 0.44, loomZ, mats.wood)),
   )
   g.children[g.children.length - 4].rotation.z = Math.PI / 2
   g.children[g.children.length - 3].rotation.z = Math.PI / 2
   g.children[g.children.length - 1].rotation.z = Math.PI / 2
 
-  const warpThreads = box(2.15, 0.02, 1.62, loomX, 0.17, loomZ, mats.linenRaw)
+  const warpThreads = noShadow(box(2.15, 0.02, 1.62, loomX, 0.17, loomZ, mats.linenRaw))
   warpThreads.visible = false
   g.add(warpThreads)
 
   const clothStrips: THREE.Mesh[] = []
   for (let i = 0; i < 3; i += 1) {
-    const strip = box(2.1, 0.035, 0.52, loomX, 0.185, loomZ + 0.55 - i * 0.54, mats.linenRoyal)
+    const strip = noShadow(box(2.1, 0.035, 0.52, loomX, 0.185, loomZ + 0.55 - i * 0.54, mats.linenRoyal))
     strip.visible = false
     g.add(strip)
     clothStrips.push(strip)
@@ -1064,13 +1436,13 @@ export function buildWeavingHall(
   // Industrial weaving hall props: indigo dye vat basin, yarn spinning stand, flax sheaves & dyed linen bolts
   g.add(
     box(1.1, 0.52, 1.1, -3.7, 0.28, 1.55, mats.limestone),
-    box(0.84, 0.12, 0.84, -3.7, 0.52, 1.55, mats.lapis),
-    cyl(0.03, 0.04, 1.1, 6, -3.6, 0.62, -2.55, mats.woodDark),
-    cyl(0.16, 0.16, 0.24, 10, -3.6, 0.92, -2.55, mats.linenRoyal),
+    noShadow(box(0.84, 0.12, 0.84, -3.7, 0.52, 1.55, mats.lapis)),
+    noShadow(cyl(0.03, 0.04, 1.1, 6, -3.6, 0.62, -2.55, mats.woodDark)),
+    noShadow(cyl(0.16, 0.16, 0.24, 10, -3.6, 0.92, -2.55, mats.linenRoyal)),
   )
-  const basketA = buildWickerBasket(mats.wicker, mats.linenFine, 0.4, 0.34)
+  const basketA = buildWickerBasket(mats.wicker, mats.linenFine, 0.4, 0.34, res)
   basketA.position.set(-3.7, 0.08, -1.2)
-  const basketB = buildWickerBasket(mats.wicker, mats.lapis, 0.36, 0.3)
+  const basketB = buildWickerBasket(mats.wicker, mats.lapis, 0.36, 0.3, res)
   basketB.position.set(-3.7, 0.08, 0.2)
   g.add(basketA, basketB)
 
@@ -1096,17 +1468,18 @@ export type KingdomNpcRig = {
 
 export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRole): KingdomNpcRig {
   const { mats } = res
+  const { box, cyl } = makePrims(res)
   const root = new THREE.Group()
   root.name = `Kingdom NPC — ${role}`
 
   const skin = role === 'pharaoh' ? mats.skinPharaoh : role === 'worker' ? mats.skinSunned : mats.skinWarm
   // Standing mat / plinth
-  root.add(cyl(0.62, 0.65, 0.05, 14, 0, 0.025, 0, role === 'pharaoh' ? mats.limestone : mats.thatch))
+  root.add(noShadow(cyl(0.62, 0.65, 0.05, 14, 0, 0.025, 0, role === 'pharaoh' ? mats.limestone : mats.thatch)))
 
   // Sandals & calves
   for (const sx of [-0.12, 0.12]) {
     root.add(
-      box(0.11, 0.04, 0.25, sx, 0.07, 0.04, role === 'pharaoh' ? mats.gold : mats.woodDark),
+      noShadow(box(0.11, 0.04, 0.25, sx, 0.07, 0.04, role === 'pharaoh' ? mats.gold : mats.woodDark)),
       cyl(0.055, 0.048, 0.46, 8, sx, 0.32, 0, skin),
     )
   }
@@ -1177,37 +1550,39 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
   // Head pivot + class headdress / wig
   const headPivot = new THREE.Group()
   headPivot.position.set(0, 0.65, 0)
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), skin)
+  const head = new THREE.Mesh(res.geo.sphere(12, 10), skin)
   head.position.set(0, 0.11, 0.01)
-  head.scale.set(0.92, 1.08, 0.98)
+  head.scale.set(0.145 * 0.92, 0.145 * 1.08, 0.145 * 0.98)
   headPivot.add(head)
 
   if (role === 'pharaoh') {
     // Nemes headdress + uraeus + ceremonial beard
     const nemesTop = cyl(0.16, 0.18, 0.18, 12, 0, 0.21, -0.02, mats.lapis)
-    const nemesBand = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.018, 6, 16), mats.gold)
+    const nemesBand = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.018, 6, 16), mats.gold))
     nemesBand.rotation.x = Math.PI / 2
     nemesBand.position.set(0, 0.19, 0)
-    const uraeus = cyl(0.018, 0.026, 0.11, 6, 0, 0.24, 0.15, mats.gold)
-    const beard = cyl(0.025, 0.018, 0.16, 6, 0, -0.05, 0.11, mats.gold)
+    const uraeus = noShadow(cyl(0.018, 0.026, 0.11, 6, 0, 0.24, 0.15, mats.gold))
+    const beard = noShadow(cyl(0.025, 0.018, 0.16, 6, 0, -0.05, 0.11, mats.gold))
     for (const sx of [-0.14, 0.14]) {
       headPivot.add(box(0.09, 0.34, 0.16, sx, 0.02, -0.02, mats.lapis))
-      headPivot.add(box(0.095, 0.06, 0.17, sx, 0.08, -0.02, mats.gold))
+      headPivot.add(noShadow(box(0.095, 0.06, 0.17, sx, 0.08, -0.02, mats.gold)))
     }
     headPivot.add(nemesTop, nemesBand, uraeus, beard)
   } else if (role === 'vizier') {
     // Cleanly shaven official / short vizier cap + lapis-gold brow band
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.hairDark)
+    const skull = new THREE.Mesh(res.geo.hemi(12, 8, Math.PI * 0.56), mats.hairDark)
+    skull.scale.setScalar(0.15)
     skull.position.set(0, 0.13, -0.01)
-    const vBand = new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.014, 6, 16), mats.gold)
+    const vBand = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.014, 6, 16), mats.gold))
     vBand.rotation.x = Math.PI / 2
     vBand.position.set(0, 0.17, 0)
     headPivot.add(skull, vBand)
   } else {
-    const wig = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), mats.hairDark)
+    const wig = new THREE.Mesh(res.geo.hemi(10, 8, Math.PI * 0.58), mats.hairDark)
+    wig.scale.setScalar(0.155)
     wig.position.set(0, 0.13, -0.01)
     headPivot.add(wig)
-    const fillet = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 6, 14), role === 'craftsman' ? mats.terracotta : mats.strawDry)
+    const fillet = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 6, 14), role === 'craftsman' ? mats.terracotta : mats.strawDry))
     fillet.rotation.x = Math.PI / 2
     fillet.position.set(0, 0.17, 0)
     headPivot.add(fillet)
@@ -1255,11 +1630,13 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
   } else {
     // Industrial worker: weaving shuttle + flax yarn spool
     leftArmPivot.add(box(0.06, 0.05, 0.34, 0.03, -0.36, 0.22, mats.wood))
+    const spool = noShadow(new THREE.Mesh(res.geo.sphere(8, 6), mats.linenRoyal))
+    spool.scale.setScalar(0.075)
+    spool.position.set(-0.04, -0.12, 0.28)
     rightArmPivot.add(
-      cyl(0.014, 0.018, 0.38, 6, -0.04, -0.22, 0.28, mats.wood),
-      new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), mats.linenRoyal),
+      noShadow(cyl(0.014, 0.018, 0.38, 6, -0.04, -0.22, 0.28, mats.wood)),
+      spool,
     )
-    rightArmPivot.children[rightArmPivot.children.length - 1].position.set(-0.04, -0.12, 0.28)
   }
 
   torsoPivot.add(leftArmPivot, rightArmPivot)
@@ -1316,7 +1693,7 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
   // Expansive desert sand floor extending far beyond KINGDOM_BOUNDS so zero slab edges show
   const outerSand = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), mats.sandDesert)
   outerSand.rotation.x = -Math.PI / 2
-  outerSand.position.y = -0.04
+  outerSand.position.y = -0.05
   outerSand.receiveShadow = true
   res.geometries.push(outerSand.geometry)
   scene.add(outerSand)
@@ -1332,8 +1709,7 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
     [-62, 54, 32, 3.5, 22],
     [-68, -4, 24, 3.2, 34],
   ]
-  const duneGeo = new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5)
-  res.geometries.push(duneGeo)
+  const duneGeo = res.geo.hemi(24, 14, Math.PI * 0.5)
   for (const [dx, dz, sx, sy, sz] of duneCoords) {
     const dune = new THREE.Mesh(duneGeo, mats.sandDune)
     dune.position.set(dx, -0.25, dz)
@@ -1348,7 +1724,7 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
       const palm = buildDatePalm(res, 5.8 + (Math.abs(pz) % 3) * 0.6, px + pz)
       palm.position.set(px + (px < 0 ? -4.5 : 4.5), 0, pz)
       palm.traverse(c => {
-        if ((c as THREE.Mesh).isMesh) c.castShadow = true
+        if ((c as THREE.Mesh).isMesh) c.castShadow = !c.userData.noCastShadow
       })
       scene.add(palm)
     }
