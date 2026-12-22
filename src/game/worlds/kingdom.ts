@@ -23,6 +23,7 @@ import {
   buildDatePalm,
   buildDesertHorizon,
   buildGovernorOffice,
+  buildKingdomDistrictStory,
   buildGrainSack,
   buildKingdomNpc,
   buildMiddleHome,
@@ -1115,6 +1116,9 @@ export class KingdomWorld implements PlayableWorld {
     // Weaving Hall at (-22, -13)
     this.weavingVisuals = buildWeavingHall(this.visualRes, this.colliders, this.loomStation.x, this.loomStation.z)
     this.addShadowed(this.weavingVisuals.group)
+
+    // District identity props: static, shadow-free, and intentionally collider-free.
+    this.addShadowed(buildKingdomDistrictStory(this.visualRes), false, false)
 
     // Settlement date palms & inhabited street amphorae/baskets/carts
     const palmSpots: ReadonlyArray<readonly [number, number, number]> = [
