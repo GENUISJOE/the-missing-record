@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Input } from '../src/engine/input'
 
 let listeners: Map<string, Set<(event: any) => void>>
+let documentListeners: Map<string, Set<(event: any) => void>>
 let pads: Array<Gamepad | null>
 let input: Input
 const canvas = {} as HTMLCanvasElement
@@ -16,11 +17,14 @@ function button(p: Gamepad, index: number, down: boolean): void {
 function emit(type: string, event: any = {}): void {
   for (const listener of listeners.get(type) ?? []) listener(event)
 }
+function emitDocument(type: string, event: any = {}): void {
+  for (const listener of documentListeners.get(type) ?? []) listener(event)
+}
 function key(type: string, code: string, target: object = { closest: () => null, isContentEditable: false }): void {
   emit(type, { code, repeat: false, target, preventDefault: vi.fn() })
 }
 beforeEach(() => {
-  listeners = new Map(); pads = [pad()]
+  listeners = new Map(); documentListeners = new Map(); pads = [pad()]
   vi.stubGlobal('window', {
     addEventListener(type: string, listener: (event: any) => void) {
       if (!listeners.has(type)) listeners.set(type, new Set())
@@ -28,7 +32,17 @@ beforeEach(() => {
     },
     removeEventListener(type: string, listener: (event: any) => void) { listeners.get(type)?.delete(listener) },
   })
-  vi.stubGlobal('document', { pointerLockElement: null })
+  vi.stubGlobal('document', {
+    pointerLockElement: null,
+    visibilityState: 'visible',
+    addEventListener(type: string, listener: (event: any) => void) {
+      if (!documentListeners.has(type)) documentListeners.set(type, new Set())
+      documentListeners.get(type)!.add(listener)
+    },
+    removeEventListener(type: string, listener: (event: any) => void) {
+      documentListeners.get(type)?.delete(listener)
+    },
+  })
   vi.stubGlobal('navigator', { getGamepads: () => pads })
   input = new Input(canvas)
 })
@@ -125,6 +139,30 @@ describe('input lifecycle', () => {
     expect(input.held('jump')).toBe(false)
     expect(input.consume('jump')).toBe(false)
     expect(input.takeLook()).toEqual({ x: 0, y: 0 })
+  })
+
+  it('clears held controls and pending input when the document becomes hidden', () => {
+    input.setTouchMove(0.7, -0.4)
+    input.setTouchButton('jump', true)
+    input.addTouchLook(12, -8)
+    input.update()
+    expect(input.held('jump')).toBe(true)
+    expect(input.move).toEqual({ x: 0.7, y: -0.4 })
+
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'hidden'
+    emitDocument('visibilitychange')
+
+    expect(input.move).toEqual({ x: 0, y: 0 })
+    expect(input.held('jump')).toBe(false)
+    expect(input.consume('jump')).toBe(false)
+    expect(input.takeLook()).toEqual({ x: 0, y: 0 })
+
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'visible'
+    input.setTouchMove(0.2, 0)
+    input.setTouchButton('jump', true)
+    input.update()
+    expect(input.move).toEqual({ x: 0.2, y: 0 })
+    expect(input.consume('jump')).toBe(true)
   })
 
   it('applies sensitivity and inversion without time-scaling touch look', () => {

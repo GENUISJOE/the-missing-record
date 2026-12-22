@@ -29,11 +29,13 @@ function element(dataset: Record<string, string> = {}) {
 }
 
 let windowListeners: Map<string, Handler[]>
+let documentListeners: Map<string, Handler[]>
 afterEach(() => vi.unstubAllGlobals())
 
 describe('touch controls focus lifecycle', () => {
   it('releases the joystick and touch buttons on blur so a new pointer can take over', () => {
     windowListeners = new Map()
+    documentListeners = new Map()
     vi.stubGlobal('window', {
       innerWidth: 400,
       addEventListener: (type: string, handler: Handler) => {
@@ -52,7 +54,17 @@ describe('touch controls focus lifecycle', () => {
     const root = element()
     root.querySelector = selector => selector === '.touch' ? layer : null
     const canvas = element()
-    vi.stubGlobal('document', { body: { classList: { add: vi.fn() } }, querySelector: () => canvas })
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (type: string, handler: Handler) => {
+        documentListeners.set(type, [...(documentListeners.get(type) ?? []), handler])
+      },
+      removeEventListener: (type: string, handler: Handler) => {
+        documentListeners.set(type, (documentListeners.get(type) ?? []).filter(item => item !== handler))
+      },
+      body: { classList: { add: vi.fn() } },
+      querySelector: () => canvas,
+    })
 
     const input = {
       method: 'keyboard',
@@ -82,8 +94,24 @@ describe('touch controls focus lifecycle', () => {
 
     canvas.dispatch('pointerdown', { pointerType: 'touch', pointerId: 2, clientX: 80, clientY: 90 })
     windowListeners.get('pointermove')?.forEach(handler => handler({ pointerId: 2, clientX: 110, clientY: 90 }))
+    jump.dispatch('pointerdown', { pointerId: 2, preventDefault: vi.fn() })
     expect(stick.hasClass('is-active')).toBe(true)
+    expect(jump.hasClass('is-down')).toBe(true)
     expect(input.setTouchMove.mock.lastCall?.[0]).toBeGreaterThan(0)
     expect(input.setTouchMove.mock.lastCall?.[1]).toBeCloseTo(0)
+
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'hidden'
+    documentListeners.get('visibilitychange')?.forEach(handler => handler({}))
+    expect(stick.hasClass('is-active')).toBe(false)
+    expect(jump.hasClass('is-down')).toBe(false)
+    expect(input.setTouchMove).toHaveBeenLastCalledWith(0, 0)
+    expect(input.setTouchButton).toHaveBeenLastCalledWith('jump', false)
+
+    // A new pointer can reclaim the stick after the page becomes visible again.
+    ;(document as unknown as { visibilityState: string }).visibilityState = 'visible'
+    canvas.dispatch('pointerdown', { pointerType: 'touch', pointerId: 3, clientX: 80, clientY: 90 })
+    windowListeners.get('pointermove')?.forEach(handler => handler({ pointerId: 3, clientX: 110, clientY: 90 }))
+    expect(stick.hasClass('is-active')).toBe(true)
+    expect(input.setTouchMove.mock.lastCall?.[0]).toBeGreaterThan(0)
   })
 })

@@ -76,7 +76,7 @@ export class Input {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
     })
     on(window, 'keyup', e => this.keys.delete(e.code))
-    on(window, 'blur', () => {
+    const clearActiveInput = () => {
       this.keys.clear()
       this.touchMove.x = 0
       this.touchMove.y = 0
@@ -87,7 +87,15 @@ export class Input {
       this.look.y = 0
       this.held_.clear()
       this.pressed_.clear()
-    })
+    }
+    on(window, 'blur', clearActiveInput)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') clearActiveInput()
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      this.listeners.push(() => document.removeEventListener('visibilitychange', onVisibilityChange))
+    }
     on(window, 'gamepaddisconnected', e => {
       if (e.gamepad.index === this.padIndex) this.resetPad()
     })
