@@ -151,6 +151,10 @@ export class KingdomWorld implements PlayableWorld {
   private readonly colliders: BoxCollider[] = []
   private readonly disposables: Array<{ dispose: () => void }> = []
   private readonly npcRigs: KingdomNpcRig[] = []
+  private readonly palmCrowns: THREE.Group[] = []
+  private ambientDust!: THREE.Points
+  private ambientDustBase = new Float32Array(0)
+  private ambientDustPhases = new Float32Array(0)
   private readonly stationRings = new Map<string, THREE.Mesh>()
   private readonly missions = new Set<KingdomMissionId>()
   private readonly collected = new Set<string>()
@@ -242,6 +246,7 @@ export class KingdomWorld implements PlayableWorld {
     this.scene.add(this.sunLight, this.sunLight.target)
 
     this.buildSettlement()
+    this.buildAmbientDust()
     const palettePieceLoad = this.loadPalettePieceModel()
     this.buildCharacters()
     this.buildReturnGateway()
@@ -353,6 +358,28 @@ export class KingdomWorld implements PlayableWorld {
     this.skyDome.position.set(playerPos.x, 0, playerPos.z)
     for (const rig of this.npcRigs) {
       stepKingdomNpcRig(rig, this.elapsed, safeDt, playerPos)
+    }
+
+    // A slow, low-amplitude breeze moves the palm crowns without affecting their trunks or colliders.
+    for (const crown of this.palmCrowns) {
+      const phase = Number(crown.userData.windPhase ?? 0)
+      const amplitude = Number(crown.userData.windAmplitude ?? 0.018)
+      crown.rotation.z = Math.sin(this.elapsed * 0.62 + phase) * amplitude
+      crown.rotation.x = Math.cos(this.elapsed * 0.48 + phase * 0.7) * amplitude * 0.52
+    }
+
+    // A single small Points draw call provides restrained drifting dust near the outer settlement.
+    if (this.ambientDust) {
+      const attribute = this.ambientDust.geometry.getAttribute('position') as THREE.BufferAttribute
+      const positions = attribute.array as Float32Array
+      for (let i = 0; i < this.ambientDustPhases.length; i += 1) {
+        const offset = i * 3
+        const phase = this.ambientDustPhases[i]
+        positions[offset] = this.ambientDustBase[offset] + Math.sin(this.elapsed * 0.18 + phase) * 0.34
+        positions[offset + 1] = this.ambientDustBase[offset + 1] + Math.sin(this.elapsed * 0.72 + phase) * 0.055
+        positions[offset + 2] = this.ambientDustBase[offset + 2] + Math.cos(this.elapsed * 0.16 + phase) * 0.22
+      }
+      attribute.needsUpdate = true
     }
 
     if (this.officeScrollProp && !this.collected.has(KINGDOM_EVIDENCE.id)) {
@@ -944,7 +971,8 @@ export class KingdomWorld implements PlayableWorld {
 
   private buildSettlement(): void {
     const { mats, geo } = this.visualRes
-    buildDesertHorizon(this.visualRes, this.scene)
+    const horizonCrowns = buildDesertHorizon(this.visualRes, this.scene)
+    this.palmCrowns.push(...horizonCrowns)
 
     // Flagstone streets & central plazas rendered seamlessly from shared layout metadata.
     // Distinct top elevations (0.003..0.028) prevent overlap z-fighting while bottoms seat cleanly below outerSand (-0.05).
@@ -1156,6 +1184,50 @@ export class KingdomWorld implements PlayableWorld {
     // Outer perimeter stone boundary bollards
     for (const x of [-35.5, 35.5]) this.colliders.push({ x, z: -1, hx: 1, hz: 34, cos: 1, sin: 0 })
     for (const z of [-34, 32]) this.colliders.push({ x: 0, z, hx: 38, hz: 1, cos: 1, sin: 0 })
+
+    // Include the settlement and estate palms as well as the perimeter palms, without duplicates.
+    const registeredCrowns = new Set(this.palmCrowns)
+    this.scene.traverse(object => {
+      if (object.name === 'KingdomPalmCrown' && !registeredCrowns.has(object as THREE.Group)) {
+        this.palmCrowns.push(object as THREE.Group)
+      }
+    })
+  }
+
+  private buildAmbientDust(): void {
+    const count = 28
+    const positions = new Float32Array(count * 3)
+    this.ambientDustPhases = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) {
+      const raw = Math.sin(i * 31.7 + 4.9) * 43758.5453
+      const phase = raw - Math.floor(raw)
+      this.ambientDustPhases[i] = phase * Math.PI * 2
+      const angle = (i / count) * Math.PI * 2 + phase * 0.18
+      const radius = 25 + (i % 6) * 2.25
+      const offset = i * 3
+      positions[offset] = Math.cos(angle) * radius
+      positions[offset + 1] = 0.28 + (i % 5) * 0.24
+      positions[offset + 2] = Math.sin(angle) * radius * 0.82
+    }
+    this.ambientDustBase = positions.slice()
+
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const material = new THREE.PointsMaterial({
+      color: '#f3d9b1',
+      size: 0.14,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    })
+    const dust = new THREE.Points(geometry, material)
+    dust.name = 'KingdomDesertAmbientDust'
+    dust.frustumCulled = false
+    this.visualRes.geometries.push(geometry)
+    this.visualRes.materials.push(material)
+    this.ambientDust = dust
+    this.scene.add(dust)
   }
 
   private buildCharacters(): void {
