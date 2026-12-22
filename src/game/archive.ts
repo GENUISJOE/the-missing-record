@@ -487,16 +487,8 @@ export class ArchiveScene {
     const sun = new THREE.DirectionalLight('#ffe1ad', 3.4)
     sun.position.set(-25, 34, 18)
     sun.castShadow = true
-    sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize)
-    sun.shadow.camera.left = -34
-    sun.shadow.camera.right = 34
-    sun.shadow.camera.top = 30
-    sun.shadow.camera.bottom = -22
-    sun.shadow.camera.near = 1
-    sun.shadow.camera.far = 110
-    sun.shadow.bias = -0.00025
-    sun.shadow.normalBias = 0.035
     this.sun = sun
+    this.configureSunShadowCamera()
     this.scene.add(sun, sun.target)
 
     const bounceLight = new THREE.DirectionalLight('#f4c78d', 1.05)
@@ -781,13 +773,27 @@ export class ArchiveScene {
     this.controller.setCameraMode(mode)
   }
 
-  refreshQualitySettings(): void {
+  private configureSunShadowCamera(): void {
     const mapSize = this.renderer.shadowMapSize
     if (this.sun.shadow.mapSize.x !== mapSize || this.sun.shadow.mapSize.y !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize)
       this.sun.shadow.map?.dispose()
       this.sun.shadow.map = null
     }
+    const camera = this.sun.shadow.camera
+    camera.left = -34
+    camera.right = 34
+    camera.top = 30
+    camera.bottom = -22
+    camera.near = 1
+    camera.far = 110
+    camera.updateProjectionMatrix()
+    this.sun.shadow.bias = -0.00025
+    this.sun.shadow.normalBias = 0.035
+  }
+
+  refreshQualitySettings(): void {
+    this.configureSunShadowCamera()
     const enableShadows = this.renderer.quality !== 'low'
     this.galleryGroup?.traverse((obj) => {
       const mesh = obj as THREE.Mesh

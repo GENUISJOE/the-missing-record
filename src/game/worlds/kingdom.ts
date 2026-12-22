@@ -279,7 +279,12 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   private configureSunShadowCamera(): void {
-    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
+    const mapSize = Math.min(1024, this.renderer.shadowMapSize)
+    if (this.sunLight.shadow.mapSize.x !== mapSize || this.sunLight.shadow.mapSize.y !== mapSize) {
+      this.sunLight.shadow.mapSize.setScalar(mapSize)
+      this.sunLight.shadow.map?.dispose()
+      this.sunLight.shadow.map = null
+    }
     const camera = this.sunLight.shadow.camera
     camera.near = 4
     camera.far = 140

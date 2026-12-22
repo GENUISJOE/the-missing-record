@@ -225,15 +225,7 @@ export class LandWorld {
     this.sunLight = new THREE.DirectionalLight('#ffdfb0', 1.85)
     this.sunLight.position.set(42, 74, 38)
     this.sunLight.castShadow = true
-    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, renderer.shadowMapSize))
-    this.sunLight.shadow.camera.near = 4
-    this.sunLight.shadow.camera.far = 260
-    const sBounds = 110
-    this.sunLight.shadow.camera.left = -sBounds
-    this.sunLight.shadow.camera.right = sBounds
-    this.sunLight.shadow.camera.top = sBounds
-    this.sunLight.shadow.camera.bottom = -sBounds
-    this.sunLight.shadow.bias = -0.0005
+    this.configureSunShadowCamera()
     this.scene.add(this.sunLight)
     this.scene.add(this.sunLight.target)
 
@@ -557,12 +549,27 @@ export class LandWorld {
     this.inputLocked = locked
   }
 
-  refreshQualitySettings(): void {
-    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
-    if (this.sunLight.shadow.map) {
-      this.sunLight.shadow.map.dispose()
+  private configureSunShadowCamera(): void {
+    const mapSize = Math.min(1024, this.renderer.shadowMapSize)
+    if (this.sunLight.shadow.mapSize.x !== mapSize || this.sunLight.shadow.mapSize.y !== mapSize) {
+      this.sunLight.shadow.mapSize.setScalar(mapSize)
+      this.sunLight.shadow.map?.dispose()
       this.sunLight.shadow.map = null
     }
+    const camera = this.sunLight.shadow.camera
+    camera.near = 4
+    camera.far = 260
+    const bounds = 110
+    camera.left = -bounds
+    camera.right = bounds
+    camera.top = bounds
+    camera.bottom = -bounds
+    camera.updateProjectionMatrix()
+    this.sunLight.shadow.bias = -0.0005
+  }
+
+  refreshQualitySettings(): void {
+    this.configureSunShadowCamera()
     this.renderer.invalidateShadows?.()
   }
 
