@@ -42,8 +42,6 @@ export class GameLoop {
       this.handle = requestAnimationFrame(frame)
       const frameSeconds = Math.min((now - this.last) / 1000, this.maxFrameSeconds)
       this.last = now
-      let frameFailed = false
-      let frameError: unknown
       try {
         this.callbacks.beforeFrame?.(frameSeconds)
         if (!this.paused) {
@@ -76,21 +74,8 @@ export class GameLoop {
         // Failed updates may have partially advanced gameplay. Do not replay
         // their accumulated time, and keep the original error observable.
         this.resetAccumulator()
-        frameFailed = true
-        frameError = error
-      } finally {
-        try {
-          this.callbacks.afterFrame?.(frameSeconds)
-        } catch (error) {
-          // Cleanup errors must not hide the original frame failure.
-          if (!frameFailed) {
-            this.resetAccumulator()
-            frameFailed = true
-            frameError = error
-          }
-        }
+        throw error
       }
-      if (frameFailed) throw frameError
     }
     this.handle = requestAnimationFrame(frame)
   }
