@@ -1060,13 +1060,12 @@ export function buildWealthyEstate(
   }
   const upperFaceG = new THREE.Group()
   upperFaceG.rotation.y = faceG.rotation.y
+  // The upper room is offset on its roof terrace; local +Z follows the selected rotated façade.
   const upperFaceOffset = doorSide === 'n'
-    ? -(d * 0.42)
+    ? d * 0.3
     : doorSide === 's'
       ? d * 0.42
-      : doorSide === 'e'
-        ? w * 0.39
-        : -w * 0.39
+      : w * 0.39
   const upperWindowSpread = doorSide === 'e' || doorSide === 'w' ? d * 0.2 : w * 0.22
   const upperWindowY = h1 + h2 * 0.5 + 0.34
   for (const wx of [-upperWindowSpread, upperWindowSpread]) {
