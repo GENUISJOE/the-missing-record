@@ -478,6 +478,60 @@ describe('WorldManager transition lifecycle', () => {
     expect(fixture.controller.playerYaw).toBeCloseTo(2.1, 2)
   })
 
+  for (const world of ['land', 'economy', 'kingdom'] as const) {
+    for (const failure of ['active-world-detach', 'archive-attach'] as const) {
+      it(`keeps ${world.toUpperCase()} playable and preserves progress when full reset fails during ${failure}`, async () => {
+        const fixture = createFixture({
+          initialLandCollected: [LAND_EVIDENCE_ID],
+          initialEconomyCollected: [ECONOMY_EVIDENCE[0].id],
+          initialEconomyActivities: [ECONOMY_ACTIVITY_IDS[0]],
+          initialKingdomMissions: [KINGDOM_MISSION_IDS[0]],
+          initialKingdomState: { unfinishedRecordCollected: true },
+        })
+        for (const record of EVIDENCE) fixture.manager.collectEvidence(record.id)
+        if (world === 'land') await enterLand(fixture)
+        else if (world === 'economy') await enterEconomy(fixture)
+        else await enterKingdom(fixture)
+
+        const worlds = fixture.manager as unknown as Record<
+          'land' | 'economy' | 'kingdom',
+          { scene: THREE.Scene; detachPlayer(): void }
+        >
+        const activeWorld = worlds[world]
+        const previousEvidence = fixture.manager.getCollectedEvidenceIds()
+        expect(previousEvidence.length).toBeGreaterThan(0)
+        const detachSpy = vi.spyOn(activeWorld, 'detachPlayer')
+        const attachSpy = vi.spyOn(fixture.archive, 'attachPlayer')
+        if (failure === 'active-world-detach') {
+          detachSpy.mockImplementationOnce(() => { throw new Error(`injected ${world} detachment failure`) })
+        } else {
+          attachSpy.mockImplementationOnce(() => { throw new Error('injected Archive attachment failure during full reset') })
+        }
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          expect(fixture.manager.resetProgress()).toBe(false)
+          expect(fixture.manager.activeWorldId).toBe(world)
+          expect(fixture.controller.player.parent).toBe(activeWorld.scene)
+          expect(fixture.inputLocked).toBe(false)
+          expect(fixture.manager.getCollectedEvidenceIds()).toEqual(previousEvidence)
+          expect(detachSpy).toHaveBeenCalled()
+          if (failure === 'archive-attach') expect(attachSpy).toHaveBeenCalled()
+        } finally {
+          detachSpy.mockRestore()
+          attachSpy.mockRestore()
+          errorSpy.mockRestore()
+        }
+
+        // A failed full reset leaves the original world and progress intact; retry can succeed.
+        expect(fixture.manager.resetProgress()).toBe(true)
+        expect(fixture.manager.activeWorldId).toBe('archive')
+        expect(fixture.controller.player.parent).toBe(fixture.archive.scene)
+        expect(fixture.inputLocked).toBe(false)
+        expect(fixture.manager.getCollectedEvidenceIds()).toEqual([])
+      })
+    }
+  }
+
   for (const failure of ['active-world-detach', 'archive-attach'] as const) {
     it(`keeps the active world playable when replay reset fails during ${failure}`, async () => {
       const fixture = createFixture()
