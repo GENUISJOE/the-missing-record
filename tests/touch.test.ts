@@ -68,7 +68,8 @@ describe('touch controls focus lifecycle', () => {
     expect(stick.hasClass('is-active')).toBe(true)
     expect(jump.hasClass('is-down')).toBe(true)
     expect(input.setTouchButton).toHaveBeenLastCalledWith('jump', true)
-    expect(input.setTouchMove).toHaveBeenLastCalledWith(expect.any(Number), 0)
+    expect(input.setTouchMove.mock.lastCall?.[0]).toBeGreaterThan(0)
+    expect(input.setTouchMove.mock.lastCall?.[1]).toBeCloseTo(0)
 
     windowListeners.get('blur')?.forEach(handler => handler({}))
 
@@ -82,6 +83,7 @@ describe('touch controls focus lifecycle', () => {
     canvas.dispatch('pointerdown', { pointerType: 'touch', pointerId: 2, clientX: 80, clientY: 90 })
     windowListeners.get('pointermove')?.forEach(handler => handler({ pointerId: 2, clientX: 110, clientY: 90 }))
     expect(stick.hasClass('is-active')).toBe(true)
-    expect(input.setTouchMove).toHaveBeenLastCalledWith(expect.any(Number), 0)
+    expect(input.setTouchMove.mock.lastCall?.[0]).toBeGreaterThan(0)
+    expect(input.setTouchMove.mock.lastCall?.[1]).toBeCloseTo(0)
   })
 })
