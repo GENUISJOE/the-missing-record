@@ -483,7 +483,6 @@ describe('WorldManager transition lifecycle', () => {
       const fixture = createFixture()
       await enterEconomy(fixture)
       const economy = (fixture.manager as unknown as { economy: { scene: THREE.Scene; detachPlayer(): void; attachPlayer(): void } }).economy
-      const originalDetach = economy.detachPlayer.bind(economy)
       const detachSpy = vi.spyOn(economy, 'detachPlayer')
       const attachSpy = vi.spyOn(fixture.archive, 'attachPlayer')
       if (failure === 'active-world-detach') {
