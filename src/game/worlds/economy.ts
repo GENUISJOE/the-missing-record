@@ -306,6 +306,7 @@ export class EconomyWorld implements PlayableWorld {
   private readonly controller: ExplorerController
   private readonly visualRes: EconomyVisualResources
   private readonly skyDome: THREE.Mesh
+  private readonly sunLight: THREE.DirectionalLight
   private readonly chamberLight: THREE.PointLight
   private readonly disposables: Array<{ dispose: () => void }> = []
   private readonly colliders: BoxCollider[] = []
@@ -481,19 +482,11 @@ export class EconomyWorld implements PlayableWorld {
     this.scene.add(this.skyDome)
 
     this.scene.add(new THREE.HemisphereLight('#c8e4ff', '#8e623c', 1.15))
-    const sun = new THREE.DirectionalLight('#fff1cb', 2.55)
-    sun.position.set(-30, 38, 20)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(renderer.shadowMapSize, renderer.shadowMapSize)
-    sun.shadow.camera.near = 2
-    sun.shadow.camera.far = 140
-    sun.shadow.camera.left = -46
-    sun.shadow.camera.right = 46
-    sun.shadow.camera.top = 46
-    sun.shadow.camera.bottom = -46
-    sun.shadow.bias = -0.0004
-    sun.shadow.normalBias = 0.02
-    this.scene.add(sun, sun.target)
+    this.sunLight = new THREE.DirectionalLight('#fff1cb', 2.55)
+    this.sunLight.position.set(-30, 38, 20)
+    this.sunLight.castShadow = true
+    this.configureSunShadowCamera()
+    this.scene.add(this.sunLight, this.sunLight.target)
 
     this.chamberLight = new THREE.PointLight('#ffca74', 0, 18, 1.5)
     this.chamberLight.position.set(8, -0.8, 8.6)
@@ -572,7 +565,27 @@ export class EconomyWorld implements PlayableWorld {
           this.returnCompletion = resolve
         })
   }
+  private configureSunShadowCamera(): void {
+    const mapSize = this.renderer.shadowMapSize
+    if (this.sunLight.shadow.mapSize.x !== mapSize || this.sunLight.shadow.mapSize.y !== mapSize) {
+      this.sunLight.shadow.mapSize.set(mapSize, mapSize)
+      this.sunLight.shadow.map?.dispose()
+      this.sunLight.shadow.map = null
+    }
+    const camera = this.sunLight.shadow.camera
+    camera.near = 2
+    camera.far = 140
+    camera.left = -46
+    camera.right = 46
+    camera.top = 46
+    camera.bottom = -46
+    camera.updateProjectionMatrix()
+    this.sunLight.shadow.bias = -0.0004
+    this.sunLight.shadow.normalBias = 0.02
+  }
+
   refreshQualitySettings(): void {
+    this.configureSunShadowCamera()
     this.renderer.invalidateShadows?.()
   }
   isEvidenceCollected(id: string): boolean {
