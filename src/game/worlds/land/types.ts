@@ -197,7 +197,7 @@ export const ASSESSORS_OF_MAAT: ReadonlyArray<AssessorRecord> = [
   { index: 1, id: 'Assessor_01', name: 'بعيد الخطى', nome: 'أون (هليوبوليس)', iconography: 'human' },
   { index: 2, id: 'Assessor_02', name: 'محتضن اللهب', nome: 'خري عشا', iconography: 'uraeus' },
   { index: 3, id: 'Assessor_03', name: 'طويل الأنف', nome: 'خمنو (الأشمونين)', iconography: 'ibis' },
-  { index: 4, id: 'Assessor_04', name: 'آكل الظلال', nome: 'الفسطاط والكهف', iconography: 'jackal' },
+  { index: 4, id: 'Assessor_04', name: 'آكل الظلال', nome: 'غير محدد', iconography: 'jackal' },
   { index: 5, id: 'Assessor_05', name: 'مريع المظهر', nome: 'رستاو', iconography: 'ram' },
   { index: 6, id: 'Assessor_06', name: 'ذو الأسدين', nome: 'السماء المقدسة', iconography: 'hawk' },
   { index: 7, id: 'Assessor_07', name: 'ذي العينين الناريتين', nome: 'لوتوبوليس', iconography: 'uraeus' },
@@ -288,9 +288,9 @@ const JUDGMENT_STAGES: JudgmentStage[] = [
   {
     id: 'assessors-42',
     stepLabel: 'المرحلة 2 من 5 · القضاة الـ ٤٢ وإعلان البراءة',
-    title: 'أمام ٤٢ قاضيًا من أقاليم مصر العليا والسفلى',
+    title: 'أمام القضاة الـ ٤٢ في مشهد الحساب',
     focus: 'assessors',
-    historicalNote: 'يجلس على المصطبتين الغربية والشرقية ٢١ قاضيًا في كل جانب (٤٢ قاضيًا بالكامل)، يمثّلون أقاليم مصر ويستمعون إلى «إعلان البراءة» من الذنوب.',
+    historicalNote: 'تظهر في بعض النصوص والمشاهد الجنائزية المصرية هيئة من ٤٢ قاضيًا تستمع إلى إقرار المتوفى. ويعرضهم هذا النموذج التعليمي موزعين على جانبي القاعة لأغراض بصرية، دون أن يعني ذلك أنهم يمثلون تقسيمًا جغرافيًا ثابتًا لمصر.',
     prompt: 'يتقدّم المتوفى نحو صفوف القضاة الـ ٤٢ وتحت رعاية الإلهة ماعت: ما الإقرار الذي يردّده قبل بدء وزن قلبه؟',
     nextButtonLabel: 'بدء وزن القلب مع أنوبيس ←',
     options: [
@@ -313,7 +313,7 @@ const JUDGMENT_STAGES: JudgmentStage[] = [
     stepLabel: 'المرحلة 3 من 5 · ميزان أنوبيس وريشة ماعت',
     title: 'وزن القلب (إب) أمام ريشة الحق (ماعت)',
     focus: 'scale',
-    historicalNote: 'يضبط الإله أنوبيس كفّتي الميزان: القلب من العقيق الأحمر في الكفّة اليسرى، وريشة الإلهة ماعت في الكفّة اليمنى، بينما تترقّب عمّيت النتيجة.',
+    historicalNote: 'يضبط الإله أنوبيس كفّتي الميزان: يوضع قلب المتوفى في كفّة، وريشة الإلهة ماعت في الكفّة الأخرى، بينما تترقّب عمّيت النتيجة.',
     prompt: 'تتحرك كفتا الميزان الآن أمام عينيك بإشراف أنوبيس؛ ما الذي يحقّق تعادل القلب تمامًا مع ريشة ماعت؟',
     nextButtonLabel: 'تدوين النتيجة أمام تحوت وأوزوريس ←',
     options: [
