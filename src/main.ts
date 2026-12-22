@@ -3,7 +3,7 @@ import { Audio, computeAudioEnvelope } from './engine/audio'
 import { Input } from './engine/input'
 import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
-import type { Quality } from './engine/save'
+import { createResilientStorage, type StorageAdapter, type Quality } from './engine/save'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
 import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { LAND_EVIDENCE_ID } from './game/worlds/land'
@@ -39,9 +39,9 @@ if (cleanCaptureMode) document.body.classList.add('clean-capture')
 
 type SaveData = { collected: EvidenceId[]; landUnlocked?: boolean }
 
-function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
+function loadArchiveData(storage: StorageAdapter): { collected: EvidenceId[]; landUnlocked: boolean } {
   try {
-    const raw = localStorage.getItem(SAVE_KEY)
+    const raw = storage.getItem(SAVE_KEY)
     if (!raw) return { collected: [], landUnlocked: false }
     const parsed = JSON.parse(raw) as SaveData
     if (!Array.isArray(parsed.collected)) return { collected: [], landUnlocked: Boolean(parsed.landUnlocked) }
@@ -53,10 +53,10 @@ function loadArchiveData(): { collected: EvidenceId[]; landUnlocked: boolean } {
   }
 }
 
-function saveArchiveData(collected: EvidenceId[], landUnlocked = false): void {
+function saveArchiveData(storage: StorageAdapter, collected: EvidenceId[], landUnlocked = false): void {
   try {
     const uniqueCollected = Array.from(new Set(collected))
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
+    storage.setItem(SAVE_KEY, JSON.stringify({
       collected: uniqueCollected,
       landUnlocked: Boolean(landUnlocked),
       savedAt: new Date().toISOString(),
@@ -66,23 +66,24 @@ function saveArchiveData(collected: EvidenceId[], landUnlocked = false): void {
   }
 }
 
-function loadMuted(): boolean {
+function loadMuted(storage: StorageAdapter): boolean {
   try {
-    return localStorage.getItem(MUTE_KEY) === '1'
+    return storage.getItem(MUTE_KEY) === '1'
   } catch {
     return false
   }
 }
 
-function saveMuted(muted: boolean): void {
+function saveMuted(storage: StorageAdapter, muted: boolean): void {
   try {
-    localStorage.setItem(MUTE_KEY, muted ? '1' : '0')
+    storage.setItem(MUTE_KEY, muted ? '1' : '0')
   } catch {
     // Ignore blocked storage contexts.
   }
 }
 
 async function boot(): Promise<void> {
+  const storage = createResilientStorage()
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!
   const input = new Input(canvas)
   let audio: Audio | undefined
@@ -91,7 +92,7 @@ async function boot(): Promise<void> {
   } catch {
     audio = undefined
   }
-  let muted = loadMuted()
+  let muted = loadMuted(storage)
   let renderer: Renderer | undefined
   let scene: ArchiveScene | undefined
   let worlds: WorldManager | undefined
@@ -102,19 +103,19 @@ async function boot(): Promise<void> {
 
   const readLandState = (): LandPersistentState => {
     try {
-      return loadLandState(localStorage)
+      return loadLandState(storage)
     } catch {
       return { collected: [], clues: [], judgmentPassed: false, judgmentAnswers: {}, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     }
   }
   let landState = readLandState()
-  let economyProgress = loadEconomyProgress(localStorage)
-  let kingdomProgress = loadKingdomProgress(localStorage)
-  let archiveSequence: ArchiveSequenceState = loadArchiveSequence(localStorage)
-  const saveSequence = () => { try { saveArchiveSequence(localStorage, archiveSequence) } catch { /* blocked storage must not interrupt gameplay */ } }
+  let economyProgress = loadEconomyProgress(storage)
+  let kingdomProgress = loadKingdomProgress(storage)
+  let archiveSequence: ArchiveSequenceState = loadArchiveSequence(storage)
+  const saveSequence = () => { try { saveArchiveSequence(storage, archiveSequence) } catch { /* blocked storage must not interrupt gameplay */ } }
   const persistLandState = () => {
     try {
-      saveLandState(localStorage, landState)
+      saveLandState(storage, landState)
     } catch {
       // Blocked storage must not interrupt LAND gameplay.
     }
@@ -140,7 +141,7 @@ async function boot(): Promise<void> {
 
   const toggleMute = () => {
     muted = !muted
-    saveMuted(muted)
+    saveMuted(storage, muted)
     audio?.setVolumes(0.42, 0.7, muted)
     ui?.setMuted(muted)
     if (!muted) {
@@ -149,7 +150,7 @@ async function boot(): Promise<void> {
     }
   }
 
-  let archiveSave = loadArchiveData()
+  let archiveSave = loadArchiveData(storage)
 
   const sequenceReadiness = () => ({
     archiveEvidenceComplete: Boolean(scene?.progressComplete),
@@ -319,12 +320,12 @@ async function boot(): Promise<void> {
     archiveSequence = { deposited: [], finaleStarted: false, finaleCompleted: false, replayUnlocked: [] }
     saveSequence()
     archiveSave = { collected: [], landUnlocked: false }
-    saveArchiveData([], false)
+    saveArchiveData(storage, [], false)
     landState = { collected: [], clues: [], judgmentPassed: false, judgmentAnswers: {}, missionComplete: false, economyUnlocked: false, archiveRestored: false }
     persistLandState()
     economyProgress = { collected: [], activities: [] }
-    try { saveEconomyProgress(localStorage, economyProgress) } catch { /* storage may be unavailable */ }
-    try { saveKingdomProgress(localStorage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(localStorage) } catch { /* storage may be unavailable */ }
+    try { saveEconomyProgress(storage, economyProgress) } catch { /* storage may be unavailable */ }
+    try { saveKingdomProgress(storage, { missions: [], state: undefined, playerPose: undefined }); kingdomProgress = loadKingdomProgress(storage) } catch { /* storage may be unavailable */ }
     syncArchiveSequence()
     closeOverlay()
     ui.hideGameOver()
@@ -450,7 +451,7 @@ async function boot(): Promise<void> {
     initialEconomyPlayerPose: economyProgress.playerPose,
     onEconomyProgress: snapshot => {
       economyProgress = snapshot
-      try { saveEconomyProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+      try { saveEconomyProgress(storage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
       syncArchiveSequence()
     },
     initialKingdomMissions: kingdomProgress.missions,
@@ -458,7 +459,7 @@ async function boot(): Promise<void> {
     initialKingdomPlayerPose: kingdomProgress.playerPose,
     onKingdomProgress: snapshot => {
       kingdomProgress = snapshot
-      try { saveKingdomProgress(localStorage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
+      try { saveKingdomProgress(storage, snapshot) } catch { /* blocked storage must not interrupt gameplay */ }
       syncArchiveSequence()
     },
     onLandStateChange: next => {
@@ -477,20 +478,20 @@ async function boot(): Promise<void> {
     },
     onCategoryDiscoveriesCleared: category => {
       if (category === 'archive') {
-        saveArchiveData([], false)
+        saveArchiveData(storage, [], false)
       } else if (category === 'land') {
         landState = { ...landState, collected: [], clues: [] }
         persistLandState()
       } else if (category === 'economy') {
         try {
-          const cur = loadEconomyProgress(localStorage)
-          saveEconomyProgress(localStorage, { ...cur, collected: [] })
+          const cur = loadEconomyProgress(storage)
+          saveEconomyProgress(storage, { ...cur, collected: [] })
         } catch {
           // Blocked storage must not interrupt gameplay.
         }
       } else if (category === 'kingdom') {
         kingdomProgress = { ...kingdomProgress, state: { ...kingdomProgress.state, unfinishedRecordCollected: false } }
-        try { saveKingdomProgress(localStorage, kingdomProgress) } catch { /* blocked storage must not interrupt gameplay */ }
+        try { saveKingdomProgress(storage, kingdomProgress) } catch { /* blocked storage must not interrupt gameplay */ }
       }
       if (category !== 'archive') {
         archiveSequence = unlockWorldForReplay(archiveSequence, category)
