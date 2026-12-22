@@ -25,17 +25,20 @@ describe('GameLoop scheduling', () => {
   for (const phase of ['beforeFrame', 'step', 'render'] as const) {
     it(`continues after one ${phase} exception without swallowing the error or accumulating failed time`, () => {
       const error = new Error('frame failure')
-      const beforeFrame = vi.fn(); const step = vi.fn(); const render = vi.fn()
-      const callbacks = { beforeFrame, step, render }
+      const beforeFrame = vi.fn(); const step = vi.fn(); const render = vi.fn(); const afterFrame = vi.fn()
+      const callbacks = { beforeFrame, step, render, afterFrame }
       const loop = new GameLoop(callbacks)
       callbacks[phase].mockImplementationOnce(() => { throw error })
       loop.start()
       expect(() => frame(0.25)).toThrow(error)
+      expect(afterFrame).toHaveBeenCalledTimes(1)
+      expect(afterFrame).toHaveBeenLastCalledWith(0.25)
       expect(frames.size).toBe(1)
       step.mockClear(); render.mockClear()
       frame(0.02)
       expect(step).toHaveBeenCalledTimes(1)
       expect(render).toHaveBeenCalledTimes(1)
+      expect(afterFrame).toHaveBeenCalledTimes(2)
       expect(frames.size).toBe(1)
       loop.stop()
       expect(frames.size).toBe(0)
@@ -103,6 +106,30 @@ describe('gamepad sampling before simulation', () => {
       expect(f.consumed.filter(Boolean)).toHaveLength(1)
       expect(f.consumed.length).toBeGreaterThan(1)
     } finally { f.loop.stop(); f.input.dispose() }
+  })
+  it('clears an unconsumed gamepad press when a simulation step throws', () => {
+    const f = fixture()
+    let failFirstStep = true
+    const consumed: boolean[] = []
+    const loop = new GameLoop({
+      beforeFrame: dt => f.input.update(dt),
+      step: () => {
+        if (failFirstStep) {
+          failFirstStep = false
+          throw new Error('simulation step failed before consuming input')
+        }
+        consumed.push(f.input.consume('jump'))
+      },
+      render() {},
+      afterFrame: () => f.input.endFrame(),
+    })
+    try {
+      button(f.pad, 0, true)
+      loop.start()
+      expect(() => frame()).toThrow('simulation step failed before consuming input')
+      frame()
+      expect(consumed).toEqual([false])
+    } finally { loop.stop(); f.input.dispose() }
   })
   it('retains a short tap across high-refresh frames without a simulation step', () => {
     const f = fixture()
