@@ -700,7 +700,7 @@ async function boot(): Promise<void> {
         }
       }
     },
-    afterFrame: () => input.endFrame(),
+    afterStep: () => input.endFrame(),
   })
   loop.start()
 
