@@ -58,7 +58,18 @@ export class Input {
       if (!typing && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault()
     })
     on(window, 'keyup', e => this.keys.delete(e.code))
-    on(window, 'blur', () => this.keys.clear())
+    on(window, 'blur', () => {
+      this.keys.clear()
+      this.touchMove.x = 0
+      this.touchMove.y = 0
+      this.touchButtons.clear()
+      this.move.x = 0
+      this.move.y = 0
+      this.look.x = 0
+      this.look.y = 0
+      this.held_.clear()
+      this.pressed_.clear()
+    })
     on(window, 'gamepaddisconnected', e => {
       if (e.gamepad.index === this.padIndex) this.resetPad()
     })
