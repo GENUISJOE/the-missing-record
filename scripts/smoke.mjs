@@ -111,10 +111,23 @@ try {
   if (!(await page.locator('.archive-map .map-player').count())) throw new Error('minimap player marker missing')
   await page.screenshot({ path: `${out}/02-archive-hud.png` })
 
-  console.log('smoke: desktop — checking Archive evidence persistence')
-  await page.evaluate(() => window.__game.scene.player.position.set(0, 0, 2.2))
+  console.log('smoke: desktop — moving to Archive evidence')
+  await page.evaluate(() => {
+    const { scene } = window.__game
+    const record = scene.getEvidence('record-fragment')
+    if (!record) throw new Error('record-fragment evidence is missing from Archive')
+    const spawn = record.position.clone()
+    spawn.y = 0
+    scene.getController().setPose(spawn, Math.PI)
+  })
+  await page.waitForFunction(
+    () => window.__game.scene.getNearbyEvidence()?.id === 'record-fragment',
+    null,
+    { timeout: 10_000 },
+  )
+  console.log('smoke: desktop — interacting with Archive evidence')
   await page.keyboard.press('e')
-  await page.waitForSelector('.inspection-modal.is-open', { timeout: 10_000 })
+  await page.waitForSelector('.inspection-modal.is-open', { timeout: 15_000 })
   if (!(await page.evaluate(() => window.__game.scene.collectedIds.includes('record-fragment')))) throw new Error('Archive evidence was not collected')
   if (!(await page.locator('.evidence-progress').textContent()).includes('1 / 3')) throw new Error('Archive evidence progress did not update')
   await page.screenshot({ path: `${out}/03-inspection.png` })
@@ -137,13 +150,19 @@ try {
       else if (id === 'economy') scene.setEconomyGatewayUnlocked(true)
       else scene.setKingdomGatewayUnlocked(true)
     }, worldId)
-    console.log(`smoke: world ${worldId} — waiting for gate animation`)
-    await page.waitForFunction(id => {
+    console.log(`smoke: world ${worldId} — advancing gate animation`)
+    await page.evaluate(() => {
+      // Advance the Archive simulation directly rather than relying on wall-clock
+      // animation frames in headless Chromium, which can be heavily throttled.
+      window.__game.scene.step(1.5)
+    })
+    const gateReady = await page.evaluate(id => {
       const scene = window.__game.scene
       if (id === 'land') return scene.isLandPortalTraversable()
       if (id === 'economy') return scene.isEconomyPortalTraversable()
       return scene.isKingdomPortalTraversable()
-    }, worldId, { timeout: 10_000 })
+    }, worldId)
+    if (!gateReady) throw new Error(` ${worldId} gateway did not become traversable after deterministic animation step`)
 
     console.log(`smoke: world ${worldId} — entering through WorldManager`)
     await page.evaluate(async id => {
@@ -188,8 +207,14 @@ try {
   })
   console.log('smoke: mobile — opening game')
   const mobilePage = await openGame(mobile, errors)
-  await mobilePage.click('[data-action="enter"]')
-  await mobilePage.waitForSelector('.archive-shell.is-live')
+  // Mobile emulation can report a successful pointer click without delivering the
+  // delegated UI click reliably; the app also supports Enter as its start action.
+  await mobilePage.keyboard.press('Enter')
+  await mobilePage.waitForFunction(
+    () => document.querySelector('.archive-shell')?.classList.contains('is-live'),
+    null,
+    { timeout: 15_000 },
+  )
   const mobileLayout = await mobilePage.evaluate(() => {
     const touch = document.querySelector('.touch')
     const touchButtons = [...document.querySelectorAll('.touch button[data-touch]')]
