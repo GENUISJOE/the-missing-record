@@ -1224,7 +1224,7 @@ export class KingdomWorld implements PlayableWorld {
   private async loadPalettePieceModel(): Promise<void> {
     if (typeof window === 'undefined') return
     try {
-      const response = await fetch('/models/narmer-palette/narmer-palette.glb')
+      const response = await fetch(`${import.meta.env.BASE_URL}models/narmer-palette/narmer-palette.glb`)
       if (!response.ok) return
       const buffer = await response.arrayBuffer()
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {

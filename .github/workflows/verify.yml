@@ -78,6 +78,10 @@ jobs:
           GITHUB_PAGES: 'true'
       - name: Install Chromium for gallery model smoke test
         run: pnpm exec playwright install --with-deps chromium
+      - name: Verify gameplay on desktop, mobile, and all four worlds
+        run: pnpm smoke
+        env:
+          GITHUB_PAGES: 'true'
       - name: Verify all five gallery models in Chromium
         run: pnpm gallery:smoke
       - name: Upload GitHub Pages artifact
