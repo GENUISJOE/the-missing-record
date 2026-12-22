@@ -16,8 +16,8 @@ function button(p: Gamepad, index: number, down: boolean): void {
 function emit(type: string, event: any = {}): void {
   for (const listener of listeners.get(type) ?? []) listener(event)
 }
-function key(type: string, code: string, typing = false): void {
-  emit(type, { code, repeat: false, target: { matches: () => typing }, preventDefault: vi.fn() })
+function key(type: string, code: string, target: object = { closest: () => null, isContentEditable: false }): void {
+  emit(type, { code, repeat: false, target, preventDefault: vi.fn() })
 }
 beforeEach(() => {
   listeners = new Map(); pads = [pad()]
@@ -137,6 +137,19 @@ describe('input lifecycle', () => {
     input.update(1 / 30)
     const look = input.takeLook()
     expect(look.x).toBeCloseTo(0.18); expect(look.y).toBeCloseTo(0.18)
+  })
+
+  it('does not route keys from form controls into gameplay actions', () => {
+    const textInput = { closest: (selector: string) => selector.includes('input') ? {} : null, isContentEditable: false }
+    const button = { closest: (selector: string) => selector.includes('button') ? {} : null, isContentEditable: false }
+    key('keydown', 'Space', textInput)
+    key('keydown', 'KeyW', textInput)
+    key('keydown', 'KeyF', button)
+    input.update()
+    expect(input.move).toEqual({ x: 0, y: 0 })
+    expect(input.held('jump')).toBe(false)
+    expect(input.consume('jump')).toBe(false)
+    expect(input.consume('dash')).toBe(false)
   })
 
   it('buffers a keyboard tap until a fixed step consumes it', () => {
