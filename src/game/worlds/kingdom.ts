@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
@@ -42,7 +41,7 @@ import {
 } from './kingdom-visuals'
 import { KINGDOM_MISSION_IDS, type KingdomMissionId, type KingdomProgressSnapshot, type KingdomProgressState } from './kingdom-types'
 import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHudState, WorldInteraction } from './types'
-import { extractNarmerMissingSectionFragment, normalizeModelTemplate } from '../archive/statues'
+import { extractNarmerMissingSectionFragment, normalizeModelTemplate, parseGlbFromUrl } from '../archive/statues'
 
 export { KINGDOM_BOUNDS, KINGDOM_CAMERA_BOUNDS, KINGDOM_SPAWN, projectKingdomPoint } from './kingdom-layout'
 
@@ -128,6 +127,30 @@ const MISSION_LABELS: Record<KingdomMissionId, string> = {
   'vizier-grain': 'ساعد الوزير على تنظيم مخازن الغلال وتصحيح السجلات',
   'craftsman-bricks': 'شارك الحرفي في إعداد الطوب اللبن وإصلاح المبنى',
   'worker-textiles': 'شارك العامل الصناعي في نسج قطعة من الكتان',
+}
+
+function disposeImportedModelResources(root: THREE.Object3D, includeGeometry = true): void {
+  const geometries = new Set<THREE.BufferGeometry>()
+  const materials = new Set<THREE.Material>()
+  const textures = new Set<THREE.Texture>()
+
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh) return
+    if (includeGeometry && mesh.geometry) geometries.add(mesh.geometry)
+    const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const material of meshMaterials) {
+      if (!material) continue
+      materials.add(material)
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value)
+      }
+    }
+  })
+
+  textures.forEach(texture => texture.dispose())
+  materials.forEach(material => material.dispose())
+  geometries.forEach(geometry => geometry.dispose())
 }
 
 type KingdomOptions = {
@@ -235,15 +258,7 @@ export class KingdomWorld implements PlayableWorld {
     this.sunLight = new THREE.DirectionalLight('#ffdfb0', 2.05)
     this.sunLight.position.set(-26, 46, 22)
     this.sunLight.castShadow = true
-    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, renderer.shadowMapSize))
-    this.sunLight.shadow.camera.near = 4
-    this.sunLight.shadow.camera.far = 140
-    const sBounds = 44
-    this.sunLight.shadow.camera.left = -sBounds
-    this.sunLight.shadow.camera.right = sBounds
-    this.sunLight.shadow.camera.top = sBounds
-    this.sunLight.shadow.camera.bottom = -sBounds
-    this.sunLight.shadow.bias = -0.0005
+    this.configureSunShadowCamera()
     this.scene.add(this.sunLight, this.sunLight.target)
 
     this.buildSettlement()
@@ -261,6 +276,20 @@ export class KingdomWorld implements PlayableWorld {
       )
       this.renderer.invalidateShadows?.()
     })
+  }
+
+  private configureSunShadowCamera(): void {
+    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
+    const camera = this.sunLight.shadow.camera
+    camera.near = 4
+    camera.far = 140
+    const bounds = 44
+    camera.left = -bounds
+    camera.right = bounds
+    camera.top = bounds
+    camera.bottom = -bounds
+    camera.updateProjectionMatrix()
+    this.sunLight.shadow.bias = -0.0005
   }
 
   setInputLocked(locked: boolean): void {
@@ -291,7 +320,12 @@ export class KingdomWorld implements PlayableWorld {
   }
 
   refreshQualitySettings(): void {
-    this.sunLight.shadow.mapSize.setScalar(Math.min(1024, this.renderer.shadowMapSize))
+    this.configureSunShadowCamera()
+    const paletteShadowsEnabled = this.renderer.quality !== 'low'
+    this.palettePieceProp?.traverse(object => {
+      const mesh = object as THREE.Mesh
+      if (mesh.isMesh) mesh.castShadow = paletteShadowsEnabled && !mesh.userData.noCastShadow
+    })
     this.renderer.invalidateShadows?.()
   }
 
@@ -1348,20 +1382,28 @@ export class KingdomWorld implements PlayableWorld {
 
   private async loadPalettePieceModel(): Promise<void> {
     if (typeof window === 'undefined') return
+    let importedScene: THREE.Group | null = null
+    let attached = false
+
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}models/narmer-palette/narmer-palette.glb`)
-      if (!response.ok) return
-      const buffer = await response.arrayBuffer()
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-        new GLTFLoader().parse(buffer, '', resolve, reject)
-      })
-      const fragment = normalizeModelTemplate(gltf.scene, {
+      const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href)
+      const modelUrl = new URL('models/narmer-palette/narmer-palette.glb', baseUrl).href
+      importedScene = await parseGlbFromUrl(modelUrl, this.renderer.maxModelTextureSize)
+      if (!importedScene) return
+
+      // A world can be exited while the GLB is downloading or decoding.
+      if (this.disposed) {
+        disposeImportedModelResources(importedScene)
+        return
+      }
+
+      const fragment = normalizeModelTemplate(importedScene, {
         name: 'Narmer Palette missing fragment model',
         targetHeight: 1.35,
         maxFootprintX: 1.2,
         maxFootprintZ: 0.8,
         localYawOffset: Math.PI,
-        castShadow: true,
+        castShadow: this.renderer.quality !== 'low',
       })
       extractNarmerMissingSectionFragment(fragment, 1.35)
       fragment.updateMatrixWorld(true)
@@ -1371,12 +1413,18 @@ export class KingdomWorld implements PlayableWorld {
       fragment.position.y -= fragmentBounds.min.y
       fragment.position.z -= fragmentCenter.z
       fragment.rotation.y = 0
-      while (this.palettePieceProp.children.length > 0) {
-        this.palettePieceProp.remove(this.palettePieceProp.children[0])
-      }
+
+      // Keep the procedural fallback in the scene graph for clean disposal, but hide it once the real model is ready.
+      const fallback = this.palettePieceProp.getObjectByName('Narmer Palette procedural stone fragment')
+      if (fallback) fallback.visible = false
       this.palettePieceProp.add(fragment)
+      attached = true
+
+      // Geometry is disposed by the world's scene traversal; the GLB owns its own materials and textures.
+      this.disposables.push({ dispose: () => disposeImportedModelResources(fragment, false) })
       this.applyVisualState()
     } catch (error) {
+      if (importedScene && !attached) disposeImportedModelResources(importedScene)
       console.warn('Could not load the Narmer Palette fragment model:', error)
     }
   }
