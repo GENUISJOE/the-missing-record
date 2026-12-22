@@ -475,6 +475,23 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
     }
   }, 2, 2, maxAnisotropy))
 
+  // Date-palm bark has irregular horizontal growth rings and fine vertical fibres.
+  const palmBarkTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#795336'
+    ctx.fillRect(0, 0, w, h)
+    for (let y = 0; y < h; y += 18) {
+      const offset = Math.sin(y * 0.13) * 3
+      ctx.fillStyle = 'rgba(43,27,15,0.2)'
+      ctx.fillRect(0, y + offset, w, 3)
+      ctx.fillStyle = 'rgba(205,157,103,0.14)'
+      ctx.fillRect(0, y + 4 + offset, w, 2)
+    }
+    for (let x = 7; x < w; x += 17) {
+      ctx.fillStyle = 'rgba(42,27,16,0.12)'
+      ctx.fillRect(x + Math.sin(x * 0.21) * 3, 0, 2, h)
+    }
+  }, 1, 2, maxAnisotropy))
+
   const linenTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#ebe0c7'
     ctx.fillRect(0, 0, w, h)
@@ -604,7 +621,7 @@ export function createKingdomVisualResources(maxAnisotropy = 4): KingdomVisualRe
     skinWarm: trackMat(new THREE.MeshStandardMaterial({ color: '#b16a40', roughness: 0.72 })),
     skinSunned: trackMat(new THREE.MeshStandardMaterial({ color: '#995734', roughness: 0.78 })),
     hairDark: trackMat(new THREE.MeshStandardMaterial({ color: '#1f1714', roughness: 0.78 })),
-    palmTrunk: trackMat(new THREE.MeshStandardMaterial({ color: '#795336', roughness: 0.94 })),
+    palmTrunk: trackMat(new THREE.MeshStandardMaterial({ map: palmBarkTex, color: '#94704a', roughness: 0.94 })),
     palmFrond: trackMat(new THREE.MeshStandardMaterial({ color: '#467a36', roughness: 0.76, side: THREE.DoubleSide })),
     waterPool: trackMat(new THREE.MeshStandardMaterial({ color: '#2b7d97', roughness: 0.16, metalness: 0.18 })),
     scroll: trackMat(new THREE.MeshStandardMaterial({ map: scrollTex, emissive: '#6e4918', emissiveIntensity: 0.28, roughness: 0.72 })),
@@ -829,17 +846,33 @@ export function buildDatePalm(res: KingdomVisualResources, height = 6.6, seed = 
   const { mats } = res
   const { box } = makePrims(res)
   const palm = new THREE.Group()
+  palm.name = 'KingdomDatePalm'
   const trunkGeo = res.geo.palmTrunk()
   const bend = 0.22
+  const noise = (value: number): number => {
+    const raw = Math.sin(value * 12.9898 + 78.233) * 43758.5453
+    return raw - Math.floor(raw)
+  }
 
   const lean = seed * 1.4
+  const leanZ = (noise(seed + 2.4) - 0.5) * 0.13
+  const leanX = (noise(seed + 8.1) - 0.5) * 0.07
   const trunk = new THREE.Mesh(trunkGeo, mats.palmTrunk)
   trunk.scale.set(1, height, 1)
   trunk.rotation.y = lean
+  trunk.rotation.z = leanZ
+  trunk.rotation.x = leanX
   palm.add(trunk)
 
   const crown = new THREE.Group()
-  crown.position.set(Math.cos(lean) * bend, height, -Math.sin(lean) * bend)
+  crown.name = 'KingdomPalmCrown'
+  crown.userData.windPhase = noise(seed + 17.3) * Math.PI * 2
+  crown.userData.windAmplitude = 0.014 + noise(seed + 23.7) * 0.018
+  crown.position.set(
+    -Math.sin(leanZ) * height + Math.cos(lean) * bend,
+    Math.cos(leanZ) * Math.cos(leanX) * height,
+    Math.sin(leanX) * height - Math.sin(lean) * bend,
+  )
   const datesGeo = res.geo.palmDates()
   for (let d = 0; d < 3; d += 1) {
     const a = (d / 3) * Math.PI * 2
@@ -849,13 +882,15 @@ export function buildDatePalm(res: KingdomVisualResources, height = 6.6, seed = 
     crown.add(dates)
   }
   for (let f = 0; f < 9; f += 1) {
-    const fa = (f / 9) * Math.PI * 2 + (seed % 3) * 0.2
+    const variation = noise(seed * 1.7 + f * 9.13)
+    const length = 0.84 + variation * 0.34
+    const fa = (f / 9) * Math.PI * 2 + (seed % 3) * 0.2 + (variation - 0.5) * 0.12
     const arm = new THREE.Group()
     arm.rotation.y = fa
-    const inner = box(0.24, 0.045, 1.42, 0, 0.26, 0.7, mats.palmFrond)
-    inner.rotation.x = -0.36
-    const outer = box(0.18, 0.038, 1.22, 0, 0.12, 1.78, mats.palmFrond)
-    outer.rotation.x = 0.42
+    const inner = box(0.24 * length, 0.045, 1.42 * length, 0, 0.26, 0.7 * length, mats.palmFrond)
+    inner.rotation.x = -0.31 - variation * 0.12
+    const outer = box(0.16 * length, 0.036, 1.22 * length, 0, 0.12 + variation * 0.07, 1.78 * length, mats.palmFrond)
+    outer.rotation.x = 0.3 + variation * 0.2
     arm.add(inner, outer)
     crown.add(arm)
   }
@@ -1749,8 +1784,9 @@ export function stepKingdomNpcRig(
   }
 }
 
-export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Scene): void {
+export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Scene): THREE.Group[] {
   const { mats } = res
+  const windCrowns: THREE.Group[] = []
   // Expansive desert sand floor extending far beyond KINGDOM_BOUNDS so zero slab edges show
   const outerSand = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), mats.sandDesert)
   outerSand.rotation.x = -Math.PI / 2
@@ -1759,27 +1795,80 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
   res.geometries.push(outerSand.geometry)
   scene.add(outerSand)
 
-  // Smooth sweeping perimeter desert dunes beyond playable bounds
-  const duneCoords: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-64, -56, 30, 3.6, 20],
-    [0, -64, 42, 4.1, 22],
-    [64, -54, 32, 3.8, 20],
-    [68, 4, 24, 3.4, 34],
-    [62, 56, 34, 4.0, 22],
-    [0, 62, 42, 3.6, 20],
-    [-62, 54, 32, 3.5, 22],
-    [-68, -4, 24, 3.2, 34],
+  // Four shared, gently asymmetric low-poly dune profiles replace the identical smooth half-spheres.
+  const createDuneGeometry = (seed: number): THREE.BufferGeometry => {
+    const segments = 32
+    const rings = 8
+    const positions: number[] = [0, 0.96 + Math.sin(seed * 2.1) * 0.035, 0]
+    const indices: number[] = []
+    for (let ring = 1; ring <= rings; ring += 1) {
+      const radius = ring / rings
+      for (let segment = 0; segment < segments; segment += 1) {
+        const angle = (segment / segments) * Math.PI * 2
+        const warp = 1
+          + Math.sin(angle * 2 + seed) * 0.09
+          + Math.cos(angle * 3 - seed * 0.7) * 0.035
+        const crest = 0.9
+          + Math.sin(angle + seed * 1.3) * 0.075
+          + Math.cos(angle * 2 - seed) * 0.035
+        const x = Math.cos(angle) * radius * warp
+        const z = Math.sin(angle) * radius * warp
+        const y = Math.pow(Math.max(0, 1 - radius * radius), 0.82) * crest
+        positions.push(x, y, z)
+      }
+    }
+    for (let segment = 0; segment < segments; segment += 1) {
+      const next = (segment + 1) % segments
+      indices.push(0, 1 + segment, 1 + next)
+    }
+    for (let ring = 0; ring < rings - 1; ring += 1) {
+      const innerStart = 1 + ring * segments
+      const outerStart = innerStart + segments
+      for (let segment = 0; segment < segments; segment += 1) {
+        const next = (segment + 1) % segments
+        const a = innerStart + segment
+        const b = innerStart + next
+        const c = outerStart + segment
+        const d = outerStart + next
+        indices.push(a, c, b, b, c, d)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(indices)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+
+  const duneGeometries = [0.2, 1.1, 2.2, 3.4].map(seed => {
+    const geometry = createDuneGeometry(seed)
+    res.geometries.push(geometry)
+    return geometry
+  })
+  const duneCoords: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
+    [-64, -56, 30, 3.6, 20, 0, 0.18],
+    [0, -64, 42, 4.1, 22, 1, -0.08],
+    [64, -54, 32, 3.8, 20, 2, -0.28],
+    [68, 4, 24, 3.4, 34, 3, 0.36],
+    [62, 56, 34, 4.0, 22, 1, 0.12],
+    [0, 62, 42, 3.6, 20, 2, 0.02],
+    [-62, 54, 32, 3.5, 22, 3, -0.34],
+    [-68, -4, 24, 3.2, 34, 0, 0.26],
+    [-91, -76, 46, 2.5, 27, 2, 0.1],
+    [92, -82, 42, 2.3, 30, 3, -0.18],
+    [-96, 78, 43, 2.4, 28, 1, 0.24],
+    [94, 86, 48, 2.6, 30, 0, -0.12],
   ]
-  const duneGeo = res.geo.hemi(24, 14, Math.PI * 0.5)
-  for (const [dx, dz, sx, sy, sz] of duneCoords) {
-    const dune = new THREE.Mesh(duneGeo, mats.sandDune)
+  for (const [dx, dz, sx, sy, sz, variant, rotation] of duneCoords) {
+    const dune = new THREE.Mesh(duneGeometries[variant], mats.sandDune)
     dune.position.set(dx, -0.25, dz)
     dune.scale.set(sx, sy, sz)
+    dune.rotation.y = rotation
     dune.receiveShadow = true
     scene.add(dune)
   }
 
-  // Natural low mudbrick parapet markers at playable perimeter without sealing off vistas
+  // Natural date palms frame the playable perimeter; each crown is returned for the world wind step.
   for (const px of [KINGDOM_BOUNDS.minX + 1.5, KINGDOM_BOUNDS.maxX - 1.5]) {
     for (let pz = -26; pz <= 26; pz += 13) {
       const palm = buildDatePalm(res, 5.8 + (Math.abs(pz) % 3) * 0.6, px + pz)
@@ -1788,6 +1877,9 @@ export function buildDesertHorizon(res: KingdomVisualResources, scene: THREE.Sce
         if ((c as THREE.Mesh).isMesh) c.castShadow = !c.userData.noCastShadow
       })
       scene.add(palm)
+      const crown = palm.getObjectByName('KingdomPalmCrown')
+      if (crown) windCrowns.push(crown as THREE.Group)
     }
   }
+  return windCrowns
 }
