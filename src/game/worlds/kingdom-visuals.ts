@@ -1129,14 +1129,14 @@ export function buildRoyalPalace(
     sideFacade.position.set(1.8, 0, side * 6.3)
     if (side < 0) sideFacade.rotation.y = Math.PI
     for (const wx of [-2.55, 2.55]) {
-      addInsetWindow(sideFacade, box, wx, 3.85, 0.035, 1.0, 1.5, mats.limestoneTrim, mats.lapis)
+      addInsetWindow(sideFacade, box, wx, 3.85, 0, 1.0, 1.5, mats.limestoneTrim, mats.lapis)
     }
     g.add(sideFacade)
 
     const clerestoryFacade = new THREE.Group()
     clerestoryFacade.position.set(2.4, 0, side * 4.2)
     if (side < 0) clerestoryFacade.rotation.y = Math.PI
-    addInsetWindow(clerestoryFacade, box, 0, 9.78, 0.035, 1.08, 1.05, mats.limestoneTrim, mats.lapis)
+    addInsetWindow(clerestoryFacade, box, 0, 9.78, 0, 1.08, 1.05, mats.limestoneTrim, mats.lapis)
     g.add(clerestoryFacade)
   }
 
