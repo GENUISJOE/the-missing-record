@@ -34,10 +34,11 @@ function storage() {
 function createWorld(options: ConstructorParameters<typeof EconomyWorld>[3] = {}) {
   const pressed = new Set<string>()
   const input = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: () => false, consume: (action: string) => pressed.delete(action), takeLook: () => ({ x: 0, y: 0 }), unlockPointer: vi.fn() } as unknown as Input
-  const renderer = { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() } as unknown as Renderer
+  const rendererState = { shadowMapSize: 64, render: vi.fn(), invalidateShadows: vi.fn() }
+  const renderer = rendererState as unknown as Renderer
   const controller = new ExplorerController(renderer, input)
   const world = new EconomyWorld(renderer, controller, input, options)
-  return { world, controller, pressed, input }
+  return { world, controller, pressed, input, rendererState }
 }
 
 function interactAt(controller: ExplorerController, pressed: Set<string>, x: number, z: number) {
@@ -46,6 +47,30 @@ function interactAt(controller: ExplorerController, pressed: Set<string>, x: num
 }
 
 describe('Economy Phase 1 agriculture and irrigation', () => {
+  it('resizes the sun shadow map and refreshes its orthographic projection when quality changes', () => {
+    const { world, rendererState } = createWorld()
+    const sun = world.scene.children.find(
+      (object): object is THREE.DirectionalLight => (object as THREE.DirectionalLight).isDirectionalLight === true,
+    )
+    expect(sun).toBeDefined()
+    if (!sun) return
+
+    expect(sun.shadow.mapSize.x).toBe(64)
+    const initialProjection = sun.shadow.camera.projectionMatrix.clone()
+
+    // Simulate a quality change and a stale, externally modified shadow-camera projection.
+    rendererState.shadowMapSize = 128
+    sun.shadow.camera.left = -12
+    world.refreshQualitySettings()
+
+    expect(sun.shadow.mapSize.x).toBe(128)
+    expect(sun.shadow.mapSize.y).toBe(128)
+    expect(sun.shadow.camera.left).toBe(-46)
+    expect(sun.shadow.camera.projectionMatrix.equals(initialProjection)).toBe(true)
+    expect(rendererState.invalidateShadows).toHaveBeenCalled()
+    world.dispose()
+  })
+
   it('round-trips validated activity state and ignores invalid state entries', () => {
     const store = storage()
     saveEconomyProgress(store, { collected: ['economy-broken-seal', 'economy-broken-seal'], activities: ['irrigation', 'not-valid'] as never[], state: { irrigationGatesOpen: true, plantedPlots: ['furrow-west', 'bad'], harvestedSections: ['crop-centre'], produce: 2.8, fishingStarted: true, fishCaught: 3, boatCargoLoaded: true, boatCargoProduce: 1, boatCargoFish: 3, boatJourneyProgress: 0.42 }, playerPose: { x: 12.12, y: 0, z: 3.66, yaw: 1.2 } })
