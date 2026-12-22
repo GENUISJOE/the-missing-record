@@ -496,7 +496,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
   addCorridorWall(ctx, giza, -26.7, 4.0, -120.0, 0.45, 2.7, 2.4, mats.gizaLimestone)
   ctx.addFloor({ minX: -26.5, maxX: -20.2, minZ: -121.1, maxZ: -118.9, yStart: 4.2, priority: 6 })
 
-  // Grand Gallery (1.85m width, 7 corbeled courses architecture + sealed south/north end gables)
+  // Grand Gallery (1.85m width, corbelled limestone side walls + sealed south/north end gables)
   addSlopedCorridor(ctx, giza, -21.2, 1.85, 6.2, -120.0, 4.2, -109.0, 8.6, mats.gizaLimestone, 8, [{ side: 'west', zMin: -121.4, zMax: -118.6 }])
   giza.add(makeBox(2.4, 6.6, 0.5, -21.2, 7.6, -120.3, mats.gizaLimestone))
   giza.add(makeBox(2.4, 3.4, 0.5, -21.2, 13.5, -109.2, mats.gizaLimestone))
@@ -517,7 +517,7 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     title: 'البهو العظيم — هرم خوفو',
     subtitle: 'جدران حجرية متدرجة نحو الداخل (التدريج الكابولي)',
     location: 'الهرم الأكبر (خوفو) · البهو العظيم',
-    fact: 'يُعد البهو العظيم ممرًا صاعدًا شاهق الارتفاع ذا جدران حجرية متدرجة نحو الداخل في سبع طبقات (التدريج الكابولي) لتوزيع ثقل الكتل الحجرية الهائلة أعلى حجرة الملك.',
+    fact: 'يُعد البهو العظيم ممرًا صاعدًا شاهق الارتفاع داخل هرم خوفو، وتتميز جدرانه الحجرية بتدرّجها نحو الداخل بأسلوب البناء الكابولي، ويقود إلى الممرات المؤدية إلى حجرة الملك.',
     reference: 'الوحدة الثانية — الهندسة المعمارية في الهرم الأكبر.',
     position: new THREE.Vector3(-21.2, 6.4, -114.5),
   })
@@ -730,8 +730,8 @@ export function buildGizaAndMastabas(ctx: LandBuildContext, mats: LandMaterials)
     title: 'مقصورة القرابين والباب الوهمي — المصطبة',
     subtitle: 'تطور المقبرة المصرية القديمة (المصطبة)',
     location: 'جبانة المصاطب · المصطبة المستكشفة',
-    fact: 'كانت المصطبة المرحلة التي سبقت بناء الأهرامات، وتتكون من بناء مستطيل فوق سطح الأرض يضم مقصورة للقرابين وبابًا وهميًا منقوشًا، تعلو حجرة دفن تحت الأرض.',
-    reference: 'الوحدة الثانية — تطور المقابر المصرية القديمة من الحفرة إلى المصطبة فالهرم.',
+    fact: 'كانت المصاطب من أنواع المقابر المستخدمة قبل عصر الأهرامات وخلاله، واستمر استخدامها بعد ذلك أيضًا. وكان البناء العلوي غالبًا مستطيلًا ويضم مقصورة للقرابين وبابًا وهميًا، بينما تقع حجرة الدفن أسفل الأرض.',
+    reference: 'Harvard University, Digital Giza — “What is a mastaba tomb?”; The Metropolitan Museum of Art — “Mastaba Tomb of Perneb”.',
     position: new THREE.Vector3(53.4, 1.2, -104.0),
   })
 
