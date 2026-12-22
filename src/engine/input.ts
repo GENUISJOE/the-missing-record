@@ -56,6 +56,8 @@ export class Input {
   private touchMove = { x: 0, y: 0 }
   private touchButtons = new Set<Action>()
   private padPrev: boolean[] = []
+  /** After focus loss, ignore gamepad input until every axis and button is released. */
+  private padNeedsNeutralRelease = false
   private padIndex = -1
   private padId = ''
   private listeners: Array<() => void> = []
@@ -87,6 +89,7 @@ export class Input {
       this.look.y = 0
       this.held_.clear()
       this.pressed_.clear()
+      this.padNeedsNeutralRelease = true
     }
     on(window, 'blur', clearActiveInput)
     const onVisibilityChange = () => {
@@ -166,28 +169,38 @@ export class Input {
       if (pad.index !== this.padIndex || pad.id !== this.padId) this.padPrev = []
       this.padIndex = pad.index
       this.padId = pad.id
-      const dead = (v: number) => (Math.abs(v) < 0.18 ? 0 : v)
-      const lx = dead(pad.axes[0] ?? 0)
-      const ly = dead(pad.axes[1] ?? 0)
-      const rx = dead(pad.axes[2] ?? 0)
-      const ry = dead(pad.axes[3] ?? 0)
-      const padActive = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || pad.buttons.some(b => b.pressed)
-      if (padActive) this.method = 'gamepad'
-      const dx = (pad.buttons[15]?.pressed ? 1 : 0) - (pad.buttons[14]?.pressed ? 1 : 0)
-      const dy = (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
-      if (lx !== 0 || ly !== 0 || dx !== 0 || dy !== 0) {
-        x = dx || lx
-        y = dy || -ly
+      const buttonState = pad.buttons.map(button => button.pressed)
+      if (this.padNeedsNeutralRelease) {
+        // A held control may have changed while requestAnimationFrame was suspended in the background.
+        // Re-baseline it, but do not let stale axes/buttons move the player or create a fresh press.
+        this.padPrev = buttonState
+        const axesNeutral = pad.axes.every(axis => Math.abs(axis) < 0.18)
+        const buttonsNeutral = buttonState.every(pressed => !pressed)
+        if (axesNeutral && buttonsNeutral) this.padNeedsNeutralRelease = false
+      } else {
+        const dead = (v: number) => (Math.abs(v) < 0.18 ? 0 : v)
+        const lx = dead(pad.axes[0] ?? 0)
+        const ly = dead(pad.axes[1] ?? 0)
+        const rx = dead(pad.axes[2] ?? 0)
+        const ry = dead(pad.axes[3] ?? 0)
+        const padActive = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || buttonState.some(Boolean)
+        if (padActive) this.method = 'gamepad'
+        const dx = (pad.buttons[15]?.pressed ? 1 : 0) - (pad.buttons[14]?.pressed ? 1 : 0)
+        const dy = (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
+        if (lx !== 0 || ly !== 0 || dx !== 0 || dy !== 0) {
+          x = dx || lx
+          y = dy || -ly
+        }
+        // Preserve the 60 Hz turn rate at every render frequency.
+        this.look.x += rx * 2.7 * frameSeconds
+        this.look.y += ry * 2.7 * frameSeconds
+        for (const [action, buttons] of Object.entries(PAD_BINDINGS) as [Action, number[]][]) {
+          if (buttons.some(i => pad.buttons[i]?.pressed)) this.held_.add(action)
+          // Alternate bindings are independent physical presses, even when another is held.
+          if (buttons.some(i => pad.buttons[i]?.pressed && !this.padPrev[i])) this.pressed_.add(action)
+        }
+        this.padPrev = buttonState
       }
-      // Preserve the 60 Hz turn rate at every render frequency.
-      this.look.x += rx * 2.7 * frameSeconds
-      this.look.y += ry * 2.7 * frameSeconds
-      for (const [action, buttons] of Object.entries(PAD_BINDINGS) as [Action, number[]][]) {
-        if (buttons.some(i => pad.buttons[i]?.pressed)) this.held_.add(action)
-        // Alternate bindings are independent physical presses, even when another is held.
-        if (buttons.some(i => pad.buttons[i]?.pressed && !this.padPrev[i])) this.pressed_.add(action)
-      }
-      this.padPrev = pad.buttons.map(b => b.pressed)
     } else this.resetPad()
     const len = Math.hypot(x, y)
     this.move.x = len > 1 ? x / len : x
