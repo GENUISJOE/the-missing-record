@@ -111,10 +111,23 @@ try {
   if (!(await page.locator('.archive-map .map-player').count())) throw new Error('minimap player marker missing')
   await page.screenshot({ path: `${out}/02-archive-hud.png` })
 
-  console.log('smoke: desktop — checking Archive evidence persistence')
-  await page.evaluate(() => window.__game.scene.player.position.set(0, 0, 2.2))
+  console.log('smoke: desktop — moving to Archive evidence')
+  await page.evaluate(() => {
+    const { scene } = window.__game
+    const record = scene.getEvidence('record-fragment')
+    if (!record) throw new Error('record-fragment evidence is missing from Archive')
+    const spawn = record.position.clone()
+    spawn.y = 0
+    scene.getController().setPose(spawn, Math.PI)
+  })
+  await page.waitForFunction(
+    () => window.__game.scene.getNearbyEvidence()?.id === 'record-fragment',
+    null,
+    { timeout: 10_000 },
+  )
+  console.log('smoke: desktop — interacting with Archive evidence')
   await page.keyboard.press('e')
-  await page.waitForSelector('.inspection-modal.is-open', { timeout: 10_000 })
+  await page.waitForSelector('.inspection-modal.is-open', { timeout: 15_000 })
   if (!(await page.evaluate(() => window.__game.scene.collectedIds.includes('record-fragment')))) throw new Error('Archive evidence was not collected')
   if (!(await page.locator('.evidence-progress').textContent()).includes('1 / 3')) throw new Error('Archive evidence progress did not update')
   await page.screenshot({ path: `${out}/03-inspection.png` })
