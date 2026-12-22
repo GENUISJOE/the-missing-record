@@ -665,7 +665,7 @@ export class KingdomWorld implements PlayableWorld {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.controller.detach()
+    if (this.controller.player.parent === this.scene) this.controller.detach()
     const disposedGeos = new Set<THREE.BufferGeometry>()
     this.scene.traverse(obj => {
       const mesh = obj as THREE.Mesh
