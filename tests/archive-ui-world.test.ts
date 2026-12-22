@@ -74,6 +74,13 @@ function makeUi(
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ArchiveUi multi-world presentation', () => {
+  it('binds the mobile inspect button to the interact action, not dash', () => {
+    const root = new ElementStub()
+    makeUi(root)
+    expect(root.innerHTML).toContain('data-touch="interact">فحص</button>')
+    expect(root.innerHTML).not.toContain('data-touch="dash">فحص</button>')
+  })
+
   it('shows save feedback for Archive and LAND discoveries and includes both in the shared notebook', () => {
     const root = new ElementStub()
     const ui = makeUi(root)
