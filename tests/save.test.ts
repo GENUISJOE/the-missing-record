@@ -58,6 +58,44 @@ describe('save', () => {
     }
   })
 
+  it('falls back to page memory when localStorage methods throw', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const existing = new Map([['existing', 'before failure']])
+    const blockedStorage = {
+      getItem: (key: string) => existing.get(key) ?? null,
+      setItem: () => { throw new Error('quota exceeded') },
+    }
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: blockedStorage })
+    try {
+      const storage = createResilientStorage()
+      expect(storage.getItem('existing')).toBe('before failure')
+      expect(() => storage.setItem('progress', 'saved')).not.toThrow()
+      expect(storage.getItem('existing')).toBe('before failure')
+      expect(storage.getItem('progress')).toBe('saved')
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+      else delete (globalThis as { localStorage?: Storage }).localStorage
+    }
+  })
+
+  it('switches to page memory when localStorage reads are denied', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const blockedStorage = {
+      getItem: () => { throw new Error('storage access denied') },
+      setItem: () => { throw new Error('storage access denied') },
+    }
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: blockedStorage })
+    try {
+      const storage = createResilientStorage()
+      expect(storage.getItem('progress')).toBeNull()
+      expect(() => storage.setItem('progress', 'saved')).not.toThrow()
+      expect(storage.getItem('progress')).toBe('saved')
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+      else delete (globalThis as { localStorage?: Storage }).localStorage
+    }
+  })
+
   it('persists through storage and survives storage errors', () => {
     const mem = new Map<string, string>()
     const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) }

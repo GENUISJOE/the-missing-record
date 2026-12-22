@@ -29,19 +29,49 @@ export type StorageAdapter = Pick<Storage, 'getItem' | 'setItem'>
 
 /** Resolve browser storage safely, falling back to a page-lifetime memory adapter. */
 export function createResilientStorage(): StorageAdapter {
+  const values = new Map<string, string>()
+  let storage: Storage | undefined
+  let memoryOnly = false
+
   try {
-    const storage = globalThis.localStorage
-    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
-      return storage
+    const candidate = globalThis.localStorage
+    if (candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function') {
+      storage = candidate
     }
   } catch {
     // Restricted browser contexts can throw while reading the localStorage property itself.
   }
 
-  const values = new Map<string, string>()
+  const switchToMemory = () => {
+    memoryOnly = true
+    storage = undefined
+  }
+
   return {
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => { values.set(key, String(value)) },
+    getItem(key) {
+      if (!storage || memoryOnly) return values.get(key) ?? null
+      try {
+        const value = storage.getItem(key)
+        if (value === null) values.delete(key)
+        else values.set(key, value)
+        return value
+      } catch {
+        // Some browsers expose localStorage but deny its methods in the current context.
+        switchToMemory()
+        return values.get(key) ?? null
+      }
+    },
+    setItem(key, value) {
+      const serialized = String(value)
+      // Keep a session copy so a later storage failure does not discard this write.
+      values.set(key, serialized)
+      if (!storage || memoryOnly) return
+      try {
+        storage.setItem(key, serialized)
+      } catch {
+        switchToMemory()
+      }
+    },
   }
 }
 
