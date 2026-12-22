@@ -971,7 +971,8 @@ export class KingdomWorld implements PlayableWorld {
 
   private buildSettlement(): void {
     const { mats, geo } = this.visualRes
-    buildDesertHorizon(this.visualRes, this.scene)
+    const horizonCrowns = buildDesertHorizon(this.visualRes, this.scene)
+    this.palmCrowns.push(...horizonCrowns)
 
     // Flagstone streets & central plazas rendered seamlessly from shared layout metadata.
     // Distinct top elevations (0.003..0.028) prevent overlap z-fighting while bottoms seat cleanly below outerSand (-0.05).
@@ -1183,6 +1184,50 @@ export class KingdomWorld implements PlayableWorld {
     // Outer perimeter stone boundary bollards
     for (const x of [-35.5, 35.5]) this.colliders.push({ x, z: -1, hx: 1, hz: 34, cos: 1, sin: 0 })
     for (const z of [-34, 32]) this.colliders.push({ x: 0, z, hx: 38, hz: 1, cos: 1, sin: 0 })
+
+    // Include the settlement and estate palms as well as the perimeter palms, without duplicates.
+    const registeredCrowns = new Set(this.palmCrowns)
+    this.scene.traverse(object => {
+      if (object.name === 'KingdomPalmCrown' && !registeredCrowns.has(object as THREE.Group)) {
+        this.palmCrowns.push(object as THREE.Group)
+      }
+    })
+  }
+
+  private buildAmbientDust(): void {
+    const count = 28
+    const positions = new Float32Array(count * 3)
+    this.ambientDustPhases = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) {
+      const raw = Math.sin(i * 31.7 + 4.9) * 43758.5453
+      const phase = raw - Math.floor(raw)
+      this.ambientDustPhases[i] = phase * Math.PI * 2
+      const angle = (i / count) * Math.PI * 2 + phase * 0.18
+      const radius = 25 + (i % 6) * 2.25
+      const offset = i * 3
+      positions[offset] = Math.cos(angle) * radius
+      positions[offset + 1] = 0.28 + (i % 5) * 0.24
+      positions[offset + 2] = Math.sin(angle) * radius * 0.82
+    }
+    this.ambientDustBase = positions.slice()
+
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const material = new THREE.PointsMaterial({
+      color: '#f3d9b1',
+      size: 0.14,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    })
+    const dust = new THREE.Points(geometry, material)
+    dust.name = 'KingdomDesertAmbientDust'
+    dust.frustumCulled = false
+    this.visualRes.geometries.push(geometry)
+    this.visualRes.materials.push(material)
+    this.ambientDust = dust
+    this.scene.add(dust)
   }
 
   private buildCharacters(): void {
