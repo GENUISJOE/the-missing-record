@@ -7,6 +7,16 @@
 export type Action = 'jump' | 'sprint' | 'dash' | 'pause' | 'confirm' | 'back' | 'interact'
 export type InputMethod = 'keyboard' | 'gamepad' | 'touch'
 
+/** True when a key event belongs to a control that should keep its native keyboard behavior. */
+export function isInteractiveKeyTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  if (!element) return false
+  if (element.isContentEditable) return true
+  return typeof element.closest === 'function' && Boolean(
+    element.closest('input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [role="textbox"]'),
+  )
+}
+
 const KEY_BINDINGS: Record<Action, string[]> = {
   jump: ['Space'],
   sprint: ['ShiftLeft', 'ShiftRight'],
@@ -47,15 +57,14 @@ export class Input {
       this.listeners.push(() => target.removeEventListener(type, fn as EventListener, opts))
     }
     on(window, 'keydown', e => {
-      if (e.repeat) return
+      if (e.repeat || isInteractiveKeyTarget(e.target)) return
       this.keys.add(e.code)
       this.method = 'keyboard'
       for (const [action, codes] of Object.entries(KEY_BINDINGS) as [Action, string[]][]) {
         if (codes.includes(e.code)) this.pressed_.add(action)
       }
-      // Keep the page from scrolling, but never block typing in text fields (leaderboard name).
-      const typing = (e.target as HTMLElement | null)?.matches?.('input, textarea')
-      if (!typing && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault()
+      // Keep the page from scrolling during gameplay, never while a UI control owns the key.
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
     })
     on(window, 'keyup', e => this.keys.delete(e.code))
     on(window, 'blur', () => {
