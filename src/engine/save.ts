@@ -24,6 +24,27 @@ export type SaveData = {
 }
 
 export const SAVE_KEY = 'game3d.save'
+
+export type StorageAdapter = Pick<Storage, 'getItem' | 'setItem'>
+
+/** Resolve browser storage safely, falling back to a page-lifetime memory adapter. */
+export function createResilientStorage(): StorageAdapter {
+  try {
+    const storage = globalThis.localStorage
+    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
+      return storage
+    }
+  } catch {
+    // Restricted browser contexts can throw while reading the localStorage property itself.
+  }
+
+  const values = new Map<string, string>()
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, String(value)) },
+  }
+}
+
 export const LEADERBOARD_SIZE = 10
 
 export function defaultSave(): SaveData {
