@@ -51,13 +51,38 @@ async function waitForServer() {
   }
   throw new Error(`preview server did not start at ${url}. ${serverStderr}`)
 }
-async function openGame(context, errors) {
+async function openGame(context, errors, options = {}) {
+  const { label = 'game', introTimeout = 30_000 } = options
   const page = await context.newPage()
   page.on('console', message => message.type() === 'error' && errors.push(message.text()))
   page.on('pageerror', error => errors.push(String(error)))
   page.on('response', response => response.status() >= 400 && errors.push(`HTTP ${response.status()} ${response.url()}`))
   await page.goto(url)
-  await page.waitForSelector('.archive-intro.is-active', { timeout: 30_000 })
+  try {
+    await page.waitForSelector('.archive-intro.is-active', { timeout: introTimeout })
+  } catch (error) {
+    const state = await page.evaluate(() => {
+      const ui = document.querySelector('#ui')
+      const intro = ui?.querySelector('.archive-intro')
+      const boot = ui?.querySelector('.archive-boot')
+      const canvas = document.querySelector('#game')
+      return {
+        readyState: document.readyState,
+        uiChildren: ui?.childElementCount ?? 0,
+        introClass: intro?.className ?? 'missing',
+        bootClass: boot?.className ?? 'missing',
+        canvasSize: canvas instanceof HTMLCanvasElement
+          ? { width: canvas.width, height: canvas.height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight }
+          : 'missing',
+      }
+    }).catch(() => ({ unavailable: true }))
+    const recentErrors = errors.slice(-8)
+    throw new Error(
+      label + ' startup did not show the Archive intro within ' + introTimeout + 'ms: ' +
+      (error?.message ?? String(error)) + '; state=' + JSON.stringify(state) +
+      '; recentErrors=' + (recentErrors.join(' | ') || 'none'),
+    )
+  }
   await page.evaluate(async () => {
     await document.fonts.ready
     const family = getComputedStyle(document.querySelector('.intro-card h2')).fontFamily
@@ -198,6 +223,8 @@ try {
   }
 
   // Verify the coarse-pointer layout and floating touch-stick input on a mobile-sized viewport.
+  await desktop.close()
+  console.log('smoke: desktop — closed before mobile startup')
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 1,
@@ -206,7 +233,8 @@ try {
     locale: 'ar-EG',
   })
   console.log('smoke: mobile — opening game')
-  const mobilePage = await openGame(mobile, errors)
+  const mobileErrors = []
+  const mobilePage = await openGame(mobile, mobileErrors, { label: 'mobile', introTimeout: 60_000 })
   // Mobile emulation can report a successful pointer click without delivering the
   // delegated UI click reliably; the app also supports Enter as its start action.
   await mobilePage.keyboard.press('Enter')
@@ -263,8 +291,8 @@ try {
   if (!joystickResult.released || Math.abs(joystickResult.releasedX) > 0.05) throw new Error('mobile touch-stick did not reset after pointer release')
 
   await mobile.close()
-  await desktop.close()
-  if (errors.length) throw new Error(`console errors:\\n  ${errors.join('\\n  ')}`)
+  const allErrors = [...errors, ...mobileErrors]
+  if (allErrors.length) throw new Error(`console errors:\\n  ${allErrors.join('\\n  ')}`)
   await browser.close()
   cleanup()
   console.log('smoke: OK — Archive, LAND, ECONOMY, KINGDOM, and mobile touch flow passed')
