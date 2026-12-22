@@ -298,10 +298,28 @@ export class WorldManager {
     if (wasActive) {
       this.setInputLocked(true)
       const active = world === 'economy' ? this.economy : world === 'kingdom' ? this.kingdom : this.land
-      active?.detachPlayer()
-      this.archive.attachPlayer()
-      this.activeWorld = 'archive'
-      this.controller.setPose(this.archive.getSpawn().position, this.archive.getSpawn().yaw)
+      try {
+        active?.detachPlayer()
+        this.archive.attachPlayer()
+        this.activeWorld = 'archive'
+        this.controller.setPose(this.archive.getSpawn().position, this.archive.getSpawn().yaw)
+      } catch (error) {
+        // A failed reset must not strand the player detached or leave every world input-locked.
+        try {
+          this.recoverPlayer(world)
+        } catch (recoveryError) {
+          try {
+            this.recoverPlayer('archive', this.archive.getSpawn().position, this.archive.getSpawn().yaw)
+          } catch (archiveRecoveryError) {
+            console.error('Unable to recover after world replay reset failed.', archiveRecoveryError)
+          }
+          console.error('Unable to restore the active world after replay reset failed.', recoveryError)
+        } finally {
+          this.setInputLocked(false)
+        }
+        console.error(`Unable to begin ${world.toUpperCase()} replay reset; kept the current world active.`, error)
+        return false
+      }
     }
     if (world === 'economy') {
       this.economy?.dispose()
