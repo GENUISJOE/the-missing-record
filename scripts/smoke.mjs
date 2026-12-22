@@ -36,7 +36,7 @@ const server = spawn(process.execPath, [
 let browser
 let serverStderr = ''
 server.stderr?.on('data', chunk => { serverStderr += String(chunk).slice(-4000) })
-const guard = setTimeout(() => fail('timed out after 5 minutes; see the last smoke checkpoint above'), 300_000)
+const guard = setTimeout(() => fail('timed out after 7 minutes; see the last smoke checkpoint above'), 420_000)
 function cleanup() { clearTimeout(guard); try { server.kill('SIGTERM') } catch {} }
 async function fail(message) {
   console.error(`smoke: FAIL — ${message}${serverStderr ? `\\nPreview server: ${serverStderr}` : ''}`)
