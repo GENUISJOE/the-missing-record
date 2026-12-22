@@ -1,0 +1,10 @@
+Model: Statue of Osiris
+Creator: Peter Der Manuelian (Sketchfab account: pmanuelian)
+Created with Polycam by Peter Der Manuelian, July 7, 2023
+Source: https://sketchfab.com/3d-models/statue-of-osiris-acd3ca25a6804e8e8f7512116beea29b
+Licence: CC BY-NC-SA 4.0
+Licence URL: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The source description states: "This model should be used for non-commercial, study purposes only."
+
+Attribution, non-commercial use, and share-alike conditions must be respected. Do not imply commercial permission. The project records the model as a local GLB at public/models/egyptian-gods/osiris/source/poly.glb.

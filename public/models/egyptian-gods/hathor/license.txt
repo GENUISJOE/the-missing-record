@@ -1,0 +1,9 @@
+Model: Hathor - Louvre
+Creator: Benoît Rogez
+Source: https://sketchfab.com/3d-models/hathor-louvre-a505b256da1b42f8a02cdc0f72338264
+Licence recorded in project source metadata: CC BY-NC 4.0
+Licence URL: https://creativecommons.org/licenses/by-nc/4.0/
+
+The licence metadata is recorded in src/game/worlds/land/god-statues.ts. The original Sketchfab model page could not be independently opened during this audit, so verify the licence against the live source listing before making any further distribution decision.
+
+Non-commercial use only under the recorded licence. Attribution to Benoît Rogez and a link to the source and licence must be retained.
