@@ -150,13 +150,19 @@ try {
       else if (id === 'economy') scene.setEconomyGatewayUnlocked(true)
       else scene.setKingdomGatewayUnlocked(true)
     }, worldId)
-    console.log(`smoke: world ${worldId} — waiting for gate animation`)
-    await page.waitForFunction(id => {
+    console.log(`smoke: world ${worldId} — advancing gate animation`)
+    await page.evaluate(() => {
+      // Advance the Archive simulation directly rather than relying on wall-clock
+      // animation frames in headless Chromium, which can be heavily throttled.
+      window.__game.scene.step(1.5)
+    })
+    const gateReady = await page.evaluate(id => {
       const scene = window.__game.scene
       if (id === 'land') return scene.isLandPortalTraversable()
       if (id === 'economy') return scene.isEconomyPortalTraversable()
       return scene.isKingdomPortalTraversable()
-    }, worldId, { timeout: 10_000 })
+    }, worldId)
+    if (!gateReady) throw new Error(` ${worldId} gateway did not become traversable after deterministic animation step`)
 
     console.log(`smoke: world ${worldId} — entering through WorldManager`)
     await page.evaluate(async id => {
