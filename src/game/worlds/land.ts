@@ -1224,7 +1224,7 @@ export class LandWorld {
 
   dispose(): void {
     this.disposed = true
-    this.detachPlayer()
+    if (this.controller.player.parent === this.scene) this.detachPlayer()
     this.materials.dispose()
     for (const g of this.geometries) g.dispose()
     for (const d of this.disposables) d.dispose()
