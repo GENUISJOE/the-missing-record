@@ -1,6 +1,6 @@
 import type { Audio } from '../engine/audio'
 import type { I18n } from '../engine/i18n'
-import { isInteractiveKeyTarget, type Input } from '../engine/input'
+import { isTextEntryTarget, type Input } from '../engine/input'
 import { insertScore, type Locale, type Quality, type SaveData, type SaveStore } from '../engine/save'
 import { CONFIG } from '../game/config'
 import type { Compass, Hint } from '../game/game'
@@ -329,8 +329,8 @@ export class Ui {
 
   private onKey(e: KeyboardEvent): void {
     if (this.screen === 'hud' || this.screen === 'boot') return
-    const interactiveTarget = isInteractiveKeyTarget(e.target)
-    if ((e.code === 'Escape' || (e.code === 'Backspace' && !interactiveTarget)) && this.screen !== 'title') {
+    const textEntryTarget = isTextEntryTarget(e.target)
+    if ((e.code === 'Escape' || (e.code === 'Backspace' && !textEntryTarget)) && this.screen !== 'title') {
       // The pause toggle in main.ts owns Escape on the pause screen itself.
       if (this.screen !== 'pause' && this.screen !== 'results') {
         e.preventDefault()
@@ -340,7 +340,7 @@ export class Ui {
       }
       return
     }
-    if (!interactiveTarget && (e.code === 'ArrowDown' || e.code === 'ArrowUp')) {
+    if (!textEntryTarget && (e.code === 'ArrowDown' || e.code === 'ArrowUp')) {
       e.preventDefault()
       this.moveFocus(e.code === 'ArrowDown' ? 1 : -1)
     }
