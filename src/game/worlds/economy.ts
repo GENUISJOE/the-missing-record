@@ -2027,6 +2027,10 @@ export class EconomyWorld implements PlayableWorld {
       const w = x1 - x0
       const d = z1 - z0
       const geo = new THREE.PlaneGeometry(w, d, Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(d / 4)))
+      const uv = geo.attributes.uv
+      for (let i = 0; i < uv.count; i += 1) {
+        uv.setXY(i, uv.getX(i) * (w / 30), uv.getY(i) * (d / 80))
+      }
       const mesh = new THREE.Mesh(geo, mats.valleyMeadow)
       mesh.name = 'EconomyFertileFloodplainGround'
       mesh.userData.landscapeSurface = 'fertile-nile-alluvium'
@@ -2094,7 +2098,7 @@ export class EconomyWorld implements PlayableWorld {
     const banksGroup = new THREE.Group()
     banksGroup.name = 'RiverBanksAndCanals'
 
-    // Greatly lengthened Nile River (stretches 190m north-south past horizon dunes)
+    // Greatly lengthened Nile River (stretches 190m north-south beyond the green riverbank rises)
     const riverBed = this.box(11.6, 0.15, 192, 24.4, -0.22, 0, mats.soilMoist)
     const nilePlane = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 190, 14, 72), mats.waterNile)
     nilePlane.rotation.x = -Math.PI / 2
