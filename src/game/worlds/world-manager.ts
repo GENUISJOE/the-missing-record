@@ -175,6 +175,11 @@ export class WorldManager {
     return this.land?.waitForPapyrusCollectionAnimation() ?? Promise.resolve()
   }
 
+  waitForKingdomPaletteCollectionAnimation(): Promise<void> {
+    if (this.activeWorld !== 'kingdom') return Promise.resolve()
+    return this.kingdom?.waitForPalettePieceCollectionAnimation() ?? Promise.resolve()
+  }
+
   completeActivity(id: EconomyActivityId): boolean {
     return this.activeWorld === 'economy' ? this.economy?.completeActivity(id) ?? false : false
   }
