@@ -720,7 +720,7 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     land.dispose()
   })
 
-  it('keeps LAND papyrus in player possession across reload, animates it flying to the player hand, and preserves return progression', () => {
+  it('keeps LAND papyrus in player possession across reload, waits for its hand-flight animation, and preserves return progression', async () => {
     const { land, controller, stateUpdates } = createLandHarness()
     expect(answerAllJudgmentStages(land)).toBe(true)
     for (const clue of LAND_CLUES) land.collectEvidence(clue.id)
@@ -738,6 +738,10 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     )
 
     expect(land.collectEvidence(LAND_EVIDENCE_ID)).toBe(true)
+    let animationFinished = false
+    const animationComplete = land.waitForPapyrusCollectionAnimation().then(() => {
+      animationFinished = true
+    })
     expect(land.isEvidenceCollected(LAND_EVIDENCE_ID)).toBe(true)
     expect(land.isMissionComplete()).toBe(true)
     expect(land.getHudState().objective).toContain('عُثر على البردية المفقودة')
@@ -754,9 +758,13 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(papyrus!.visible).toBe(true)
     expect(papyrus!.scale.x).toBeLessThan(1)
     expect(papyrus!.scale.x).toBeGreaterThan(0.28)
+    await Promise.resolve()
+    expect(animationFinished).toBe(false)
 
-    // End of animation (~0.70s total > 0.65s duration): papyrus is tucked away into player possession
+    // The information-panel gate remains pending until the papyrus reaches the player's hand.
     for (let i = 0; i < 8; i += 1) land.step(0.05)
+    await animationComplete
+    expect(animationFinished).toBe(true)
     expect(papyrus!.visible).toBe(false)
 
     // Simulate reload from saved snapshot
@@ -808,5 +816,8 @@ describe('LAND World architecture, educational fidelity & progression', () => {
     expect(mainSource).toContain("interaction.activityId === 'scribe-confirm'")
     expect(mainSource).toContain('اعتماد وتسليم سجل الزراعة المفقود')
     expect(mainSource).toContain('showHandoverModal(')
+    expect(mainSource).toContain('await worlds.waitForPapyrusCollectionAnimation()')
+    expect(mainSource.indexOf('await worlds.waitForPapyrusCollectionAnimation()'))
+      .toBeLessThan(mainSource.indexOf('ui.showDiscovery(record,'))
   })
 })
