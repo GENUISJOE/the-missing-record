@@ -15,6 +15,7 @@ import {
   buildDamagedCanalSection,
   buildDatePalm,
   buildGrainSack,
+  buildFishBasket,
   buildNileBoat,
   buildNpcQuestBeacon,
   buildPierCastFishingNet,
@@ -2905,7 +2906,9 @@ export class EconomyWorld implements PlayableWorld {
       // Display goods on top of stall counter
       const jar = buildAmphora(mats.terracotta, 0.72)
       jar.position.set(-1.05, 1.01, -0.2)
-      const basket = buildWickerBasket(mats.wicker, idx === 2 ? mats.fishSilver : mats.cropGold, 0.34, 0.28)
+      const basket = idx === 2
+        ? buildFishBasket(this.visualRes, 0.34, 0.28)
+        : buildWickerBasket(mats.wicker, mats.cropGold, 0.34, 0.28)
       basket.position.set(0.15, 1.01, 0.1)
       const sack = buildGrainSack(mats.linen, mats.netRope, 0.3, 0.42, 0.26)
       sack.position.set(1.0, 1.01, -0.1)
@@ -2960,7 +2963,7 @@ export class EconomyWorld implements PlayableWorld {
     this.collider(2.2, -11.0, 0.52, 0.46)
 
     // Delivered fish wicker basket at (6.4, 0, -11.5)
-    const mFish = buildWickerBasket(mats.wicker, mats.fishSilver, 0.52, 0.42)
+    const mFish = buildFishBasket(this.visualRes, 0.52, 0.42)
     mFish.name = 'delivered fish basket'
     mFish.position.set(6.4, 0, -11.5)
     this.marketFish = mFish
@@ -3007,7 +3010,7 @@ export class EconomyWorld implements PlayableWorld {
     this.add(this.fishingNet)
 
     // Caught fish wicker basket on pier planks
-    const fBasket = buildWickerBasket(mats.wicker, mats.fishSilver, 0.45, 0.42)
+    const fBasket = buildFishBasket(this.visualRes, 0.45, 0.42)
     fBasket.name = 'caught fish basket'
     fBasket.position.set(19.8, 0.17, 10.7)
     this.fishBasket = fBasket
@@ -3026,7 +3029,7 @@ export class EconomyWorld implements PlayableWorld {
     boatCargoGroup.name = 'boat agricultural cargo and fish'
     const bSack = buildGrainSack(mats.linen, mats.netRope, 0.42, 0.56, 0.36)
     bSack.position.set(-0.95, 0.28, 0)
-    const bFish = buildWickerBasket(mats.wicker, mats.fishSilver, 0.42, 0.36)
+    const bFish = buildFishBasket(this.visualRes, 0.42, 0.36)
     bFish.position.set(-0.35, 0.28, 0.15)
     boatCargoGroup.add(bSack, bFish)
     boatCargoGroup.visible = false
