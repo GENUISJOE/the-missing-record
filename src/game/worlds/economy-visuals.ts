@@ -72,6 +72,7 @@ export type EconomyVisualResources = {
     donkeyGrey: THREE.MeshStandardMaterial
     donkeyTan: THREE.MeshStandardMaterial
     donkeyMuzzle: THREE.MeshStandardMaterial
+    animalCream: THREE.MeshStandardMaterial
     fishSilver: THREE.MeshStandardMaterial
     netRope: THREE.MeshStandardMaterial
     netRopeWet: THREE.MeshStandardMaterial
@@ -265,6 +266,27 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
       ctx.fillRect(gx, gy, (i % 5) + 2, 2)
     }
   }, 10, 14, maxAnisotropy))
+
+  const animalFurTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#e6e0d5'
+    ctx.fillRect(0, 0, w, h)
+    // Fine, directional coat flecks: subtle at game distance, never a noisy spotted pattern.
+    for (let i = 0; i < 1450; i += 1) {
+      const x = (i * 73) % w
+      const y = (i * 131) % h
+      const len = 2 + (i % 5)
+      ctx.strokeStyle = i % 3 === 0
+        ? 'rgba(255,252,242,0.24)'
+        : i % 3 === 1
+          ? 'rgba(66,52,38,0.10)'
+          : 'rgba(116,98,76,0.12)'
+      ctx.lineWidth = i % 4 === 0 ? 1.5 : 1
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + len, y + ((i % 3) - 1) * 0.7)
+      ctx.stroke()
+    }
+  }, 2, 2, maxAnisotropy))
 
   const awningTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
     const stripes = 6
@@ -617,9 +639,10 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     reedPlume: trackMat(new THREE.MeshStandardMaterial({ color: '#c4b36a', roughness: 0.88 })),
     palmTrunk: trackMat(new THREE.MeshStandardMaterial({ color: '#7a5436', roughness: 0.94 })),
     palmFrond: trackMat(new THREE.MeshStandardMaterial({ color: '#477835', roughness: 0.76, side: THREE.DoubleSide })),
-    donkeyGrey: trackMat(new THREE.MeshStandardMaterial({ color: '#7e7164', roughness: 0.88 })),
-    donkeyTan: trackMat(new THREE.MeshStandardMaterial({ color: '#9b7d5d', roughness: 0.88 })),
-    donkeyMuzzle: trackMat(new THREE.MeshStandardMaterial({ color: '#cfb89e', roughness: 0.84 })),
+    donkeyGrey: trackMat(new THREE.MeshStandardMaterial({ map: animalFurTex, bumpMap: animalFurTex, bumpScale: 0.012, color: '#89847d', roughness: 0.96 })),
+    donkeyTan: trackMat(new THREE.MeshStandardMaterial({ map: animalFurTex, bumpMap: animalFurTex, bumpScale: 0.012, color: '#ad906e', roughness: 0.96 })),
+    donkeyMuzzle: trackMat(new THREE.MeshStandardMaterial({ color: '#c6ad92', roughness: 0.92 })),
+    animalCream: trackMat(new THREE.MeshStandardMaterial({ map: animalFurTex, bumpMap: animalFurTex, bumpScale: 0.010, color: '#e3d7c0', roughness: 0.97 })),
     fishSilver: trackMat(new THREE.MeshStandardMaterial({ color: '#6b94ad', roughness: 0.35, metalness: 0.45 })),
     netRope: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.018, color: '#be9e6b', roughness: 0.94, metalness: 0 })),
     netRopeWet: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.022, color: '#785e3b', roughness: 0.80, metalness: 0 })),
@@ -719,6 +742,44 @@ function cyl(rt: number, rb: number, h: number, seg: number, x: number, y: numbe
   const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat)
   m.position.set(x, y, z)
   return m
+}
+
+function addAnimalEllipsoid(
+  parent: THREE.Object3D,
+  geometry: THREE.SphereGeometry,
+  name: string,
+  material: THREE.Material,
+  position: readonly [number, number, number],
+  scale: readonly [number, number, number],
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = name
+  mesh.position.set(position[0], position[1], position[2])
+  mesh.scale.set(scale[0], scale[1], scale[2])
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  parent.add(mesh)
+  return mesh
+}
+
+function addAnimalTube(
+  res: EconomyVisualResources,
+  parent: THREE.Object3D,
+  name: string,
+  points: readonly THREE.Vector3[],
+  radius: number,
+  material: THREE.Material,
+  tubularSegments = 10,
+): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3([...points])
+  const geometry = new THREE.TubeGeometry(curve, tubularSegments, radius, 6, false)
+  res.geometries.push(geometry)
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = name
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  parent.add(mesh)
+  return mesh
 }
 
 export function buildAmphora(mat: THREE.Material, scale = 1): THREE.Mesh {
@@ -850,6 +911,7 @@ export type GoatAnimRig = {
   root: THREE.Group
   bodyGroup: THREE.Group
   neckPivot: THREE.Group
+  facePivot: THREE.Group
   legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
   ears: [THREE.Object3D, THREE.Object3D]
   tailPivot: THREE.Group
@@ -1184,82 +1246,104 @@ export function buildNpcQuestBeacon(res: EconomyVisualResources, colorHex = '#42
 export function buildStylizedDonkey(res: EconomyVisualResources, furMat: THREE.Material): THREE.Group {
   const { mats } = res
   const g = new THREE.Group()
+  g.name = 'Egyptian donkey - detailed procedural model'
   const bodyGroup = new THREE.Group()
+  bodyGroup.name = 'Donkey body and tack pivot'
   g.add(bodyGroup)
+  const sphereGeo = new THREE.SphereGeometry(1, 14, 10)
+  res.geometries.push(sphereGeo)
 
-  // Rounded barrel torso & chest
-  const body = cyl(0.24, 0.26, 0.95, 10, 0, 0.86, 0, furMat)
-  body.rotation.x = Math.PI / 2
-  const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), furMat)
-  haunch.position.set(0, 0.86, 0.44)
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), furMat)
-  chest.position.set(0, 0.88, -0.44)
-  const blanketPad = box(0.42, 0.055, 0.44, 0, 1.105, 0.02, mats.awningStripe)
-  const flapL = box(0.036, 0.17, 0.44, -0.215, 1.03, 0.02, mats.awningStripe)
-  flapL.rotation.z = -0.14
-  const flapR = box(0.036, 0.17, 0.44, 0.215, 1.03, 0.02, mats.awningStripe)
-  flapR.rotation.z = 0.14
-  bodyGroup.add(body, haunch, chest, blanketPad, flapL, flapR)
+  // Deep barrel, chest, and rounded hindquarters replace the old single hard-edged cylinder.
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Donkey barrel', furMat, [0, 0.86, 0.02], [0.30, 0.30, 0.68])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Donkey chest', furMat, [0, 0.84, -0.43], [0.28, 0.31, 0.34])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Donkey hindquarters', furMat, [0, 0.86, 0.47], [0.29, 0.31, 0.34])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Donkey underside', mats.donkeyMuzzle, [0, 0.66, 0.02], [0.22, 0.11, 0.48])
 
-  // 4 jointed legs pivoted at shoulder/hip y = 0.72
+  // A restrained woven saddle blanket remains visible beneath the riding tack.
+  const blanketPad = box(0.43, 0.055, 0.48, 0, 1.105, 0.02, mats.awningStripe)
+  blanketPad.name = 'Donkey woven saddle blanket'
+  const flapL = box(0.04, 0.18, 0.44, -0.22, 1.02, 0.02, mats.awningStripe)
+  const flapR = box(0.04, 0.18, 0.44, 0.22, 1.02, 0.02, mats.awningStripe)
+  flapL.rotation.z = -0.12
+  flapR.rotation.z = 0.12
+  bodyGroup.add(blanketPad, flapL, flapR)
+
+  // Four articulated limbs with visible knees, fetlocks, and dark single-piece hooves.
   const legCoords: ReadonlyArray<readonly [number, number]> = [
-    [-0.14, -0.36],
-    [0.14, -0.36],
-    [-0.14, 0.38],
-    [0.14, 0.38],
+    [-0.16, -0.39],
+    [0.16, -0.39],
+    [-0.16, 0.42],
+    [0.16, 0.42],
   ]
-  const legs = legCoords.map(([lx, lz]) => {
+  const legs = legCoords.map(([lx, lz], index) => {
     const legPivot = new THREE.Group()
-    legPivot.position.set(lx, 0.72, lz)
-    legPivot.add(
-      cyl(0.058, 0.042, 0.70, 7, 0, -0.35, 0, furMat),
-      cyl(0.045, 0.052, 0.06, 7, 0, -0.69, 0, mats.woodDark),
-    )
+    legPivot.name = `Donkey leg pivot ${index + 1}`
+    legPivot.position.set(lx, 0.74, lz)
+    const upper = cyl(0.075, 0.058, 0.34, 9, 0, -0.17, 0, furMat)
+    upper.name = 'Donkey upper leg'
+    const knee = addAnimalEllipsoid(legPivot, sphereGeo, 'Donkey knee', furMat, [0, -0.34, 0], [0.062, 0.068, 0.065])
+    const lower = cyl(0.049, 0.043, 0.31, 8, 0, -0.49, 0, furMat)
+    lower.name = 'Donkey lower leg'
+    const fetlock = addAnimalEllipsoid(legPivot, sphereGeo, 'Donkey fetlock', furMat, [0, -0.64, 0], [0.052, 0.065, 0.060])
+    const hoof = addAnimalEllipsoid(legPivot, sphereGeo, 'Donkey hoof', mats.woodDark, [0, -0.705, -0.012], [0.072, 0.047, 0.088])
+    hoof.scale.z = 0.105
+    legPivot.add(upper, lower)
+    legPivot.userData.knee = knee
+    legPivot.userData.fetlock = fetlock
     g.add(legPivot)
     return legPivot
   }) as [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
 
-  // Neck pivot at shoulder chest
+  // Sloped neck, short upright mane, and a soft skull/muzzle silhouette.
   const neckPivot = new THREE.Group()
-  neckPivot.position.set(0, 0.94, -0.44)
-  const neck = cyl(0.12, 0.17, 0.48, 8, 0, 0.18, -0.12, furMat)
-  neck.rotation.x = 0.52
-  const mane = box(0.05, 0.42, 0.08, 0, 0.26, -0.05, mats.woodDark)
-  mane.rotation.x = 0.52
-  neckPivot.add(neck, mane)
+  neckPivot.name = 'Donkey neck pivot'
+  neckPivot.position.set(0, 0.96, -0.46)
+  addAnimalEllipsoid(neckPivot, sphereGeo, 'Donkey neck', furMat, [0, 0.16, -0.07], [0.17, 0.29, 0.19])
+  for (let i = 0; i < 5; i += 1) {
+    const mane = addAnimalEllipsoid(neckPivot, sphereGeo, `Donkey mane tuft ${i + 1}`, mats.woodDark, [0, 0.24 - i * 0.055, -0.13 + i * 0.025], [0.045, 0.055, 0.052])
+    mane.rotation.x = -0.22
+  }
 
-  // Head pivot atop neck
   const headPivot = new THREE.Group()
-  headPivot.position.set(0, 0.38, -0.34)
-  const head = box(0.2, 0.22, 0.34, 0, 0, 0, furMat)
-  head.rotation.x = 0.22
-  const muzzle = box(0.15, 0.15, 0.16, 0, -0.08, -0.18, mats.donkeyMuzzle)
-  muzzle.rotation.x = 0.22
-  headPivot.add(head, muzzle)
+  headPivot.name = 'Donkey head pivot'
+  headPivot.position.set(0, 0.36, -0.15)
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey skull', furMat, [0, 0.015, -0.035], [0.135, 0.16, 0.16])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey cheek', furMat, [0, -0.055, -0.11], [0.115, 0.105, 0.13])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey muzzle', mats.donkeyMuzzle, [0, -0.085, -0.205], [0.112, 0.082, 0.12])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey lower jaw', furMat, [0, -0.145, -0.13], [0.09, 0.045, 0.085])
 
   const ears: THREE.Object3D[] = []
-  for (const sx of [-0.07, 0.07]) {
+  for (const sx of [-1, 1] as const) {
     const earPivot = new THREE.Group()
-    earPivot.position.set(sx, 0.08, 0.09)
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.28, 6), furMat)
-    ear.position.set(0, 0.12, 0.03)
-    ear.rotation.set(-0.22, 0, sx < 0 ? 0.18 : -0.18)
-    earPivot.add(ear)
-    headPivot.add(earPivot)
+    earPivot.name = sx < 0 ? 'Donkey left ear pivot' : 'Donkey right ear pivot'
+    earPivot.position.set(sx * 0.082, 0.105, 0.015)
+    const ear = addAnimalEllipsoid(earPivot, sphereGeo, 'Donkey outer ear', furMat, [sx * 0.012, 0.12, 0], [0.043, 0.16, 0.052])
+    ear.rotation.z = -sx * 0.10
+    addAnimalEllipsoid(earPivot, sphereGeo, 'Donkey inner ear', mats.donkeyMuzzle, [sx * 0.012, 0.12, -0.012], [0.026, 0.115, 0.018])
     ears.push(earPivot)
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), mats.hairDark)
-    eye.position.set(sx * 1.45, 0.04, -0.04)
-    headPivot.add(eye)
+    headPivot.add(earPivot)
+
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey eye', mats.hairDark, [sx * 0.112, 0.055, -0.125], [0.024, 0.026, 0.018])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey eye glint', mats.linenKilt, [sx * 0.116, 0.064, -0.141], [0.006, 0.007, 0.004])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Donkey nostril', mats.hairDark, [sx * 0.047, -0.068, -0.302], [0.014, 0.010, 0.009])
   }
+  addAnimalTube(res, headPivot, 'Donkey mouth line', [
+    new THREE.Vector3(-0.055, -0.16, -0.232),
+    new THREE.Vector3(0, -0.17, -0.245),
+    new THREE.Vector3(0.055, -0.16, -0.232),
+  ], 0.006, mats.woodDark, 6)
   neckPivot.add(headPivot)
   bodyGroup.add(neckPivot)
 
-  // Tail pivot at rump
   const tailPivot = new THREE.Group()
-  tailPivot.position.set(0, 0.94, 0.56)
-  const tail = cyl(0.022, 0.015, 0.44, 6, 0, -0.18, 0.12, mats.woodDark)
-  tail.rotation.x = -0.38
-  tailPivot.add(tail)
+  tailPivot.name = 'Donkey tail pivot'
+  tailPivot.position.set(0, 0.96, 0.62)
+  addAnimalTube(res, tailPivot, 'Donkey tail', [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, -0.18, 0.045),
+    new THREE.Vector3(0, -0.34, 0.08),
+  ], 0.018, furMat, 8)
+  addAnimalEllipsoid(tailPivot, sphereGeo, 'Donkey tail tuft', mats.woodDark, [0, -0.39, 0.09], [0.035, 0.095, 0.035])
   bodyGroup.add(tailPivot)
 
   const rig: DonkeyAnimRig = {
@@ -1532,65 +1616,94 @@ export function buildDatePalm(res: EconomyVisualResources, height = 6.8, seed = 
 export function buildStylizedGoat(res: EconomyVisualResources): THREE.Group {
   const { mats } = res
   const g = new THREE.Group()
+  g.name = 'Egyptian Nubian goat - detailed procedural model'
   const bodyGroup = new THREE.Group()
+  bodyGroup.name = 'Goat body pivot'
   g.add(bodyGroup)
+  const sphereGeo = new THREE.SphereGeometry(1, 14, 10)
+  res.geometries.push(sphereGeo)
 
-  const body = cyl(0.17, 0.19, 0.58, 9, 0, 0.56, 0, mats.linen)
-  body.rotation.x = Math.PI / 2
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.18, 9, 7), mats.linen)
-  chest.position.set(0, 0.57, -0.27)
-  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.18, 9, 7), mats.linen)
-  rump.position.set(0, 0.56, 0.27)
-  bodyGroup.add(body, chest, rump)
+  // Compact, deep-bodied goat with a natural shoulder-to-rump transition.
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Goat barrel', mats.animalCream, [0, 0.56, 0.015], [0.205, 0.205, 0.34])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Goat chest', mats.animalCream, [0, 0.56, -0.24], [0.19, 0.205, 0.20])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Goat hindquarters', mats.animalCream, [0, 0.56, 0.245], [0.20, 0.20, 0.22])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Goat underside', mats.donkeyMuzzle, [0, 0.42, 0.02], [0.15, 0.075, 0.24])
 
   const legCoords: ReadonlyArray<readonly [number, number]> = [
-    [-0.1, -0.22],
-    [0.1, -0.22],
-    [-0.1, 0.22],
-    [0.1, 0.22],
+    [-0.105, -0.22],
+    [0.105, -0.22],
+    [-0.105, 0.22],
+    [0.105, 0.22],
   ]
-  const legs = legCoords.map(([lx, lz]) => {
+  const legs = legCoords.map(([lx, lz], index) => {
     const legPivot = new THREE.Group()
-    legPivot.position.set(lx, 0.48, lz)
+    legPivot.name = `Goat leg pivot ${index + 1}`
+    legPivot.position.set(lx, 0.46, lz)
     legPivot.add(
-      cyl(0.036, 0.028, 0.44, 6, 0, -0.23, 0, mats.donkeyMuzzle),
-      cyl(0.03, 0.035, 0.05, 6, 0, -0.455, 0, mats.woodDark),
+      cyl(0.043, 0.032, 0.24, 8, 0, -0.12, 0, mats.animalCream),
+      cyl(0.032, 0.026, 0.20, 7, 0, -0.32, 0, mats.donkeyMuzzle),
+      addAnimalEllipsoid(legPivot, sphereGeo, 'Goat knee', mats.animalCream, [0, -0.235, 0], [0.037, 0.043, 0.040]),
+      addAnimalEllipsoid(legPivot, sphereGeo, 'Goat hoof', mats.woodDark, [0, -0.435, -0.005], [0.047, 0.033, 0.058]),
     )
     g.add(legPivot)
     return legPivot
   }) as [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
 
   const neckPivot = new THREE.Group()
+  neckPivot.name = 'Goat neck pivot'
   neckPivot.position.set(0, 0.60, -0.25)
-  const neck = cyl(0.085, 0.12, 0.28, 7, 0, 0.12, -0.09, mats.linen)
-  neck.rotation.x = 0.45
-  const head = box(0.14, 0.15, 0.24, 0, 0.24, -0.21, mats.donkeyMuzzle)
-  head.rotation.x = 0.22
-  neckPivot.add(neck, head)
+  addAnimalEllipsoid(neckPivot, sphereGeo, 'Goat neck', mats.animalCream, [0, 0.11, -0.065], [0.115, 0.19, 0.14])
+
+  const headPivot = new THREE.Group()
+  headPivot.name = 'Goat head pivot'
+  headPivot.position.set(0, 0.235, -0.14)
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Goat skull', mats.animalCream, [0, 0.015, -0.02], [0.12, 0.13, 0.145])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Goat Roman nose', mats.animalCream, [0, -0.045, -0.12], [0.095, 0.085, 0.14])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Goat muzzle', mats.donkeyMuzzle, [0, -0.105, -0.22], [0.085, 0.065, 0.085])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Goat lower jaw', mats.animalCream, [0, -0.145, -0.15], [0.075, 0.035, 0.075])
 
   const ears: THREE.Object3D[] = []
-  for (const sx of [-0.055, 0.055]) {
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.18, 5), mats.woodDark)
-    horn.position.set(sx, 0.36, -0.13)
-    horn.rotation.set(-0.55, 0, sx < 0 ? 0.22 : -0.22)
-    const ear = box(0.08, 0.025, 0.04, sx * 1.7, 0.26, -0.17, mats.donkeyTan)
-    ear.rotation.z = sx < 0 ? 0.35 : -0.35
-    neckPivot.add(horn, ear)
-    ears.push(ear)
+  for (const sx of [-1, 1] as const) {
+    const earPivot = new THREE.Group()
+    earPivot.name = sx < 0 ? 'Goat left ear pivot' : 'Goat right ear pivot'
+    earPivot.position.set(sx * 0.105, 0.055, 0.005)
+    const ear = addAnimalEllipsoid(earPivot, sphereGeo, 'Goat outer ear', mats.animalCream, [sx * 0.035, -0.105, 0], [0.045, 0.145, 0.045])
+    ear.rotation.z = sx * 0.38
+    addAnimalEllipsoid(earPivot, sphereGeo, 'Goat inner ear', mats.donkeyMuzzle, [sx * 0.036, -0.105, -0.018], [0.026, 0.105, 0.018])
+    ears.push(earPivot)
+    headPivot.add(earPivot)
+
+    // Small, glossy dark eyes set into the skull, not oversized cartoon eyes.
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Goat eye', mats.hairDark, [sx * 0.102, 0.045, -0.09], [0.021, 0.023, 0.018])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Goat eye glint', mats.linenKilt, [sx * 0.106, 0.053, -0.106], [0.005, 0.006, 0.004])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Goat nostril', mats.hairDark, [sx * 0.037, -0.09, -0.285], [0.011, 0.008, 0.007])
+
+    addAnimalTube(res, headPivot, `Goat horn ${sx < 0 ? 'left' : 'right'}`, [
+      new THREE.Vector3(sx * 0.075, 0.105, 0.015),
+      new THREE.Vector3(sx * 0.11, 0.18, 0.035),
+      new THREE.Vector3(sx * 0.12, 0.245, 0.075),
+      new THREE.Vector3(sx * 0.095, 0.29, 0.13),
+    ], 0.022, mats.woodDark, 9)
   }
+  neckPivot.add(headPivot)
   bodyGroup.add(neckPivot)
 
   const tailPivot = new THREE.Group()
-  tailPivot.position.set(0, 0.64, 0.36)
-  const tail = cyl(0.018, 0.012, 0.16, 5, 0, -0.02, 0.06, mats.linen)
-  tail.rotation.x = -0.7
-  tailPivot.add(tail)
+  tailPivot.name = 'Goat tail pivot'
+  tailPivot.position.set(0, 0.64, 0.34)
+  addAnimalTube(res, tailPivot, 'Goat tail', [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.10, 0.045),
+    new THREE.Vector3(0, 0.17, 0.075),
+  ], 0.014, mats.animalCream, 6)
+  addAnimalEllipsoid(tailPivot, sphereGeo, 'Goat tail tuft', mats.animalCream, [0, 0.18, 0.075], [0.025, 0.035, 0.028])
   bodyGroup.add(tailPivot)
 
   const rig: GoatAnimRig = {
     root: g,
     bodyGroup,
     neckPivot,
+    facePivot: headPivot,
     legs,
     ears: [ears[0], ears[1]],
     tailPivot,
@@ -1616,88 +1729,108 @@ export function stepGoatRig(
 
   rig.bodyGroup.position.y = Math.abs(Math.sin(t * 5.2)) * 0.016 * walkingWeight + Math.sin(t * 2.2) * 0.006
   // Dip neck smoothly to graze, straighten & scan slowly when walking/resting
-  rig.neckPivot.rotation.x = 0.82 * grazingWeight + Math.sin(t * 7.6) * 0.08 * grazingWeight
-  rig.neckPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.1) * 0.26
-  rig.ears[0].rotation.z = 0.35 + Math.sin(t * 4.4) * 0.12
-  rig.ears[1].rotation.z = -0.35 - Math.cos(t * 3.8) * 0.12
-  rig.tailPivot.rotation.z = Math.sin(t * 5.5) * 0.24
+  rig.neckPivot.rotation.x = 0.48 * grazingWeight + Math.sin(t * 7.6) * 0.045 * grazingWeight
+  rig.neckPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.1) * 0.18
+  rig.facePivot.rotation.x = 0.18 * grazingWeight + Math.sin(t * 1.8) * 0.035
+  rig.facePivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.35) * 0.12
+  rig.ears[0].rotation.z = 0.38 + Math.sin(t * 4.4) * 0.10
+  rig.ears[1].rotation.z = -0.38 - Math.cos(t * 3.8) * 0.10
+  rig.tailPivot.rotation.z = Math.sin(t * 5.5) * 0.20
 }
 
 export function buildStylizedCattle(res: EconomyVisualResources, coatMat: THREE.Material): THREE.Group {
   const { mats } = res
   const g = new THREE.Group()
+  g.name = 'Ancient Egyptian longhorn cattle - detailed procedural model'
   const bodyGroup = new THREE.Group()
+  bodyGroup.name = 'Cattle body pivot'
   g.add(bodyGroup)
+  const sphereGeo = new THREE.SphereGeometry(1, 16, 12)
+  res.geometries.push(sphereGeo)
 
-  // Broad-shouldered Ancient Egyptian longhorn ox silhouette with sturdy grounded stance
-  const barrel = cyl(0.35, 0.38, 1.38, 12, 0, 0.94, 0, coatMat)
-  barrel.rotation.x = Math.PI / 2
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.37, 12, 9), coatMat)
-  chest.position.set(0, 0.96, -0.64)
-  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 9), coatMat)
-  rump.position.set(0, 0.94, 0.64)
-  const dewlap = box(0.16, 0.26, 0.30, 0, 0.74, -0.78, mats.linen)
-  dewlap.rotation.x = 0.28
-  bodyGroup.add(barrel, chest, rump, dewlap)
+  // Heavy rounded barrel, shoulder, and rump give the ox a grounded silhouette.
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Cattle barrel', coatMat, [0, 0.94, 0.015], [0.40, 0.39, 0.76])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Cattle shoulder', coatMat, [0, 0.94, -0.52], [0.39, 0.39, 0.34])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Cattle rump', coatMat, [0, 0.93, 0.59], [0.38, 0.37, 0.34])
+  addAnimalEllipsoid(bodyGroup, sphereGeo, 'Cattle dewlap', mats.donkeyMuzzle, [0, 0.69, -0.72], [0.17, 0.24, 0.17])
 
   const legCoords: ReadonlyArray<readonly [number, number]> = [
-    [-0.21, -0.52],
-    [0.21, -0.52],
-    [-0.21, 0.54],
-    [0.21, 0.54],
+    [-0.22, -0.53],
+    [0.22, -0.53],
+    [-0.22, 0.55],
+    [0.22, 0.55],
   ]
-  const legs = legCoords.map(([lx, lz]) => {
+  const legs = legCoords.map(([lx, lz], index) => {
     const legPivot = new THREE.Group()
+    legPivot.name = `Cattle leg pivot ${index + 1}`
     legPivot.position.set(lx, 0.76, lz)
     legPivot.add(
-      cyl(0.088, 0.062, 0.72, 8, 0, -0.36, 0, coatMat),
-      cyl(0.064, 0.072, 0.07, 8, 0, -0.725, 0, mats.woodDark),
+      cyl(0.095, 0.075, 0.36, 9, 0, -0.18, 0, coatMat),
+      addAnimalEllipsoid(legPivot, sphereGeo, 'Cattle knee', coatMat, [0, -0.36, 0], [0.078, 0.083, 0.078]),
+      cyl(0.060, 0.052, 0.34, 8, 0, -0.53, 0, coatMat),
+      addAnimalEllipsoid(legPivot, sphereGeo, 'Cattle fetlock', coatMat, [0, -0.69, 0], [0.060, 0.07, 0.064]),
+      addAnimalEllipsoid(legPivot, sphereGeo, 'Cattle hoof', mats.woodDark, [0, -0.755, -0.012], [0.088, 0.05, 0.095]),
     )
     g.add(legPivot)
     return legPivot
   }) as [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
 
   const neckPivot = new THREE.Group()
-  neckPivot.position.set(0, 1.00, -0.68)
-  const neck = cyl(0.18, 0.24, 0.48, 8, 0, 0.14, -0.18, coatMat)
-  neck.rotation.x = 0.88
-  neckPivot.add(neck)
+  neckPivot.name = 'Cattle neck pivot'
+  neckPivot.position.set(0, 1.0, -0.64)
+  addAnimalEllipsoid(neckPivot, sphereGeo, 'Cattle neck', coatMat, [0, 0.14, -0.17], [0.22, 0.32, 0.25])
+  addAnimalEllipsoid(neckPivot, sphereGeo, 'Cattle brisket', mats.donkeyMuzzle, [0, -0.045, -0.24], [0.18, 0.22, 0.15])
 
   const headPivot = new THREE.Group()
-  headPivot.position.set(0, 0.26, -0.44)
-  const head = box(0.24, 0.24, 0.36, 0, -0.02, -0.06, coatMat)
-  head.rotation.x = 0.24
-  const muzzle = box(0.19, 0.17, 0.16, 0, -0.10, -0.26, mats.donkeyMuzzle)
-  muzzle.rotation.x = 0.24
-  headPivot.add(head, muzzle)
+  headPivot.name = 'Cattle head pivot'
+  headPivot.position.set(0, 0.25, -0.39)
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle skull', coatMat, [0, 0.015, -0.035], [0.19, 0.18, 0.21])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle cheek', coatMat, [0, -0.075, -0.12], [0.16, 0.12, 0.16])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle muzzle', mats.donkeyMuzzle, [0, -0.095, -0.25], [0.155, 0.11, 0.13])
+  addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle lower jaw', coatMat, [0, -0.17, -0.16], [0.12, 0.055, 0.09])
 
   const ears: THREE.Object3D[] = []
   for (const sx of [-1, 1] as const) {
     const earPivot = new THREE.Group()
-    earPivot.position.set(sx * 0.13, 0.04, 0.04)
-    const ear = box(0.12, 0.045, 0.05, sx * 0.05, 0, 0, coatMat)
-    ear.rotation.z = sx * -0.22
-    earPivot.add(ear)
-    headPivot.add(earPivot)
+    earPivot.name = sx < 0 ? 'Cattle left ear pivot' : 'Cattle right ear pivot'
+    earPivot.position.set(sx * 0.18, 0.03, 0.005)
+    const ear = addAnimalEllipsoid(earPivot, sphereGeo, 'Cattle outer ear', coatMat, [sx * 0.065, 0.01, 0.035], [0.11, 0.055, 0.075])
+    ear.rotation.z = sx * -0.15
+    addAnimalEllipsoid(earPivot, sphereGeo, 'Cattle inner ear', mats.donkeyMuzzle, [sx * 0.065, 0.018, 0.0], [0.075, 0.027, 0.018])
     ears.push(earPivot)
+    headPivot.add(earPivot)
 
-    // Sweeping lyre horns inspired by Egyptian tomb reliefs
-    const hornBase = cyl(0.022, 0.036, 0.26, 6, sx * 0.15, 0.14, 0.04, mats.linenKilt)
-    hornBase.rotation.set(-0.25, 0, sx * -0.78)
-    const hornTip = cyl(0.008, 0.022, 0.24, 6, sx * 0.24, 0.32, -0.01, mats.woodDark)
-    hornTip.rotation.set(-0.35, 0, sx * -0.18)
-    headPivot.add(hornBase, hornTip)
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle eye', mats.hairDark, [sx * 0.16, 0.07, -0.14], [0.028, 0.030, 0.020])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle eye glint', mats.linenKilt, [sx * 0.166, 0.081, -0.158], [0.006, 0.007, 0.004])
+    addAnimalEllipsoid(headPivot, sphereGeo, 'Cattle nostril', mats.hairDark, [sx * 0.072, -0.082, -0.365], [0.017, 0.012, 0.009])
+
+    // Long, gently upswept lyre horns, with rounded bases and tapered curved tips.
+    addAnimalTube(res, headPivot, `Cattle horn ${sx < 0 ? 'left' : 'right'}`, [
+      new THREE.Vector3(sx * 0.12, 0.13, 0.015),
+      new THREE.Vector3(sx * 0.19, 0.22, 0.025),
+      new THREE.Vector3(sx * 0.28, 0.34, 0.00),
+      new THREE.Vector3(sx * 0.30, 0.46, -0.035),
+      new THREE.Vector3(sx * 0.25, 0.52, -0.08),
+    ], 0.025, mats.woodDark, 12)
   }
+  addAnimalTube(res, headPivot, 'Cattle mouth line', [
+    new THREE.Vector3(-0.07, -0.17, -0.345),
+    new THREE.Vector3(0, -0.18, -0.36),
+    new THREE.Vector3(0.07, -0.17, -0.345),
+  ], 0.006, mats.woodDark, 6)
   neckPivot.add(headPivot)
   bodyGroup.add(neckPivot)
 
   const tailPivot = new THREE.Group()
-  tailPivot.position.set(0, 1.08, 0.88)
-  const tail = cyl(0.024, 0.016, 0.62, 6, 0, -0.28, 0.12, coatMat)
-  tail.rotation.x = -0.24
-  const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), mats.woodDark)
-  tuft.position.set(0, -0.58, 0.20)
-  tailPivot.add(tail, tuft)
+  tailPivot.name = 'Cattle tail pivot'
+  tailPivot.position.set(0, 1.08, 0.86)
+  addAnimalTube(res, tailPivot, 'Cattle tail', [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, -0.18, 0.035),
+    new THREE.Vector3(0, -0.38, 0.065),
+    new THREE.Vector3(0, -0.54, 0.085),
+  ], 0.018, coatMat, 10)
+  addAnimalEllipsoid(tailPivot, sphereGeo, 'Cattle tail tuft', mats.woodDark, [0, -0.58, 0.09], [0.035, 0.11, 0.038])
   bodyGroup.add(tailPivot)
 
   const rig: CattleAnimRig = {
@@ -1734,9 +1867,10 @@ export function stepCattleRig(
 
   // Slow heavy head dip while grazing, gentle scanning and breathing bob when resting/walking
   rig.neckPivot.rotation.x = 0.52 * grazingWeight + Math.sin(t * 4.2) * 0.03 * grazingWeight + Math.sin(t * 0.95) * 0.04 * (1 - grazingWeight)
-  rig.neckPivot.rotation.y = (1 - grazingWeight * 0.7) * Math.sin(t * 0.58) * 0.22
-  rig.headPivot.rotation.x = 0.14 * grazingWeight + Math.sin(t * 0.9) * 0.04
-  rig.ears[0].rotation.z = Math.sin(t * 3.1) * 0.08
+  rig.neckPivot.rotation.y = (1 - grazingWeight * 0.7) * Math.sin(t * 0.58) * 0.18
+  rig.headPivot.rotation.x = 0.10 * grazingWeight + Math.sin(t * 0.9) * 0.035
+  rig.headPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 0.72) * 0.12
+  rig.ears[0].rotation.z = Math.sin(t * 3.1) * 0.07
   rig.ears[1].rotation.z = -Math.cos(t * 2.7) * 0.08
   const swish = Math.pow(Math.max(0, Math.sin(t * 0.55)), 6)
   rig.tailPivot.rotation.z = Math.sin(t * 2.2) * 0.14 + Math.sin(t * 6.8) * 0.24 * swish
@@ -1745,28 +1879,65 @@ export function stepCattleRig(
 export function buildStylizedBird(res: EconomyVisualResources): THREE.Group {
   const { mats } = res
   const g = new THREE.Group()
-  const body = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.44, 6), mats.linenKilt)
-  body.rotation.x = -Math.PI / 2
-  const neck = cyl(0.025, 0.04, 0.22, 5, 0, 0.02, -0.24, mats.linenKilt)
-  neck.rotation.x = Math.PI * 0.46
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.11, 5), mats.woodDark)
+  g.name = 'Nile egret - detailed flying bird'
+  const sphereGeo = new THREE.SphereGeometry(1, 12, 9)
+  res.geometries.push(sphereGeo)
+
+  // Streamlined white body with a distinct breast, tail fan, and long neck.
+  addAnimalEllipsoid(g, sphereGeo, 'Bird body', mats.linenKilt, [0, 0, 0.015], [0.085, 0.075, 0.22])
+  addAnimalEllipsoid(g, sphereGeo, 'Bird breast', mats.linenKilt, [0, -0.005, -0.105], [0.073, 0.078, 0.12])
+  addAnimalTube(res, g, 'Bird neck', [
+    new THREE.Vector3(0, 0.01, -0.13),
+    new THREE.Vector3(0, 0.075, -0.23),
+    new THREE.Vector3(0, 0.125, -0.31),
+  ], 0.022, mats.linenKilt, 10)
+  addAnimalEllipsoid(g, sphereGeo, 'Bird head', mats.linenKilt, [0, 0.135, -0.335], [0.052, 0.050, 0.065])
+
+  const beakGeo = new THREE.ConeGeometry(0.018, 0.15, 6)
+  res.geometries.push(beakGeo)
+  const beak = new THREE.Mesh(beakGeo, mats.cropGold)
+  beak.name = 'Bird beak'
   beak.rotation.x = -Math.PI / 2
-  beak.position.set(0, 0.02, -0.36)
-  g.add(body, neck, beak)
+  beak.position.set(0, 0.12, -0.435)
+  beak.castShadow = true
+  g.add(beak)
+  addAnimalEllipsoid(g, sphereGeo, 'Bird eye', mats.hairDark, [0.043, 0.148, -0.36], [0.009, 0.010, 0.008])
+  addAnimalEllipsoid(g, sphereGeo, 'Bird eye far side', mats.hairDark, [-0.043, 0.148, -0.36], [0.009, 0.010, 0.008])
+
+  // Long trailing legs and feet make the distant silhouette read as a wading bird.
+  for (const sx of [-1, 1] as const) {
+    addAnimalTube(res, g, `Bird leg ${sx < 0 ? 'left' : 'right'}`, [
+      new THREE.Vector3(sx * 0.035, -0.045, 0.12),
+      new THREE.Vector3(sx * 0.035, -0.13, 0.25),
+      new THREE.Vector3(sx * 0.035, -0.16, 0.34),
+    ], 0.006, mats.woodDark, 7)
+    addAnimalTube(res, g, 'Bird foot', [
+      new THREE.Vector3(sx * 0.035, -0.16, 0.34),
+      new THREE.Vector3(sx * 0.075, -0.16, 0.38),
+    ], 0.005, mats.woodDark, 4)
+  }
 
   const leftWing = new THREE.Group()
-  leftWing.position.set(-0.04, 0.03, -0.02)
-  const lwInner = box(0.32, 0.022, 0.19, -0.16, 0, 0, mats.linenKilt)
-  const lwTip = box(0.24, 0.016, 0.13, -0.40, -0.01, 0.03, mats.hairDark)
-  leftWing.add(lwInner, lwTip)
-
+  leftWing.name = 'Bird left wing'
+  leftWing.position.set(-0.045, 0.025, -0.01)
   const rightWing = new THREE.Group()
-  rightWing.position.set(0.04, 0.03, -0.02)
-  const rwInner = box(0.32, 0.022, 0.19, 0.16, 0, 0, mats.linenKilt)
-  const rwTip = box(0.24, 0.016, 0.13, 0.40, -0.01, 0.03, mats.hairDark)
-  rightWing.add(rwInner, rwTip)
+  rightWing.name = 'Bird right wing'
+  rightWing.position.set(0.045, 0.025, -0.01)
 
+  // Broad inner flight feathers with individually readable tapered primaries.
+  for (let i = 0; i < 5; i += 1) {
+    const spread = i / 4
+    const innerLeft = addAnimalEllipsoid(leftWing, sphereGeo, `Bird left covert ${i + 1}`, mats.linen, [-0.095 - spread * 0.06, 0.002, 0.015 + spread * 0.035], [0.09, 0.014, 0.105])
+    innerLeft.rotation.y = -0.2
+    const primaryLeft = addAnimalEllipsoid(leftWing, sphereGeo, `Bird left primary ${i + 1}`, mats.linenKilt, [-0.20 - spread * 0.15, -0.004, 0.045 + spread * 0.04], [0.105, 0.010, 0.045])
+    primaryLeft.rotation.y = -0.22
+    const innerRight = addAnimalEllipsoid(rightWing, sphereGeo, `Bird right covert ${i + 1}`, mats.linen, [0.095 + spread * 0.06, 0.002, 0.015 + spread * 0.035], [0.09, 0.014, 0.105])
+    innerRight.rotation.y = 0.2
+    const primaryRight = addAnimalEllipsoid(rightWing, sphereGeo, `Bird right primary ${i + 1}`, mats.linenKilt, [0.20 + spread * 0.15, -0.004, 0.045 + spread * 0.04], [0.105, 0.010, 0.045])
+    primaryRight.rotation.y = 0.22
+  }
   g.add(leftWing, rightWing)
+
   const rig: BirdAnimRig = { root: g, leftWing, rightWing }
   g.userData.rig = rig
   return g
