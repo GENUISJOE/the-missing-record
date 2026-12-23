@@ -911,7 +911,7 @@ export type GoatAnimRig = {
   root: THREE.Group
   bodyGroup: THREE.Group
   neckPivot: THREE.Group
-  headPivot: THREE.Group
+  facePivot: THREE.Group
   legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]
   ears: [THREE.Object3D, THREE.Object3D]
   tailPivot: THREE.Group
@@ -1703,7 +1703,7 @@ export function buildStylizedGoat(res: EconomyVisualResources): THREE.Group {
     root: g,
     bodyGroup,
     neckPivot,
-    headPivot,
+    facePivot: headPivot,
     legs,
     ears: [ears[0], ears[1]],
     tailPivot,
@@ -1731,8 +1731,8 @@ export function stepGoatRig(
   // Dip neck smoothly to graze, straighten & scan slowly when walking/resting
   rig.neckPivot.rotation.x = 0.48 * grazingWeight + Math.sin(t * 7.6) * 0.045 * grazingWeight
   rig.neckPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.1) * 0.18
-  rig.headPivot.rotation.x = 0.18 * grazingWeight + Math.sin(t * 1.8) * 0.035
-  rig.headPivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.35) * 0.12
+  rig.facePivot.rotation.x = 0.18 * grazingWeight + Math.sin(t * 1.8) * 0.035
+  rig.facePivot.rotation.y = (1 - grazingWeight) * Math.sin(t * 1.35) * 0.12
   rig.ears[0].rotation.z = 0.38 + Math.sin(t * 4.4) * 0.10
   rig.ears[1].rotation.z = -0.38 - Math.cos(t * 3.8) * 0.10
   rig.tailPivot.rotation.z = Math.sin(t * 5.5) * 0.20
@@ -1779,7 +1779,7 @@ export function buildStylizedCattle(res: EconomyVisualResources, coatMat: THREE.
   neckPivot.name = 'Cattle neck pivot'
   neckPivot.position.set(0, 1.0, -0.64)
   addAnimalEllipsoid(neckPivot, sphereGeo, 'Cattle neck', coatMat, [0, 0.14, -0.17], [0.22, 0.32, 0.25])
-  const brisket = addAnimalEllipsoid(neckPivot, sphereGeo, 'Cattle brisket', mats.donkeyMuzzle, [0, -0.045, -0.24], [0.18, 0.22, 0.15])
+  addAnimalEllipsoid(neckPivot, sphereGeo, 'Cattle brisket', mats.donkeyMuzzle, [0, -0.045, -0.24], [0.18, 0.22, 0.15])
 
   const headPivot = new THREE.Group()
   headPivot.name = 'Cattle head pivot'
