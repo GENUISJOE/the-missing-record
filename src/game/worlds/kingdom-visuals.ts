@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { buildHumanFaceDetails } from '../characters/human-face'
 import type { BoxCollider } from '../archive/types'
 import { KINGDOM_BOUNDS } from './kingdom-layout'
 
@@ -1650,6 +1651,7 @@ export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRol
   head.position.set(0, 0.11, 0.01)
   head.scale.set(0.145 * 0.92, 0.145 * 1.08, 0.145 * 0.98)
   headPivot.add(head)
+  headPivot.add(buildHumanFaceDetails({ skin, eyeWhite: mats.linenFine, dark: mats.hairDark, lip: mats.terracotta }))
 
   if (role === 'pharaoh') {
     // Nemes headdress + uraeus + ceremonial beard
