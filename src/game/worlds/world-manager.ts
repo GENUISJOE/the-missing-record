@@ -170,6 +170,11 @@ export class WorldManager {
     return this.kingdom?.collectEvidence(id) ?? false
   }
 
+  waitForPapyrusCollectionAnimation(): Promise<void> {
+    if (this.activeWorld !== 'land') return Promise.resolve()
+    return this.land?.waitForPapyrusCollectionAnimation() ?? Promise.resolve()
+  }
+
   completeActivity(id: EconomyActivityId): boolean {
     return this.activeWorld === 'economy' ? this.economy?.completeActivity(id) ?? false : false
   }
