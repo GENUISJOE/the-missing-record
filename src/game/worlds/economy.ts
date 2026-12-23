@@ -413,6 +413,8 @@ export class EconomyWorld implements PlayableWorld {
   private readonly leftDoorPivot: THREE.Group
   private readonly rightDoorPivot: THREE.Group
   private readonly returnGlow: THREE.MeshStandardMaterial
+  private readonly returnPortalMaterial: THREE.MeshBasicMaterial
+  private readonly returnPortalRimMaterial: THREE.MeshStandardMaterial
   private elapsed = 0
   private returnOpen = false
   private returnAngle = 0
@@ -506,6 +508,8 @@ export class EconomyWorld implements PlayableWorld {
     this.leftDoorPivot = gateway.left
     this.rightDoorPivot = gateway.right
     this.returnGlow = gateway.glow
+    this.returnPortalMaterial = gateway.portalMaterial
+    this.returnPortalRimMaterial = gateway.portalRimMaterial
     this.returnGatewayCollider = gateway.collider
     for (const id of ECONOMY_ACTIVITY_IDS) this.buildStationMarker(id)
     this.returnOpen = this.isWorldComplete()
@@ -514,6 +518,8 @@ export class EconomyWorld implements PlayableWorld {
       this.leftDoorPivot.rotation.y = -1.35
       this.rightDoorPivot.rotation.y = 1.35
       this.returnGatewayCollider.active = false
+      this.returnPortalMaterial.opacity = 0.56
+      this.returnPortalRimMaterial.opacity = 0.82
     }
     this.applyVisualState()
 
@@ -1156,6 +1162,10 @@ export class EconomyWorld implements PlayableWorld {
         this.returnCompletion = undefined
       }
     }
+    const portalProgress = this.returnOpen ? THREE.MathUtils.smoothstep(this.returnAngle, 0.02, 1.35) : 0
+    this.returnPortalMaterial.opacity = 0.56 * portalProgress
+    this.returnPortalRimMaterial.opacity = portalProgress * (0.76 + 0.06 * Math.sin(this.elapsed * 2.4))
+    this.returnPortalRimMaterial.emissiveIntensity = 0.85 + 0.18 * Math.sin(this.elapsed * 2.4)
   }
   render(): void {
     this.skyDome.position.copy(this.camera.position)
@@ -3271,7 +3281,14 @@ export class EconomyWorld implements PlayableWorld {
     this.stationMarkers.set(id, root)
   }
 
-  private buildReturnGateway(): { left: THREE.Group; right: THREE.Group; glow: THREE.MeshStandardMaterial; collider: BoxCollider } {
+  private buildReturnGateway(): {
+    left: THREE.Group
+    right: THREE.Group
+    glow: THREE.MeshStandardMaterial
+    portalMaterial: THREE.MeshBasicMaterial
+    portalRimMaterial: THREE.MeshStandardMaterial
+    collider: BoxCollider
+  } {
     const { mats } = this.visualRes
     const glow = new THREE.MeshStandardMaterial({
       color: '#f2b750',
@@ -3279,11 +3296,30 @@ export class EconomyWorld implements PlayableWorld {
       emissiveIntensity: 1.15,
       roughness: 0.35,
     })
+    const portalMaterial = new THREE.MeshBasicMaterial({
+      color: '#147f88',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+    const portalRimMaterial = new THREE.MeshStandardMaterial({
+      color: '#65ddd1',
+      emissive: '#0d7774',
+      emissiveIntensity: 0.85,
+      metalness: 0.3,
+      roughness: 0.28,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
     const root = new THREE.Group()
     root.name = 'EconomyReturnGateway'
     root.position.set(0, 0, 13)
 
-    // Stepped sandstone pylon towers + cavetto lintel + winged sun disc relief
+    // Stepped sandstone pylon towers, cavetto lintel and lapis frieze.
     root.add(
       this.box(2.3, 0.35, 1.5, -3.0, 0.17, 0, mats.chamberStone),
       this.box(2.3, 0.35, 1.5, 3.0, 0.17, 0, mats.chamberStone),
@@ -3291,33 +3327,106 @@ export class EconomyWorld implements PlayableWorld {
       this.box(2.1, 6.4, 1.25, 3.0, 3.2, 0, mats.sandstone),
       this.box(8.4, 1.2, 1.35, 0, 6.25, 0, mats.limestoneTrim),
       this.box(8.8, 0.35, 1.55, 0, 6.95, 0, mats.sandstone),
-      // Gold & lapis frieze accents + winged sun disc emblem
       this.box(7.8, 0.18, 1.42, 0, 5.75, 0, mats.lapis),
-      this.box(2.6, 0.24, 0.16, 0, 6.25, 0.72, mats.gold),
-      this.cyl(0.32, 0.32, 0.18, 14, 0, 6.25, 0.72, glow),
     )
-    root.children[root.children.length - 1].rotation.x = Math.PI / 2
 
-    const left = new THREE.Group()
-    left.position.set(-3.05, 0, -0.58)
-    left.add(
-      this.box(3.0, 5.4, 0.24, 1.5, 2.7, 0, mats.woodDark),
-      this.box(2.6, 0.16, 0.28, 1.5, 1.4, 0, mats.gold),
-      this.box(2.6, 0.16, 0.28, 1.5, 3.8, 0, mats.gold),
+    // Carved inset panels and gold register marks give both pylons a finished, monumental face.
+    for (const [side, x] of [['left', -3.0], ['right', 3.0]] as const) {
+      const pylonRelief = new THREE.Group()
+      pylonRelief.name = `economy-return-pylon-${side}-relief`
+      pylonRelief.position.x = x
+      pylonRelief.add(
+        this.box(1.18, 4.72, 0.055, 0, 3.18, 0.66, mats.chamberStone),
+        this.box(0.07, 4.9, 0.07, -0.68, 3.18, 0.70, mats.limestoneTrim),
+        this.box(0.07, 4.9, 0.07, 0.68, 3.18, 0.70, mats.limestoneTrim),
+        this.box(1.36, 0.08, 0.07, 0, 5.62, 0.70, mats.gold),
+        this.box(1.36, 0.08, 0.07, 0, 0.74, 0.70, mats.gold),
+      )
+      for (let mark = 0; mark < 5; mark += 1) {
+        const y = 1.25 + mark * 0.78
+        pylonRelief.add(
+          this.box(0.30, 0.06, 0.05, 0, y, 0.735, mats.gold),
+          this.box(0.12, 0.20, 0.05, 0, y + 0.16, 0.735, mats.bronze),
+        )
+        const rosette = this.cyl(0.075, 0.075, 0.05, 10, 0, y + 0.37, 0.75, mats.gold)
+        rosette.rotation.x = Math.PI / 2
+        pylonRelief.add(rosette)
+      }
+      root.add(pylonRelief)
+    }
+
+    // Winged sun disc: mirrored feather rows flank the central gold sun emblem.
+    const wingedSun = new THREE.Group()
+    wingedSun.name = 'economy-return-winged-sun-relief'
+    wingedSun.position.z = 0.78
+    const sunDisc = this.cyl(0.34, 0.34, 0.16, 16, 0, 6.25, 0, glow)
+    sunDisc.rotation.x = Math.PI / 2
+    wingedSun.add(sunDisc)
+    wingedSun.add(
+      this.box(2.6, 0.12, 0.09, 0, 6.25, 0.02, mats.gold),
+      this.box(0.68, 0.08, 0.08, 0, 5.93, 0.02, mats.bronze),
     )
-    const right = new THREE.Group()
-    right.position.set(3.05, 0, -0.58)
-    right.add(
-      this.box(3.0, 5.4, 0.24, -1.5, 2.7, 0, mats.woodDark),
-      this.box(2.6, 0.16, 0.28, -1.5, 1.4, 0, mats.gold),
-      this.box(2.6, 0.16, 0.28, -1.5, 3.8, 0, mats.gold),
-    )
+    for (const side of [-1, 1] as const) {
+      for (let feather = 0; feather < 5; feather += 1) {
+        const x = side * (0.48 + feather * 0.26)
+        const y = 6.25 - feather * 0.045
+        const upper = this.box(0.58, 0.075, 0.07, x, y + 0.12, 0, mats.gold)
+        const lower = this.box(0.48, 0.065, 0.07, x, y - 0.02, 0, mats.limestoneTrim)
+        upper.rotation.z = -side * 0.10
+        lower.rotation.z = -side * 0.10
+        wingedSun.add(upper, lower)
+      }
+    }
+    root.add(wingedSun)
+
+    // A concealed turquoise aperture fades in only after the return gate has been earned.
+    const portal = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.72), portalMaterial)
+    portal.name = 'economy-return-portal-surface'
+    portal.position.set(0, 2.68, -0.83)
+    portal.renderOrder = 1
+    const portalRim = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.055, 8, 48), portalRimMaterial)
+    portalRim.name = 'economy-return-portal-rim'
+    portalRim.position.set(0, 2.68, -0.76)
+    portalRim.scale.y = 1.62
+    portalRim.renderOrder = 2
+    root.add(portal, portalRim)
+
+    const buildDoor = (side: 'left' | 'right'): THREE.Group => {
+      const isLeft = side === 'left'
+      const door = new THREE.Group()
+      door.name = `economy-return-${side}-door`
+      door.position.set(isLeft ? -3.05 : 3.05, 0, -0.58)
+      const centerX = isLeft ? 1.5 : -1.5
+      door.add(
+        this.box(3.0, 5.4, 0.24, centerX, 2.7, 0, mats.woodDark),
+        this.box(1.92, 3.86, 0.055, centerX, 2.7, 0.15, mats.chamberStone),
+        this.box(2.16, 0.08, 0.06, centerX, 4.68, 0.19, mats.gold),
+        this.box(2.16, 0.08, 0.06, centerX, 0.72, 0.19, mats.gold),
+        this.box(0.07, 4.02, 0.06, centerX - 1.08, 2.7, 0.19, mats.gold),
+        this.box(0.07, 4.02, 0.06, centerX + 1.08, 2.7, 0.19, mats.gold),
+        this.box(0.58, 1.12, 0.07, centerX, 2.7, 0.22, mats.lapis),
+      )
+      const medallion = this.cyl(0.25, 0.25, 0.08, 14, centerX, 2.7, 0.28, mats.gold)
+      medallion.rotation.x = Math.PI / 2
+      const medallionCore = this.cyl(0.13, 0.13, 0.085, 12, centerX, 2.7, 0.33, glow)
+      medallionCore.rotation.x = Math.PI / 2
+      door.add(medallion, medallionCore)
+      for (let glyph = 0; glyph < 3; glyph += 1) {
+        door.add(
+          this.box(0.26, 0.055, 0.045, centerX, 3.55 + glyph * 0.22, 0.255, mats.gold),
+          this.box(0.18, 0.055, 0.045, centerX, 1.80 - glyph * 0.22, 0.255, mats.gold),
+        )
+      }
+      return door
+    }
+    const left = buildDoor('left')
+    const right = buildDoor('right')
+
     root.add(left, right, this.box(0.18, 1.6, 0.14, 0, 3.3, -0.76, glow))
     this.add(root)
     this.collider(-3.0, 13, 0.98, 0.62)
     this.collider(3.0, 13, 0.98, 0.62)
     const collider = { x: 0, z: 13, hx: 1.95, hz: 0.55, cos: 1, sin: 0, active: true }
     this.colliders.push(collider)
-    return { left, right, glow, collider }
-  }
-}
+    return { left, right, glow, portalMaterial, portalRimMaterial, collider }
+  }}
