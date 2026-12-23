@@ -7,6 +7,7 @@ import { createResilientStorage, type StorageAdapter, type Quality } from './eng
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
 import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { LAND_EVIDENCE_ID } from './game/worlds/land'
+import { KINGDOM_PALETTE_EVIDENCE } from './game/worlds/kingdom'
 import { loadEconomyProgress, saveEconomyProgress } from './game/worlds/economy-progress'
 import { loadKingdomProgress, saveKingdomProgress } from './game/worlds/kingdom-progress'
 import { WorldManager } from './game/worlds/world-manager'
@@ -202,6 +203,9 @@ async function boot(): Promise<void> {
     }
     if (collectedNow && activeWorld === 'land' && (record.id as string) === LAND_EVIDENCE_ID) {
       await worlds.waitForPapyrusCollectionAnimation()
+    }
+    if (collectedNow && activeWorld === 'kingdom' && (record.id as string) === KINGDOM_PALETTE_EVIDENCE.id) {
+      await worlds.waitForKingdomPaletteCollectionAnimation()
     }
     ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
   }
