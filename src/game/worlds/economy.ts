@@ -3087,13 +3087,17 @@ export class EconomyWorld implements PlayableWorld {
       this.box(2.3, 0.26, 0.32, -20, 2.98, -19.65, mats.sandstone),
     )
 
-    // Four papyriform portico columns + lotus capitals along front terrace (z = -18.7)
-    for (const cx of [-23.4, -21.2, -18.8, -16.6]) {
-      admin.add(
-        this.cyl(0.36, 0.42, 0.25, 12, cx, 0.34, -18.7, mats.sandstone),
-        this.cyl(0.28, 0.34, 3.6, 12, cx, 2.2, -18.7, mats.limestoneTrim),
-        this.cyl(0.46, 0.28, 0.42, 12, cx, 4.1, -18.7, mats.sandstone),
+    // Two papyriform portico columns + lotus capitals flank the map without covering its face (z = -18.7)
+    for (const [side, cx] of [['left', -23.4], ['right', -16.6]] as const) {
+      const column = new THREE.Group()
+      column.name = `agriculture map portico column ${side}`
+      column.position.set(cx, 0, -18.7)
+      column.add(
+        this.cyl(0.36, 0.42, 0.25, 12, 0, 0.34, 0, mats.sandstone),
+        this.cyl(0.28, 0.34, 3.6, 12, 0, 2.2, 0, mats.limestoneTrim),
+        this.cyl(0.46, 0.28, 0.42, 12, 0, 4.1, 0, mats.sandstone),
       )
+      admin.add(column)
       this.collider(cx, -18.7, 0.38, 0.38)
     }
     admin.add(this.box(8.8, 0.44, 1.35, -20, 4.46, -18.9, mats.limestone))
@@ -3121,7 +3125,7 @@ export class EconomyWorld implements PlayableWorld {
     }
 
     this.add(admin)
-    // Extend facade collider to z = -19.4 to seal the 0.57m snag pocket behind the portico columns (min z = -19.08)
+    // Extend facade collider to z = -19.4 to seal the snag pocket behind the front terrace columns.
     this.collider(-20, -22.2, 4.8, 2.8)
 
     // Framed cadastral agricultural Nile map mounted flush on facade between central columns
