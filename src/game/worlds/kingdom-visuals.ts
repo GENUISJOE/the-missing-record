@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { buildHumanFaceDetails } from '../characters/human-face'
+import { buildDetailedKingdomNpc } from '../characters/kingdom-npc-models'
 import type { BoxCollider } from '../archive/types'
 import { KINGDOM_BOUNDS } from './kingdom-layout'
 
@@ -1564,183 +1564,12 @@ export type KingdomNpcRig = {
 }
 
 export function buildKingdomNpc(res: KingdomVisualResources, role: KingdomNpcRole): KingdomNpcRig {
-  const { mats } = res
-  const { box, cyl } = makePrims(res)
-  const root = new THREE.Group()
-  root.name = `Kingdom NPC — ${role}`
+  return buildDetailedKingdomNpc(res, role)
+}
 
-  const skin = role === 'pharaoh' ? mats.skinPharaoh : role === 'worker' ? mats.skinSunned : mats.skinWarm
-  // Standing mat / plinth
-  root.add(noShadow(cyl(0.62, 0.65, 0.05, 14, 0, 0.025, 0, role === 'pharaoh' ? mats.limestone : mats.thatch)))
-
-  // Sandals & calves
-  for (const sx of [-0.12, 0.12]) {
-    root.add(
-      noShadow(box(0.11, 0.04, 0.25, sx, 0.07, 0.04, role === 'pharaoh' ? mats.gold : mats.woodDark)),
-      cyl(0.055, 0.048, 0.46, 8, sx, 0.32, 0, skin),
-    )
-  }
-
-  // Lower garment & class station props aligned with Grade 10 social hierarchy
-  if (role === 'vizier') {
-    // High-waisted long white pleated vizier robe + chest suspenders + limestone dais
-    root.add(
-      cyl(0.68, 0.74, 0.12, 14, 0, 0.06, 0, mats.limestoneTrim),
-      cyl(0.22, 0.26, 0.98, 12, 0, 0.78, 0, mats.linenRoyal),
-      cyl(0.225, 0.225, 0.08, 12, 0, 1.25, 0, mats.gold),
-      box(0.07, 0.42, 0.05, -0.09, 1.42, 0.17, mats.linenRoyal),
-      box(0.07, 0.42, 0.05, 0.09, 1.42, 0.17, mats.linenRoyal),
-    )
-  } else if (role === 'pharaoh') {
-    root.add(
-      cyl(0.19, 0.25, 0.56, 12, 0, 0.78, 0, mats.linenRoyal),
-      cyl(0.2, 0.2, 0.09, 12, 0, 1.05, 0, mats.gold),
-      box(0.14, 0.52, 0.05, 0, 0.76, 0.22, mats.gold),
-      box(0.1, 0.44, 0.06, 0, 0.76, 0.24, mats.lapis),
-    )
-  } else if (role === 'craftsman') {
-    // Skilled craftsman: pleated white kilt + leather apron + bronze chisel & carpenter square at waist
-    root.add(
-      cyl(0.19, 0.23, 0.54, 12, 0, 0.76, 0, mats.linenFine),
-      box(0.26, 0.48, 0.05, 0, 0.75, 0.2, mats.wood),
-      cyl(0.2, 0.2, 0.08, 12, 0, 1.02, 0, mats.woodDark),
-      // Tucked bronze chisel & plumb triangle on belt
-      cyl(0.016, 0.02, 0.24, 6, -0.17, 0.92, 0.12, mats.bronze),
-      box(0.09, 0.14, 0.04, 0.17, 0.94, 0.12, mats.terracotta),
-    )
-  } else {
-    // Industrial worker: simple raw-linen work wrap + straw work sash + flax skein at belt
-    root.add(
-      cyl(0.18, 0.21, 0.44, 12, 0, 0.72, 0, mats.linenRaw),
-      cyl(0.19, 0.19, 0.07, 12, 0, 0.95, 0, mats.strawDry),
-      cyl(0.045, 0.055, 0.22, 6, -0.18, 0.85, 0.08, mats.linenRaw),
-    )
-  }
-
-  const torsoPivot = new THREE.Group()
-  torsoPivot.position.set(0, 1.02, 0)
-  torsoPivot.add(
-    cyl(0.21, 0.175, 0.52, 12, 0, 0.28, 0, role === 'vizier' ? mats.linenFine : skin),
-    cyl(0.065, 0.075, 0.13, 10, 0, 0.59, 0, skin),
-  )
-  if (role === 'pharaoh' || role === 'vizier') {
-    torsoPivot.add(
-      cyl(0.22, 0.25, 0.1, 14, 0, 0.48, 0, mats.lapis),
-      cyl(0.2, 0.22, 0.05, 14, 0, 0.52, 0, mats.gold),
-    )
-    if (role === 'vizier') {
-      // Gold vizier badge of office suspended at chest
-      torsoPivot.add(cyl(0.045, 0.045, 0.03, 10, 0, 0.36, 0.2, mats.gold))
-    }
-  } else if (role === 'craftsman') {
-    // Craftsman bronze necklace & cross-chest leather tool strap
-    const strap = box(0.07, 0.56, 0.4, 0, 0.28, 0, mats.woodDark)
-    strap.rotation.z = 0.55
-    torsoPivot.add(strap)
-  } else {
-    // Industrial worker woven linen shoulder band
-    const band = box(0.055, 0.52, 0.38, 0, 0.28, 0, mats.wicker)
-    band.rotation.z = -0.5
-    torsoPivot.add(band)
-  }
-
-  // Head pivot + class headdress / wig
-  const headPivot = new THREE.Group()
-  headPivot.position.set(0, 0.65, 0)
-  const head = new THREE.Mesh(res.geo.sphere(12, 10), skin)
-  head.position.set(0, 0.11, 0.01)
-  head.scale.set(0.145 * 0.92, 0.145 * 1.08, 0.145 * 0.98)
-  headPivot.add(head)
-  headPivot.add(buildHumanFaceDetails({ skin, eyeWhite: mats.linenFine, dark: mats.hairDark, lip: mats.terracotta }))
-
-  if (role === 'pharaoh') {
-    // Nemes headdress + uraeus + ceremonial beard
-    const nemesTop = cyl(0.16, 0.18, 0.18, 12, 0, 0.21, -0.02, mats.lapis)
-    const nemesBand = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.018, 6, 16), mats.gold))
-    nemesBand.rotation.x = Math.PI / 2
-    nemesBand.position.set(0, 0.19, 0)
-    const uraeus = noShadow(cyl(0.018, 0.026, 0.11, 6, 0, 0.24, 0.15, mats.gold))
-    const beard = noShadow(cyl(0.025, 0.018, 0.16, 6, 0, -0.05, 0.11, mats.gold))
-    for (const sx of [-0.14, 0.14]) {
-      headPivot.add(box(0.09, 0.34, 0.16, sx, 0.02, -0.02, mats.lapis))
-      headPivot.add(noShadow(box(0.095, 0.06, 0.17, sx, 0.08, -0.02, mats.gold)))
-    }
-    headPivot.add(nemesTop, nemesBand, uraeus, beard)
-  } else if (role === 'vizier') {
-    // Cleanly shaven official / short vizier cap + lapis-gold brow band
-    const skull = new THREE.Mesh(res.geo.hemi(12, 8, Math.PI * 0.56), mats.hairDark)
-    skull.scale.setScalar(0.15)
-    skull.position.set(0, 0.13, -0.01)
-    const vBand = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.014, 6, 16), mats.gold))
-    vBand.rotation.x = Math.PI / 2
-    vBand.position.set(0, 0.17, 0)
-    headPivot.add(skull, vBand)
-  } else {
-    const wig = new THREE.Mesh(res.geo.hemi(10, 8, Math.PI * 0.58), mats.hairDark)
-    wig.scale.setScalar(0.155)
-    wig.position.set(0, 0.13, -0.01)
-    headPivot.add(wig)
-    const fillet = noShadow(new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 6, 14), role === 'craftsman' ? mats.terracotta : mats.strawDry))
-    fillet.rotation.x = Math.PI / 2
-    fillet.position.set(0, 0.17, 0)
-    headPivot.add(fillet)
-  }
-  torsoPivot.add(headPivot)
-
-  // Left & Right arm pivots + class props
-  const leftArmPivot = new THREE.Group()
-  leftArmPivot.position.set(-0.25, 0.46, 0.02)
-  leftArmPivot.add(
-    cyl(0.052, 0.045, 0.32, 8, 0, -0.15, 0.02, skin),
-    cyl(0.044, 0.038, 0.28, 8, 0.03, -0.35, 0.11, skin),
-  )
-
-  const rightArmPivot = new THREE.Group()
-  rightArmPivot.position.set(0.25, 0.46, 0.02)
-  const rUpper = cyl(0.052, 0.045, 0.3, 8, 0, -0.13, 0.02, skin)
-  const rFore = cyl(0.044, 0.038, 0.28, 8, -0.04, -0.27, 0.16, skin)
-  rFore.rotation.x = Math.PI * 0.35
-  rightArmPivot.add(rUpper, rFore)
-
-  if (role === 'pharaoh') {
-    // Royal crook scepter
-    rightArmPivot.add(
-      cyl(0.02, 0.024, 0.72, 8, -0.04, -0.16, 0.28, mats.gold),
-      new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.02, 6, 12, Math.PI * 1.3), mats.gold),
-    )
-    rightArmPivot.children[rightArmPivot.children.length - 1].position.set(-0.04, 0.24, 0.28)
-  } else if (role === 'vizier') {
-    // Tall Vizier staff of administrative office in left hand + sealed papyrus register in right hand
-    leftArmPivot.add(
-      cyl(0.022, 0.02, 1.38, 8, 0.04, -0.25, 0.2, mats.woodDark),
-      cyl(0.035, 0.024, 0.16, 8, 0.04, 0.46, 0.2, mats.gold),
-    )
-    const scroll = cyl(0.038, 0.038, 0.38, 8, -0.04, -0.25, 0.28, mats.scroll)
-    scroll.rotation.z = Math.PI / 2
-    rightArmPivot.add(scroll)
-  } else if (role === 'craftsman') {
-    // Wooden brick mallet in right hand + stone mason trowel in left hand
-    leftArmPivot.add(box(0.09, 0.18, 0.03, 0.04, -0.35, 0.2, mats.bronze))
-    rightArmPivot.add(
-      cyl(0.022, 0.022, 0.34, 6, -0.04, -0.24, 0.28, mats.woodDark),
-      box(0.12, 0.19, 0.11, -0.04, -0.07, 0.28, mats.wood),
-    )
-  } else {
-    // Industrial worker: weaving shuttle + flax yarn spool
-    leftArmPivot.add(box(0.06, 0.05, 0.34, 0.03, -0.36, 0.22, mats.wood))
-    const spool = noShadow(new THREE.Mesh(res.geo.sphere(8, 6), mats.linenRoyal))
-    spool.scale.setScalar(0.075)
-    spool.position.set(-0.04, -0.12, 0.28)
-    rightArmPivot.add(
-      noShadow(cyl(0.014, 0.018, 0.38, 6, -0.04, -0.22, 0.28, mats.wood)),
-      spool,
-    )
-  }
-
-  torsoPivot.add(leftArmPivot, rightArmPivot)
-  root.add(torsoPivot)
-
-  return { root, role, torsoPivot, headPivot, leftArmPivot, rightArmPivot, baseYaw: 0, attentiveBlend: 0 }
+function intermittentKingdomLookWeight(elapsed: number, phase: number): number {
+  const glancePulse = Math.pow(Math.max(0, Math.sin(elapsed * 0.68 + phase)), 8)
+  return 0.22 + 0.56 * glancePulse
 }
 
 export function stepKingdomNpcRig(
@@ -1756,33 +1585,47 @@ export function stepKingdomNpcRig(
   const targetAtt = dist < 5.2 ? 1 : 0
   rig.attentiveBlend += (targetAtt - rig.attentiveBlend) * alpha
 
+  const att = rig.attentiveBlend
   const phase = rig.role === 'pharaoh' ? 0 : rig.role === 'vizier' ? 1.5 : rig.role === 'craftsman' ? 3.1 : 4.4
   rig.torsoPivot.position.y = 1.02 + Math.sin(elapsed * 1.9 + phase) * 0.008
 
-  // Gently turn head toward nearby explorer
+  // Smooth intermittent glances toward the nearby explorer rather than a rigid fixed stare
   const desiredYaw = Math.atan2(dx, dz) - rig.baseYaw
   const clampedYaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(desiredYaw), Math.cos(desiredYaw)), -0.78, 0.78)
-  const idleScan = Math.sin(elapsed * 0.65 + phase) * 0.16
-  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleScan, clampedYaw, rig.attentiveBlend)
+  const idleScan = Math.sin(elapsed * 0.62 + phase) * 0.16
+  const lookWeight = att * (rig.role === 'pharaoh' ? 0.55 + 0.35 * intermittentKingdomLookWeight(elapsed, phase) : intermittentKingdomLookWeight(elapsed, phase))
+  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleScan, clampedYaw, lookWeight)
   rig.headPivot.rotation.x = rig.role === 'vizier'
-    ? THREE.MathUtils.lerp(0.18, 0.02, rig.attentiveBlend) + Math.sin(elapsed * 1.2 + phase) * 0.03
-    : Math.sin(elapsed * 1.2 + phase) * 0.04
+    ? THREE.MathUtils.lerp(0.18, 0.03, att) + Math.sin(elapsed * 1.2 + phase) * 0.025
+    : Math.sin(elapsed * 1.2 + phase) * 0.035
 
   // Class-distinct subtle animations: Vizier reads register, Craftsman tamps mallet, Worker pulls weaving shuttle
   if (rig.role === 'craftsman') {
-    const tamp = Math.sin(elapsed * 3.4) * 0.18 * (1 - rig.attentiveBlend * 0.7)
-    rig.rightArmPivot.rotation.x = -0.34 * rig.attentiveBlend + tamp
-    rig.leftArmPivot.rotation.x = -0.1 * (1 - rig.attentiveBlend)
+    const tamp = Math.sin(elapsed * 3.4) * 0.18 * (1 - att * 0.7)
+    rig.torsoPivot.rotation.x = 0.04 * (1 - att * 0.6) + Math.sin(elapsed * 3.4) * 0.025 * (1 - att * 0.7)
+    rig.torsoPivot.rotation.y = Math.sin(elapsed * 1.7 + phase) * 0.035 * (1 - att * 0.5)
+    rig.rightArmPivot.rotation.x = -0.34 * att + tamp
+    rig.rightArmPivot.rotation.z = -0.04 * (1 - att) + Math.sin(elapsed * 3.4) * 0.025 * (1 - att)
+    rig.leftArmPivot.rotation.x = -0.10 * (1 - att) + Math.sin(elapsed * 1.7 + phase) * 0.02
   } else if (rig.role === 'worker') {
-    const shuttle = Math.sin(elapsed * 2.8) * 0.22 * (1 - rig.attentiveBlend * 0.7)
-    rig.rightArmPivot.rotation.x = -0.28 * rig.attentiveBlend + shuttle
+    const shuttle = Math.sin(elapsed * 2.8) * 0.22 * (1 - att * 0.7)
+    rig.torsoPivot.rotation.x = 0.03 * (1 - att * 0.6)
+    rig.torsoPivot.rotation.y = Math.sin(elapsed * 2.8) * 0.045 * (1 - att * 0.7)
+    rig.rightArmPivot.rotation.x = -0.28 * att + shuttle
+    rig.rightArmPivot.rotation.z = -0.05 * Math.sin(elapsed * 2.8) * (1 - att * 0.7)
     rig.leftArmPivot.rotation.x = -shuttle * 0.75
   } else if (rig.role === 'vizier') {
+    rig.torsoPivot.rotation.x = 0.03 * (1 - att)
+    rig.torsoPivot.rotation.y = Math.sin(elapsed * 0.65 + phase) * 0.025
     rig.rightArmPivot.rotation.x = -0.36 + Math.sin(elapsed * 1.4) * 0.03
-    rig.leftArmPivot.rotation.x = 0.02
+    rig.rightArmPivot.rotation.z = -0.04 * att
+    rig.leftArmPivot.rotation.x = 0.02 + Math.sin(elapsed * 0.9 + phase) * 0.012
   } else {
-    rig.rightArmPivot.rotation.x = -0.28 * rig.attentiveBlend + Math.sin(elapsed * 1.6 + phase) * 0.04
-    rig.leftArmPivot.rotation.x = Math.sin(elapsed * 1.4 + phase) * 0.03
+    rig.torsoPivot.rotation.x = 0
+    rig.torsoPivot.rotation.y = Math.sin(elapsed * 0.55 + phase) * 0.025
+    rig.rightArmPivot.rotation.x = -0.28 * att + Math.sin(elapsed * 1.6 + phase) * 0.035
+    rig.rightArmPivot.rotation.z = -0.03 * att
+    rig.leftArmPivot.rotation.x = Math.sin(elapsed * 1.4 + phase) * 0.028
   }
 }
 

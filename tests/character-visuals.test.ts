@@ -12,6 +12,8 @@ import {
 import {
   buildKingdomNpc,
   createKingdomVisualResources,
+  stepKingdomNpcRig,
+  type KingdomNpcRole,
 } from '../src/game/worlds/kingdom-visuals'
 import { buildProceduralExplorer } from '../src/game/characters/explorer-model'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
@@ -443,4 +445,161 @@ describe('upgraded Economy ancient Egyptian NPCs', () => {
     expect(rig.headPivot.rotation.y).toBeCloseTo(0.65, 1)
   })
 })
+
+describe('upgraded KINGDOM ancient Egyptian NPCs', () => {
+  function countTriangles(root: THREE.Object3D): number {
+    let total = 0
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry) return
+      const index = mesh.geometry.index
+      const pos = mesh.geometry.attributes.position
+      total += index ? index.count / 3 : pos ? pos.count / 3 : 0
+    })
+    return total
+  }
+
+  const roleSpecs: ReadonlyArray<{
+    role: KingdomNpcRole
+    parts: readonly string[]
+    leftProp: string
+    rightProp: string
+    minHeight: number
+    maxHeight: number
+  }> = [
+    {
+      role: 'pharaoh',
+      parts: [
+        'pharaoh sculpted head',
+        'pharaoh nemes headdress',
+        'pharaoh uraeus',
+        'pharaoh ceremonial beard',
+        'pharaoh royal shendyt kilt',
+        'pharaoh royal apron',
+        'pharaoh usekh collar',
+        'pharaoh left hand',
+        'pharaoh right hand',
+      ],
+      leftProp: 'pharaoh left hand',
+      rightProp: 'pharaoh royal crook',
+      minHeight: 1.92,
+      maxHeight: 2.22,
+    },
+    {
+      role: 'vizier',
+      parts: [
+        'vizier sculpted head',
+        'vizier official cap',
+        'vizier pleated robe',
+        'vizier official collar',
+        'vizier badge of office',
+        'vizier left hand',
+        'vizier right hand',
+      ],
+      leftProp: 'vizier official staff',
+      rightProp: 'vizier papyrus register',
+      minHeight: 1.88,
+      maxHeight: 2.15,
+    },
+    {
+      role: 'craftsman',
+      parts: [
+        'craftsman sculpted head',
+        'craftsman workman hair',
+        'craftsman linen kilt',
+        'craftsman leather apron',
+        'craftsman muscular torso',
+        'craftsman left hand',
+        'craftsman right hand',
+      ],
+      leftProp: 'craftsman bronze trowel',
+      rightProp: 'craftsman wooden mallet',
+      minHeight: 1.86,
+      maxHeight: 2.10,
+    },
+    {
+      role: 'worker',
+      parts: [
+        'worker sculpted head',
+        'worker cropped hair',
+        'worker linen wrap',
+        'worker work sash',
+        'worker lean torso',
+        'worker left hand',
+        'worker right hand',
+      ],
+      leftProp: 'worker weaving shuttle',
+      rightProp: 'worker yarn spool',
+      minHeight: 1.86,
+      maxHeight: 2.10,
+    },
+  ]
+
+  it('builds all four roles with sculpted anatomy, readable faces, garments, grounded bounds, attached props, and efficient budgets', () => {
+    for (const spec of roleSpecs) {
+      const rig = buildKingdomNpc(kingdomResources, spec.role)
+      expect(rig.role).toBe(spec.role)
+      expect(rig.root.name).toBe(`Kingdom NPC — ${spec.role}`)
+      expect(rig.torsoPivot.position.y).toBeCloseTo(1.02, 3)
+      expect(rig.headPivot.position.y).toBeCloseTo(0.65, 3)
+      expect(rig.leftArmPivot.position.x).toBeCloseTo(-0.25, 3)
+      expect(rig.rightArmPivot.position.x).toBeCloseTo(0.25, 3)
+
+      expectReadableFace(rig.root)
+      for (const name of spec.parts) {
+        expect(rig.root.getObjectByName(name), `${spec.role} missing ${name}`).toBeDefined()
+      }
+      expect(rig.root.getObjectByName(spec.leftProp)?.parent).toBe(rig.leftArmPivot)
+      expect(rig.root.getObjectByName(spec.rightProp)?.parent).toBe(rig.rightArmPivot)
+
+      rig.root.updateMatrixWorld(true)
+      const bounds = new THREE.Box3().setFromObject(rig.root)
+      expect(bounds.min.y).toBeCloseTo(0, 2)
+      expect(bounds.max.y).toBeGreaterThan(spec.minHeight)
+      expect(bounds.max.y).toBeLessThan(spec.maxHeight)
+
+      const tris = countTriangles(rig.root)
+      expect(tris).toBeGreaterThan(2000)
+      expect(tris).toBeLessThan(18000)
+    }
+
+    // Repeated calls share cached materials on the same KingdomVisualResources instance.
+    const pharaohA = buildKingdomNpc(kingdomResources, 'pharaoh')
+    const pharaohB = buildKingdomNpc(kingdomResources, 'pharaoh')
+    const nemesA = pharaohA.root.getObjectByName('pharaoh nemes crown') as THREE.Mesh
+    const nemesB = pharaohB.root.getObjectByName('pharaoh nemes crown') as THREE.Mesh
+    expect(nemesA.material).toBe(nemesB.material)
+  })
+
+  it('preserves smooth idle, attentive, and role-specific animations across all four roles', () => {
+    const far = new THREE.Vector3(0, 0, 12)
+    const near = new THREE.Vector3(0, 0, 2.2)
+
+    const vizier = buildKingdomNpc(kingdomResources, 'vizier')
+    stepKingdomNpcRig(vizier, 1.0, 0.05, far)
+    const vizierIdleHeadX = vizier.headPivot.rotation.x
+    for (let i = 0; i < 30; i += 1) stepKingdomNpcRig(vizier, 2 + i * 0.05, 0.05, near)
+    expect(vizier.attentiveBlend).toBeGreaterThan(0.8)
+    expect(vizier.headPivot.rotation.x).toBeLessThan(vizierIdleHeadX - 0.08)
+
+    const craftsman = buildKingdomNpc(kingdomResources, 'craftsman')
+    stepKingdomNpcRig(craftsman, 0.2, 0.05, far)
+    const craftRightA = craftsman.rightArmPivot.rotation.x
+    stepKingdomNpcRig(craftsman, 0.8, 0.05, far)
+    expect(craftsman.rightArmPivot.rotation.x).not.toBeCloseTo(craftRightA, 3)
+
+    const worker = buildKingdomNpc(kingdomResources, 'worker')
+    stepKingdomNpcRig(worker, 0.4, 0.05, far)
+    const workerLeftA = worker.leftArmPivot.rotation.x
+    stepKingdomNpcRig(worker, 1.1, 0.05, far)
+    expect(worker.leftArmPivot.rotation.x).not.toBeCloseTo(workerLeftA, 3)
+
+    const pharaoh = buildKingdomNpc(kingdomResources, 'pharaoh')
+    stepKingdomNpcRig(pharaoh, 1.0, 0.05, far)
+    const pharaohIdleTorsoY = pharaoh.torsoPivot.position.y
+    stepKingdomNpcRig(pharaoh, 2.4, 0.05, far)
+    expect(pharaoh.torsoPivot.position.y).not.toBeCloseTo(pharaohIdleTorsoY, 4)
+  })
+})
+
 
