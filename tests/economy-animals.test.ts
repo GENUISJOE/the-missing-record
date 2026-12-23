@@ -57,9 +57,9 @@ describe('ECONOMY animal visual quality', () => {
       'Goat tail tuft',
     ])
     const rig = goat.userData.rig
-    expect(rig?.headPivot).toBeDefined()
+    expect(rig?.facePivot).toBeDefined()
     stepGoatRig(rig, 1.2, 0, 0.5, 0.2)
-    expect(rig.headPivot.rotation.x).toBeGreaterThan(0)
+    expect(rig.facePivot.rotation.x).toBeGreaterThan(0)
   })
 
   it('builds longhorn cattle with curved horns, eyes, muzzle, ears, joints, and hooves', () => {
