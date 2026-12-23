@@ -945,6 +945,10 @@ export class LandWorld {
     return this.cluesFound.has(id)
   }
 
+  waitForPapyrusCollectionAnimation(): Promise<void> {
+    return this.afterlife.waitForPapyrusCollectionAnimation()
+  }
+
   collectEvidence(id: string): boolean {
     if (id === LAND_EVIDENCE_ID) {
       if (this.collected.has(id)) return false
