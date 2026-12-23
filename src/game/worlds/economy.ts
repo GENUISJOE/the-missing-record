@@ -31,6 +31,7 @@ import {
   buildWoodenBridge,
   createAmbientDustMotes,
   createEconomyVisualResources,
+  ECONOMY_ENVIRONMENT_PALETTE,
   createSkyDome,
   populateWheatField,
   stepBirdRig,
@@ -476,13 +477,13 @@ export class EconomyWorld implements PlayableWorld {
       pmrem.dispose()
     }
 
-    this.scene.background = new THREE.Color('#e6cfa0')
-    this.scene.fog = new THREE.FogExp2('#e6cfa0', 0.0072)
+    this.scene.background = new THREE.Color(ECONOMY_ENVIRONMENT_PALETTE.background)
+    this.scene.fog = new THREE.FogExp2(ECONOMY_ENVIRONMENT_PALETTE.fog, 0.0062)
     this.skyDome = createSkyDome(this.visualRes)
     this.scene.add(this.skyDome)
 
-    this.scene.add(new THREE.HemisphereLight('#c8e4ff', '#8e623c', 1.15))
-    this.sunLight = new THREE.DirectionalLight('#fff1cb', 2.55)
+    this.scene.add(new THREE.HemisphereLight(ECONOMY_ENVIRONMENT_PALETTE.hemisphereSky, ECONOMY_ENVIRONMENT_PALETTE.hemisphereGround, 1.08))
+    this.sunLight = new THREE.DirectionalLight(ECONOMY_ENVIRONMENT_PALETTE.sunlight, 2.25)
     this.sunLight.position.set(-30, 38, 20)
     this.sunLight.castShadow = true
     this.configureSunShadowCamera()
@@ -2019,69 +2020,59 @@ export class EconomyWorld implements PlayableWorld {
     const terrain = new THREE.Group()
     terrain.name = 'EconomyValleyTerrain'
 
-    // Split desert floor around the hidden granary stairwell pit (x: 6.5..9.5, z: 4.65..7.95)
-    // with world-scaled UVs so sand ripples tile seamlessly across every slab.
-    const addSandSlab = (x0: number, x1: number, z0: number, z1: number) => {
+    // Continuous fertile Nile alluvium replaces the old desert-coloured floor.
+    // Keep the hidden granary stairwell opening clear while using a repeatable
+    // grass-and-silt texture across the playable settlement and distant ground.
+    const addAlluvialSlab = (x0: number, x1: number, z0: number, z1: number) => {
       const w = x1 - x0
       const d = z1 - z0
       const geo = new THREE.PlaneGeometry(w, d, Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(d / 4)))
       const uv = geo.attributes.uv
       for (let i = 0; i < uv.count; i += 1) {
-        const u = uv.getX(i)
-        const v = uv.getY(i)
-        const wx = x0 + u * w
-        const wz = z0 + (1 - v) * d
-        uv.setXY(i, (wx + 55) / 6.875, (wz + 50) / 6.25)
+        uv.setXY(i, uv.getX(i) * (w / 30), uv.getY(i) * (d / 80))
       }
-      const mesh = new THREE.Mesh(geo, mats.sandDesert)
+      const mesh = new THREE.Mesh(geo, mats.valleyMeadow)
+      mesh.name = 'EconomyFertileFloodplainGround'
+      mesh.userData.landscapeSurface = 'fertile-nile-alluvium'
       mesh.rotation.x = -Math.PI / 2
       mesh.position.set((x0 + x1) * 0.5, -0.04, (z0 + z1) * 0.5)
       terrain.add(mesh)
     }
-    addSandSlab(-110, 110, -110, 4.65)
-    addSandSlab(-110, 110, 7.95, 110)
-    addSandSlab(-110, 6.5, 4.65, 7.95)
-    addSandSlab(9.5, 110, 4.65, 7.95)
+    addAlluvialSlab(-110, 110, -110, 4.65)
+    addAlluvialSlab(-110, 110, 7.95, 110)
+    addAlluvialSlab(-110, 6.5, 4.65, 7.95)
+    addAlluvialSlab(9.5, 110, 4.65, 7.95)
 
-    // Distinct fertile green Nile alluvial valley corridor contrasting clearly against golden outer desert dunes
-    const addValleyStrip = (x0: number, x1: number, z0: number, z1: number) => {
-      const w = x1 - x0
-      const d = z1 - z0
-      const geo = new THREE.PlaneGeometry(w, d, 2, 4)
-      const mesh = new THREE.Mesh(geo, mats.valleyMeadow)
-      mesh.rotation.x = -Math.PI / 2
-      mesh.position.set((x0 + x1) * 0.5, -0.015, (z0 + z1) * 0.5)
-      terrain.add(mesh)
-    }
-    addValleyStrip(-24, 6.4, -76, 4.65)
-    addValleyStrip(-24, 6.4, 7.95, 76)
-    addValleyStrip(-24, 6.4, 4.65, 7.95)
-    addValleyStrip(9.6, 18.8, -76, 76)
-    addValleyStrip(29.8, 38.5, -76, 76)
-
-    // Smooth outer desert dunes framing the green Nile valley corridor
-    const dunes: Array<[number, number, number, number, number]> = [
-      [-46, -24, 18, 2.8, 14],
-      [-45, 14, 16, 2.5, 18],
-      [-44, -55, 22, 3.1, 18],
-      [-44, 52, 20, 2.9, 18],
-      [-26, -44, 20, 2.9, 13],
-      [8, -46, 24, 3.0, 14],
-      [48, -16, 17, 2.6, 20],
-      [48, 16, 16, 2.4, 16],
-      [46, -54, 19, 2.9, 18],
-      [46, 52, 18, 2.8, 18],
-      [-22, 41, 18, 2.7, 12],
-      [18, 40, 17, 2.5, 12],
+    // Low green riverbank rises frame the valley without the golden dune silhouette.
+    const banks = new THREE.Group()
+    banks.name = 'EconomyGreenRiverBanks'
+    const bankSpecs: Array<[number, number, number, number, number]> = [
+      [-46, -24, 18, 1.35, 14],
+      [-45, 14, 16, 1.2, 18],
+      [-44, -55, 22, 1.5, 18],
+      [-44, 52, 20, 1.4, 18],
+      [-26, -44, 20, 1.35, 13],
+      [8, -46, 24, 1.45, 14],
+      [48, -16, 17, 1.25, 20],
+      [48, 16, 16, 1.15, 16],
+      [46, -54, 19, 1.4, 18],
+      [46, 52, 18, 1.35, 18],
+      [-22, 41, 18, 1.3, 12],
+      [18, 40, 17, 1.2, 12],
     ]
-    for (const [dx, dz, rx, ry, rz] of dunes) {
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), mats.sandDesert)
-      mound.scale.set(rx, ry, rz)
-      mound.position.set(dx, -0.4, dz)
-      terrain.add(mound)
-    }
+    bankSpecs.forEach(([x, z, rx, ry, rz], index) => {
+      const bank = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        mats.valleyBank,
+      )
+      bank.name = `EconomyGreenRiverBank${index + 1}`
+      bank.scale.set(rx, ry, rz)
+      bank.position.set(x, -0.4, z)
+      banks.add(bank)
+    })
+    terrain.add(banks)
 
-    // Dressed stone & packed sand avenues connecting all zones cleanly (including eastern harbor pier road)
+    // Neutral limestone-and-packed-earth avenues connect the village, market, and harbor.
     const avenue = this.box(5.2, 0.06, 46, 0, 0.015, 4, mats.sandPath)
     const adminPlazaRoad = this.box(22, 0.06, 4.4, -10.5, 0.015, -16, mats.sandPath)
     const caravanLane = this.box(2.6, 0.05, 19, 4, 0.012, -4, mats.sandPath)
@@ -2090,7 +2081,7 @@ export class EconomyWorld implements PlayableWorld {
     const quayRoad = this.box(10.5, 0.05, 3.2, 9.8, 0.014, -10.2, mats.sandPath)
     terrain.add(avenue, adminPlazaRoad, caravanLane, villageCrossRoad, harborPath, quayRoad)
 
-    // Low desert curb stones bordering the central main avenue
+    // Low limestone curb stones bordering the central main avenue.
     for (let z = -12; z <= 24; z += 4) {
       if (Math.abs(z - 2) < 2 || Math.abs(z - 11.2) < 2 || Math.abs(z + 8) < 2) continue
       terrain.add(this.box(0.3, 0.12, 1.4, -2.75, 0.06, z, mats.limestone))
@@ -2107,7 +2098,7 @@ export class EconomyWorld implements PlayableWorld {
     const banksGroup = new THREE.Group()
     banksGroup.name = 'RiverBanksAndCanals'
 
-    // Greatly lengthened Nile River (stretches 190m north-south past horizon dunes)
+    // Greatly lengthened Nile River (stretches 190m north-south beyond the green riverbank rises)
     const riverBed = this.box(11.6, 0.15, 192, 24.4, -0.22, 0, mats.soilMoist)
     const nilePlane = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 190, 14, 72), mats.waterNile)
     nilePlane.rotation.x = -Math.PI / 2

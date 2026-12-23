@@ -23,6 +23,7 @@ import {
   EconomyWorld,
   projectEconomyPoint,
 } from '../src/game/worlds/economy'
+import { ECONOMY_ENVIRONMENT_PALETTE } from '../src/game/worlds/economy-visuals'
 import { loadEconomyProgress, saveEconomyProgress } from '../src/game/worlds/economy-progress'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 
@@ -45,6 +46,34 @@ function interactAt(controller: ExplorerController, pressed: Set<string>, x: num
   controller.player.position.set(x, 0, z)
   pressed.add('interact')
 }
+
+describe('Economy Nile valley environment palette', () => {
+  it('uses fertile green ground, green riverbanks, and a cool daylight horizon instead of desert dunes', () => {
+    const { world } = createWorld()
+    const sky = world.scene.getObjectByName('EconomySkyDome') as THREE.Mesh | undefined
+    const skyMaterial = sky?.material as THREE.ShaderMaterial | undefined
+    const terrain = world.scene.getObjectByName('EconomyValleyTerrain')
+    const floodplainSlabs: THREE.Mesh[] = []
+    terrain?.traverse(object => {
+      if ((object as THREE.Mesh).isMesh && object.userData.landscapeSurface === 'fertile-nile-alluvium') {
+        floodplainSlabs.push(object as THREE.Mesh)
+      }
+    })
+    const greenBanks = terrain?.getObjectByName('EconomyGreenRiverBanks') as THREE.Group | undefined
+    const firstBank = greenBanks?.children[0] as THREE.Mesh | undefined
+    const fog = world.scene.fog as THREE.FogExp2
+
+    expect(world.scene.background).toBeInstanceOf(THREE.Color)
+    expect((world.scene.background as THREE.Color).getHexString()).toBe(ECONOMY_ENVIRONMENT_PALETTE.background.slice(1))
+    expect(fog.color.getHexString()).toBe(ECONOMY_ENVIRONMENT_PALETTE.fog.slice(1))
+    expect(skyMaterial?.uniforms.uHorizonColor.value.getHexString()).toBe(ECONOMY_ENVIRONMENT_PALETTE.skyHorizon.slice(1))
+    expect(floodplainSlabs).toHaveLength(4)
+    expect((floodplainSlabs[0].material as THREE.MeshStandardMaterial).color.getHexString()).toBe(ECONOMY_ENVIRONMENT_PALETTE.alluvialGround.slice(1))
+    expect(greenBanks?.children).toHaveLength(12)
+    expect((firstBank?.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(ECONOMY_ENVIRONMENT_PALETTE.alluvialBank.slice(1))
+    world.dispose()
+  })
+})
 
 describe('Economy Phase 1 agriculture and irrigation', () => {
   it('resizes the sun shadow map and refreshes its orthographic projection when quality changes', () => {
