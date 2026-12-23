@@ -1,4 +1,5 @@
-import * as THREE from 'three'\nimport { afterAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   buildStylizedScribe,
   buildStylizedSteward,
