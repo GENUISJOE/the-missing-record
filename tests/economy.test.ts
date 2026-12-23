@@ -681,12 +681,23 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(misaligned.world.getActivityState().boatPosX).toBeGreaterThanOrEqual(BOAT_WATERWAY_BASIN.minX)
   })
 
-  it('keeps the connected-world collision bounds and initially closed return gate', () => {
+  it('builds a carved ceremonial return gate with an inactive portal until completion', () => {
     const { world } = createWorld()
+    const gate = world.scene.getObjectByName('EconomyReturnGateway') as THREE.Group
+    const portal = gate.getObjectByName('economy-return-portal-surface') as THREE.Mesh
+    const rim = gate.getObjectByName('economy-return-portal-rim') as THREE.Mesh
+    expect(gate.getObjectByName('economy-return-pylon-left-relief')).toBeDefined()
+    expect(gate.getObjectByName('economy-return-pylon-right-relief')).toBeDefined()
+    expect(gate.getObjectByName('economy-return-winged-sun-relief')).toBeDefined()
+    expect(gate.getObjectByName('economy-return-left-door')).toBeDefined()
+    expect(gate.getObjectByName('economy-return-right-door')).toBeDefined()
+    expect((portal.material as THREE.MeshBasicMaterial).opacity).toBe(0)
+    expect((rim.material as THREE.MeshStandardMaterial).opacity).toBe(0)
     const context = world.getCollisionContext()
     expect(context.bounds).toMatchObject({ minX: -36, maxX: 36 })
     expect(context.colliders.length).toBeGreaterThan(8)
     expect(world.waitForReturnGatewayOpen()).toBeInstanceOf(Promise)
+    world.dispose()
   })
   it('does not reload delivered cargo when saved unload state precedes activity completion', () => {
     const boat = createWorld({ initialActivities: ['scribe-briefing', 'irrigation', 'sowing', 'harvest', 'fishing'], initialState: { produce: 2, fishCaught: 3, boatUnloaded: true } })
@@ -935,6 +946,11 @@ describe('Economy world map, collision, underground camera, living rigs & discov
 
     for (let i = 0; i < 40; i += 1) world.step(0.05)
     expect(world.getCollisionContext().colliders.find(c => c.x === 0 && c.z === 13)?.active).toBe(false)
+    const returnGate = world.scene.getObjectByName('EconomyReturnGateway')!
+    const portal = returnGate.getObjectByName('economy-return-portal-surface') as THREE.Mesh
+    const rim = returnGate.getObjectByName('economy-return-portal-rim') as THREE.Mesh
+    expect((portal.material as THREE.MeshBasicMaterial).opacity).toBeGreaterThan(0.5)
+    expect((rim.material as THREE.MeshStandardMaterial).opacity).toBeGreaterThan(0.7)
     interactAt(controller, pressed, 0, 13)
     expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
     controller.player.position.set(0, 0, 12.8)
