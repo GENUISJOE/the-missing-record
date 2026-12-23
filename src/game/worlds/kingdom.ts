@@ -195,6 +195,8 @@ export class KingdomWorld implements PlayableWorld {
   private palettePedestalLight!: THREE.PointLight
   private palettePedestalGlow!: THREE.Mesh
   private palettePickupAnim: { progress: number; startPos: THREE.Vector3; startScale: number } | null = null
+  private paletteCollectionPromise: Promise<void> = Promise.resolve()
+  private resolvePaletteCollectionAnimation: (() => void) | undefined
   private granaryBins: THREE.Mesh[] = []
   private granaryLedger!: THREE.Mesh
   private brickWorkshopVisuals!: ReturnType<typeof buildBrickWorkshop>
@@ -356,6 +358,16 @@ export class KingdomWorld implements PlayableWorld {
     return this.collected.has(id)
   }
 
+  waitForPalettePieceCollectionAnimation(): Promise<void> {
+    return this.paletteCollectionPromise
+  }
+
+  private finishPaletteCollectionAnimation(): void {
+    this.resolvePaletteCollectionAnimation?.()
+    this.resolvePaletteCollectionAnimation = undefined
+    this.paletteCollectionPromise = Promise.resolve()
+  }
+
   collectEvidence(id: string): boolean {
     if ((id !== KINGDOM_EVIDENCE.id && id !== KINGDOM_PALETTE_EVIDENCE.id) || this.collected.has(id) || !this.state.officeInspected) return false
     this.collected.add(id)
@@ -364,6 +376,10 @@ export class KingdomWorld implements PlayableWorld {
     } else {
       this.state.palettePieceCollected = true
       if (this.palettePieceProp) {
+        this.finishPaletteCollectionAnimation()
+        this.paletteCollectionPromise = new Promise<void>(resolve => {
+          this.resolvePaletteCollectionAnimation = resolve
+        })
         this.palettePickupAnim = {
           progress: 0,
           startPos: this.palettePieceProp.position.clone(),
@@ -445,6 +461,7 @@ export class KingdomWorld implements PlayableWorld {
         this.palettePickupAnim = null
         this.palettePieceProp.visible = false
         this.palettePieceProp.scale.setScalar(1)
+        this.finishPaletteCollectionAnimation()
       }
     } else if (this.palettePieceProp && !this.state.palettePieceCollected) {
       this.palettePieceProp.visible = true
@@ -665,6 +682,7 @@ export class KingdomWorld implements PlayableWorld {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.finishPaletteCollectionAnimation()
     if (this.controller.player.parent === this.scene) this.controller.detach()
     const disposedGeos = new Set<THREE.BufferGeometry>()
     this.scene.traverse(obj => {
