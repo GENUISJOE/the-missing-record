@@ -15,12 +15,30 @@ export type ExplorerRigLimbs = {
   rightHand: THREE.Object3D
 }
 
+export type ExplorerMaterials = {
+  skinMat: THREE.MeshStandardMaterial
+  shirtMat: THREE.MeshStandardMaterial
+  shirtCuffMat: THREE.MeshStandardMaterial
+  leatherMat: THREE.MeshStandardMaterial
+  brassMat: THREE.MeshStandardMaterial
+}
+
 export type BuiltExplorerModel = {
   fallbackLimbs: ExplorerRigLimbs
   riderHands: {
     leftHand: THREE.Object3D
     rightHand: THREE.Object3D
   }
+  materials: ExplorerMaterials
+}
+
+export type FirstPersonArmsRig = {
+  root: THREE.Group
+  leftArm: THREE.Group
+  rightArm: THREE.Group
+  leftHand: THREE.Group
+  rightHand: THREE.Group
+  applyMaterials: (materials: ExplorerMaterials) => void
 }
 
 type ExplorerTextureSet = {
@@ -956,6 +974,14 @@ export function buildProceduralExplorer(playerVisual: THREE.Group): BuiltExplore
     roughness: 0.88,
     metalness: 0.0,
   })
+  const shirtCuffMat = stdMat({
+    color: '#dbcaa9',
+    map: tex.shirtMap,
+    bumpMap: tex.shirtBump,
+    bumpScale: 0.0065,
+    roughness: 0.90,
+    metalness: 0.0,
+  })
   const vestMat = stdMat({
     color: '#c9b092',
     map: tex.vestMap,
@@ -1407,8 +1433,220 @@ export function buildProceduralExplorer(playerVisual: THREE.Group): BuiltExplore
     rightHand: rightArmRig.hand,
   }
 
+  const materials: ExplorerMaterials = {
+    skinMat,
+    shirtMat,
+    shirtCuffMat,
+    leatherMat,
+    brassMat,
+  }
+
   playerVisual.userData.riderHands = riderHands
   playerVisual.userData.fallbackLimbs = fallbackLimbs
 
-  return { fallbackLimbs, riderHands }
+  return { fallbackLimbs, riderHands, materials }
+}
+
+/**
+ * Builds camera-space unarmed first-person arms and hands matching the upgraded explorer.
+ * Authored looking down -Z (camera forward). Sized and placed between z = -0.14..-0.40
+ * so the view model stays safely past camera.near (0.1) and inside collision radius.
+ */
+export function buildFirstPersonArms(initialMaterials?: ExplorerMaterials): FirstPersonArmsRig {
+  const skinMat = initialMaterials?.skinMat ?? new THREE.MeshStandardMaterial({ color: '#c88d65', roughness: 0.68, metalness: 0.02 })
+  const shirtMat = initialMaterials?.shirtMat ?? new THREE.MeshStandardMaterial({ color: '#d7c3a3', roughness: 0.88, metalness: 0.0 })
+  const shirtCuffMat = initialMaterials?.shirtCuffMat ?? new THREE.MeshStandardMaterial({ color: '#cbb490', roughness: 0.90, metalness: 0.0 })
+  const leatherMat = initialMaterials?.leatherMat ?? new THREE.MeshStandardMaterial({ color: '#453121', roughness: 0.58, metalness: 0.05 })
+  const brassMat = initialMaterials?.brassMat ?? new THREE.MeshStandardMaterial({ color: '#b89448', roughness: 0.34, metalness: 0.82 })
+
+  const tagged: Array<{ mesh: THREE.Mesh; slot: keyof ExplorerMaterials }> = []
+  const register = (mesh: THREE.Mesh, slot: keyof ExplorerMaterials): THREE.Mesh => {
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    tagged.push({ mesh, slot })
+    return mesh
+  }
+
+  const root = new THREE.Group()
+  root.name = 'explorer first-person view'
+
+  const makeFpArm = (side: -1 | 1): { arm: THREE.Group; hand: THREE.Group } => {
+    const arm = new THREE.Group()
+    arm.name = side < 0 ? 'fp left arm' : 'fp right arm'
+
+    // Base local arm orientation: extends along -Z from bottom-edge rolled sleeve (+Z)
+    // to wrist (0, 0, -0.16), angled slightly upward & inward toward center view.
+    const sleeveGeo = buildLoftedEllipsoid([
+      { y: -0.130, rx: 0.044, rz: 0.043 },
+      { y: -0.065, rx: 0.041, rz: 0.040 },
+      { y: 0.005, rx: 0.039, rz: 0.038 },
+    ], 12, true, true)
+    sleeveGeo.rotateX(-Math.PI / 2)
+    const sleeve = register(new THREE.Mesh(sleeveGeo, shirtMat), 'shirtMat')
+    sleeve.name = side < 0 ? 'fp left sleeve' : 'fp right sleeve'
+    sleeve.position.set(0, -0.002, 0.055)
+    arm.add(sleeve)
+
+    // Layered rolled khaki shirt cuff framing the bare forearm (matches third-person explorer)
+    const cuffOuter = register(new THREE.Mesh(new THREE.TorusGeometry(0.039, 0.011, 7, 14), shirtCuffMat), 'shirtCuffMat')
+    cuffOuter.name = side < 0 ? 'fp left rolled cuff' : 'fp right rolled cuff'
+    cuffOuter.position.set(0, 0, 0.050)
+    cuffOuter.scale.set(1.02, 0.96, 1.35)
+    arm.add(cuffOuter)
+
+    const cuffFold = register(new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0085, 6, 14), shirtMat), 'shirtMat')
+    cuffFold.position.set(0, 0.001, 0.034)
+    cuffFold.scale.set(1.0, 0.94, 1.15)
+    arm.add(cuffFold)
+
+    // Subtle fabric fold / cuff seam ring inside sleeve edge
+    const seamBand = register(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.037, 0.009, 12, 1, true), shirtCuffMat), 'shirtCuffMat')
+    seamBand.rotation.x = Math.PI / 2
+    seamBand.position.set(0, 0, 0.024)
+    arm.add(seamBand)
+
+    // Tapered muscular bare forearm emerging from rolled cuff toward wrist
+    const forearmGeo = buildLoftedEllipsoid([
+      { y: -0.030, rx: 0.034, rz: 0.031 },
+      { y: 0.040, rx: 0.032, rz: 0.028 },
+      { y: 0.115, rx: 0.026, rz: 0.021 },
+      { y: 0.165, rx: 0.023, rz: 0.017 },
+    ], 12, true, true)
+    forearmGeo.rotateX(-Math.PI / 2)
+    const forearm = register(new THREE.Mesh(forearmGeo, skinMat), 'skinMat')
+    forearm.name = side < 0 ? 'fp left forearm' : 'fp right forearm'
+    forearm.position.set(0, 0, 0.020)
+    arm.add(forearm)
+
+    // Matching leather field watch strap + brass bezel on left wrist
+    if (side < 0) {
+      const watchStrap = register(new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.0046, 6, 14), leatherMat), 'leatherMat')
+      watchStrap.name = 'fp wrist watch strap'
+      watchStrap.position.set(0, 0.001, -0.120)
+      watchStrap.scale.set(1.02, 0.78, 1.35)
+      const watchBezel = register(new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0115, 0.006, 12), brassMat), 'brassMat')
+      watchBezel.position.set(0, 0.021, -0.120)
+      const watchFace = register(new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.007, 10), leatherMat), 'leatherMat')
+      watchFace.position.set(0, 0.0215, -0.120)
+      arm.add(watchStrap, watchBezel, watchFace)
+    }
+
+    // Articulated hand & fingers positioned at wrist (z = -0.148)
+    const hand = new THREE.Group()
+    hand.name = side < 0 ? 'fp left hand' : 'fp right hand'
+    hand.position.set(0, 0, -0.148)
+    // Gentle inward/palm-down natural unarmed posture
+    hand.rotation.set(-0.08, side * 0.22, side * -0.46)
+
+    // Sculpted palm (wider across knuckles, subtle arch, narrower at wrist)
+    const palmGeo = buildLoftedEllipsoid([
+      { y: -0.006, rx: 0.023, rz: 0.013 },
+      { y: 0.018, rx: 0.029, rz: 0.014, oz: -0.001 },
+      { y: 0.044, rx: 0.032, rz: 0.013, oz: -0.002 },
+      { y: 0.064, rx: 0.031, rz: 0.011, oz: -0.002 },
+    ], 12, true, true)
+    palmGeo.rotateX(-Math.PI / 2)
+    const palm = register(new THREE.Mesh(palmGeo, skinMat), 'skinMat')
+    palm.name = side < 0 ? 'fp left palm' : 'fp right palm'
+    hand.add(palm)
+
+    // Thenar (thumb base) muscular pad on inner palm edge
+    const thenar = register(new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), skinMat), 'skinMat')
+    thenar.scale.set(0.9, 0.85, 1.35)
+    thenar.position.set(side < 0 ? 0.019 : -0.019, -0.004, -0.018)
+    hand.add(thenar)
+
+    // Subtle knuckle ridge line across dorsal base of fingers
+    const knuckleGeo = new THREE.SphereGeometry(0.0068, 7, 5)
+    const fingerSpecs = [
+      { x: -0.021, len1: 0.025, len2: 0.019, len3: 0.014, r: 0.0062, curl1: 0.22, curl2: 0.34, splay: 0.06 },
+      { x: -0.007, len1: 0.028, len2: 0.021, len3: 0.015, r: 0.0065, curl1: 0.26, curl2: 0.38, splay: 0.01 },
+      { x: 0.007, len1: 0.026, len2: 0.020, len3: 0.014, r: 0.0061, curl1: 0.32, curl2: 0.44, splay: -0.03 },
+      { x: 0.020, len1: 0.020, len2: 0.015, len3: 0.012, r: 0.0052, curl1: 0.38, curl2: 0.50, splay: -0.08 },
+    ]
+    const ordered = side < 0 ? [...fingerSpecs].reverse() : fingerSpecs
+    ordered.forEach((f, idx) => {
+      const knuckle = register(new THREE.Mesh(knuckleGeo, skinMat), 'skinMat')
+      knuckle.position.set(f.x, 0.005, -0.060)
+      hand.add(knuckle)
+
+      const fBase = new THREE.Group()
+      fBase.name = `${side < 0 ? 'fp left' : 'fp right'} finger ${idx + 1}`
+      fBase.position.set(f.x, 0.001, -0.061)
+      fBase.rotation.set(-f.curl1, f.splay * (side < 0 ? -1 : 1), 0)
+
+      const s1Geo = new THREE.CapsuleGeometry(f.r, f.len1 * 0.55, 2, 6)
+      s1Geo.rotateX(Math.PI / 2)
+      const s1 = register(new THREE.Mesh(s1Geo, skinMat), 'skinMat')
+      s1.position.set(0, 0, -f.len1 * 0.48)
+      fBase.add(s1)
+
+      const midPivot = new THREE.Group()
+      midPivot.position.set(0, 0, -f.len1 * 0.92)
+      midPivot.rotation.x = -f.curl2
+      const s2Geo = new THREE.CapsuleGeometry(f.r * 0.88, f.len2 * 0.55, 2, 6)
+      s2Geo.rotateX(Math.PI / 2)
+      const s2 = register(new THREE.Mesh(s2Geo, skinMat), 'skinMat')
+      s2.position.set(0, 0, -f.len2 * 0.48)
+      midPivot.add(s2)
+
+      const distPivot = new THREE.Group()
+      distPivot.position.set(0, 0, -f.len2 * 0.90)
+      distPivot.rotation.x = -f.curl2 * 0.72
+      const s3Geo = new THREE.CapsuleGeometry(f.r * 0.76, f.len3 * 0.55, 2, 6)
+      s3Geo.rotateX(Math.PI / 2)
+      const s3 = register(new THREE.Mesh(s3Geo, skinMat), 'skinMat')
+      s3.position.set(0, 0, -f.len3 * 0.46)
+      distPivot.add(s3)
+
+      midPivot.add(distPivot)
+      fBase.add(midPivot)
+      hand.add(fBase)
+    })
+
+    // Natural opposed thumb resting gently on the inner upper edge
+    const thumbPivot = new THREE.Group()
+    thumbPivot.name = side < 0 ? 'fp left thumb' : 'fp right thumb'
+    const innerSign = side < 0 ? 1 : -1
+    thumbPivot.position.set(innerSign * 0.025, 0.002, -0.022)
+    thumbPivot.rotation.set(-0.18, innerSign * -0.58, innerSign * 0.32)
+
+    const t1Geo = new THREE.CapsuleGeometry(0.0074, 0.018, 2, 6)
+    t1Geo.rotateX(Math.PI / 2)
+    const t1 = register(new THREE.Mesh(t1Geo, skinMat), 'skinMat')
+    t1.position.set(0, 0, -0.013)
+    const t2Pivot = new THREE.Group()
+    t2Pivot.position.set(0, 0, -0.026)
+    t2Pivot.rotation.set(-0.18, innerSign * 0.16, 0)
+    const t2Geo = new THREE.CapsuleGeometry(0.0064, 0.014, 2, 6)
+    t2Geo.rotateX(Math.PI / 2)
+    const t2 = register(new THREE.Mesh(t2Geo, skinMat), 'skinMat')
+    t2.position.set(0, 0, -0.010)
+    t2Pivot.add(t2)
+    thumbPivot.add(t1, t2Pivot)
+    hand.add(thumbPivot)
+
+    arm.add(hand)
+    return { arm, hand }
+  }
+
+  const left = makeFpArm(-1)
+  const right = makeFpArm(1)
+  root.add(left.arm, right.arm)
+
+  const applyMaterials = (materials: ExplorerMaterials): void => {
+    for (const entry of tagged) {
+      entry.mesh.material = materials[entry.slot]
+    }
+  }
+
+  return {
+    root,
+    leftArm: left.arm,
+    rightArm: right.arm,
+    leftHand: left.hand,
+    rightHand: right.hand,
+    applyMaterials,
+  }
 }

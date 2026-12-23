@@ -3,6 +3,7 @@ import type { Input } from '../../engine/input'
 import type { Renderer } from '../../engine/renderer'
 import { computeCameraArmFraction, resolveCircleBoxCollisions } from '../archive/collision'
 import { EXPLORER_LOCAL_FORWARD_OFFSET, PLAYER_COLLISION_RADIUS, type CameraMode } from '../archive/types'
+import { buildFirstPersonArms, type ExplorerMaterials, type FirstPersonArmsRig } from '../characters/explorer-model'
 import type { CameraBounds, WorldCollisionContext } from './types'
 
 export class ExplorerController {
@@ -10,6 +11,8 @@ export class ExplorerController {
   readonly playerVisual = new THREE.Group()
   readonly playerShadow: THREE.Mesh
   readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 180)
+  readonly firstPersonArms: FirstPersonArmsRig
+  readonly firstPersonView: THREE.Group
 
   private readonly tempForward = new THREE.Vector3()
   private readonly tempRight = new THREE.Vector3()
@@ -36,6 +39,16 @@ export class ExplorerController {
   private readonly cameraShake = new THREE.Vector3()
   private cameraRoll = 0
   private cameraMode_: CameraMode = 'first'
+  private firstPersonSuppressed = false
+  private fpElapsed = 0
+  private fpGaitPhase = 0
+  private fpWalkBlend = 0
+  private fpRunBlend = 0
+  private fpAirBlend = 0
+  private fpLandingImpulse = 0
+  private fpLookSwayX = 0
+  private fpLookSwayY = 0
+  private fpWasGrounded = true
   private scriptedCamera: {
     pos: THREE.Vector3
     target: THREE.Vector3
@@ -59,6 +72,14 @@ export class ExplorerController {
     this.playerShadow.rotation.x = -Math.PI / 2
     this.playerShadow.position.y = 0.025
     this.player.add(this.playerVisual, this.playerShadow)
+
+    this.firstPersonArms = buildFirstPersonArms()
+    this.firstPersonView = this.firstPersonArms.root
+    // Uniform scale keeps perspective ratios identical while staying clear of camera.near (0.1) and walls.
+    this.firstPersonView.scale.setScalar(0.68)
+    this.camera.add(this.firstPersonView)
+    this.updateFirstPersonArms(0, 0, 0)
+    this.syncFirstPersonArmsVisibility()
   }
 
   get cameraMode(): CameraMode { return this.cameraMode_ }
@@ -85,6 +106,20 @@ export class ExplorerController {
       this.ridingState.turnRate = 0
       this.ridingState.donkeyBob = 0
     }
+    this.syncFirstPersonArmsVisibility()
+  }
+
+  applyExplorerMaterials(materials: ExplorerMaterials): void {
+    this.firstPersonArms.applyMaterials(materials)
+  }
+
+  setFirstPersonArmsSuppressed(suppressed: boolean): void {
+    this.firstPersonSuppressed = suppressed
+    this.syncFirstPersonArmsVisibility()
+  }
+
+  private syncFirstPersonArmsVisibility(): void {
+    this.firstPersonView.visible = this.cameraMode_ === 'first' && !this.mountedMode && !this.firstPersonSuppressed
   }
   setRidingAnimationState(state: {
     walking: boolean
@@ -148,6 +183,7 @@ export class ExplorerController {
   setCameraMode(mode: CameraMode): void {
     this.cameraMode_ = mode
     this.playerVisual.visible = mode !== 'first'
+    this.syncFirstPersonArmsVisibility()
     this.renderer.invalidateShadows?.()
   }
 
@@ -171,10 +207,12 @@ export class ExplorerController {
 
   attachTo(scene: THREE.Scene): void {
     if (this.player.parent !== scene) scene.add(this.player)
+    if (this.camera.parent !== scene) scene.add(this.camera)
   }
 
   detach(): void {
     this.player.parent?.remove(this.player)
+    this.camera.parent?.remove(this.camera)
   }
 
   step(dt: number, context: WorldCollisionContext, onAudioEvent?: (event: 'jump' | 'land') => void): void {
@@ -193,6 +231,82 @@ export class ExplorerController {
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * 0.65, this.lookLimits.minPitch, this.lookLimits.maxPitch)
     }
     this.updateCamera(dt, context)
+    this.updateFirstPersonArms(dt, look.x, look.y)
+  }
+
+  private updateFirstPersonArms(dt: number, lookDeltaX: number, lookDeltaY: number): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.1)
+    this.fpElapsed += safeDt
+
+    const active = !this.inputLocked && !this.mountedMode
+    const isMoving = active && this.moving
+    const isSprinting = active && this.sprinting
+    const isGrounded = this.grounded
+
+    if (!this.fpWasGrounded && isGrounded && !this.mountedMode) {
+      this.fpLandingImpulse = 1.0
+    }
+    this.fpWasGrounded = isGrounded
+
+    const dampK = 1 - Math.exp(-10 * safeDt)
+    this.fpWalkBlend += ((isMoving && isGrounded ? 1 : 0) - this.fpWalkBlend) * dampK
+    this.fpRunBlend += ((isSprinting && isGrounded ? 1 : 0) - this.fpRunBlend) * dampK
+    this.fpAirBlend += ((!isGrounded && !this.mountedMode ? 1 : 0) - this.fpAirBlend) * (1 - Math.exp(-11 * safeDt))
+    this.fpLandingImpulse *= Math.exp(-8.5 * safeDt)
+
+    // Advance gait phase smoothly matching third-person walk (8.8) and sprint (13.0) cadence.
+    const gaitSpeed = THREE.MathUtils.lerp(8.8, 13.0, this.fpRunBlend)
+    if (isMoving && isGrounded) {
+      this.fpGaitPhase += safeDt * gaitSpeed
+    }
+
+    // Subtle clamped look inertia so arms carry slight physical weight while turning.
+    const targetSwayX = THREE.MathUtils.clamp(lookDeltaX * 0.42, -0.024, 0.024)
+    const targetSwayY = THREE.MathUtils.clamp(lookDeltaY * 0.36, -0.018, 0.018)
+    const swayK = 1 - Math.exp(-12 * safeDt)
+    this.fpLookSwayX += (targetSwayX - this.fpLookSwayX) * swayK
+    this.fpLookSwayY += (targetSwayY - this.fpLookSwayY) * swayK
+
+    // Aspect-responsive horizontal anchor keeps arms entering from bottom-left / bottom-right corners.
+    const aspectScale = THREE.MathUtils.clamp(this.camera.aspect / 1.55, 0.54, 1.15)
+    const breath = Math.sin(this.fpElapsed * 1.8)
+    const gait = this.fpGaitPhase
+    const moveAmp = this.fpWalkBlend * (1 + this.fpRunBlend * 0.55)
+    const landingDip = Math.sin(Math.min(1, 1 - this.fpLandingImpulse) * Math.PI * 0.5) * this.fpLandingImpulse * 0.040
+    const airLiftY = this.fpAirBlend * (this.verticalVelocity > 0 ? -0.022 : 0.014)
+    const airPitch = this.fpAirBlend * (this.verticalVelocity > 0 ? -0.08 : 0.06)
+
+    for (let i = 0; i < 2; i += 1) {
+      const side = i === 0 ? -1 : 1
+      const obj = i === 0 ? this.firstPersonArms.leftArm : this.firstPersonArms.rightArm
+      const hand = i === 0 ? this.firstPersonArms.leftHand : this.firstPersonArms.rightHand
+      const opp = side < 0 ? 1 : -1
+      const stride = Math.sin(gait) * opp
+      const bob = Math.abs(Math.cos(gait)) * moveAmp
+
+      // Base unarmed framing: cuffs enter cleanly from bottom corners, hands frame lower outer thirds.
+      const baseX = side * 0.235 * aspectScale
+      const baseY = -0.178
+      const baseZ = -0.355
+
+      obj.position.set(
+        baseX + this.fpLookSwayX + Math.sin(gait) * 0.009 * moveAmp * opp - side * 0.010 * this.fpRunBlend,
+        baseY + this.fpLookSwayY + breath * 0.0045 + bob * 0.015 - landingDip + airLiftY - 0.008 * this.fpRunBlend,
+        baseZ - stride * (0.018 * this.fpWalkBlend + 0.020 * this.fpRunBlend) + this.fpAirBlend * 0.016,
+      )
+      obj.rotation.set(
+        0.14 + breath * 0.012 + stride * (0.06 * this.fpWalkBlend + 0.07 * this.fpRunBlend) + airPitch - this.fpLandingImpulse * 0.09,
+        side * 0.30 + this.fpLookSwayX * 1.4 - stride * 0.04 * this.fpRunBlend,
+        side * -0.10 + side * breath * 0.010 + side * 0.03 * this.fpRunBlend,
+      )
+
+      // Subtle relaxed wrist articulation layered on top of arm motion.
+      hand.rotation.set(
+        -0.08 + breath * 0.010 - this.fpLandingImpulse * 0.06 + stride * 0.04 * this.fpRunBlend,
+        side * 0.22,
+        side * -0.46 + side * bob * 0.03,
+      )
+    }
   }
 
   private movePlayer(dt: number, context: WorldCollisionContext, onAudioEvent?: (event: 'jump' | 'land') => void): void {

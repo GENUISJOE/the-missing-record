@@ -10,6 +10,10 @@ import {
   createKingdomVisualResources,
 } from '../src/game/worlds/kingdom-visuals'
 import { buildProceduralExplorer } from '../src/game/characters/explorer-model'
+import { ExplorerController } from '../src/game/worlds/explorer-controller'
+import type { Input } from '../src/engine/input'
+import type { Renderer } from '../src/engine/renderer'
+import type { WorldCollisionContext } from '../src/game/worlds/types'
 
 const economyResources = createEconomyVisualResources(1)
 const kingdomResources = createKingdomVisualResources(1)
@@ -127,5 +131,179 @@ describe('upgraded procedural explorer character', () => {
     })
     expect(triangleCount).toBeGreaterThan(2000)
     expect(triangleCount).toBeLessThan(20000)
+  })
+})
+
+describe('first-person explorer arms and hands', () => {
+  function makeController(overrides?: {
+    move?: { x: number; y: number }
+    sprint?: boolean
+    jump?: boolean
+    look?: { x: number; y: number }
+  }) {
+    const state = {
+      move: overrides?.move ?? { x: 0, y: 0 },
+      sprint: overrides?.sprint ?? false,
+      jump: overrides?.jump ?? false,
+      look: overrides?.look ?? { x: 0, y: 0 },
+    }
+    const input = {
+      get move() { return state.move },
+      takeLook: () => {
+        const out = { ...state.look }
+        state.look = { x: 0, y: 0 }
+        return out
+      },
+      held: (action: string) => action === 'sprint' && state.sprint,
+      consume: (action: string) => {
+        if (action === 'jump' && state.jump) {
+          state.jump = false
+          return true
+        }
+        return false
+      },
+    } as unknown as Input
+    const renderer = { invalidateShadows: () => {} } as unknown as Renderer
+    const controller = new ExplorerController(renderer, input)
+    const context: WorldCollisionContext = {
+      colliders: [],
+      bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 },
+      cameraBounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20, minY: -2, maxY: 20 },
+    }
+    return { controller, context, state }
+  }
+
+  it('creates both arms and hands attached to the camera and shares explorer materials', () => {
+    const { controller } = makeController()
+    const visual = new THREE.Group()
+    const built = buildProceduralExplorer(visual)
+    controller.applyExplorerMaterials(built.materials)
+
+    expect(controller.firstPersonView.parent).toBe(controller.camera)
+    for (const name of [
+      'fp left arm',
+      'fp right arm',
+      'fp left sleeve',
+      'fp right sleeve',
+      'fp left rolled cuff',
+      'fp right rolled cuff',
+      'fp left forearm',
+      'fp right forearm',
+      'fp left hand',
+      'fp right hand',
+      'fp left thumb',
+      'fp right thumb',
+      'fp wrist watch strap',
+    ]) {
+      expect(controller.firstPersonView.getObjectByName(name)).toBeDefined()
+    }
+    for (const side of ['fp left', 'fp right']) {
+      for (let i = 1; i <= 4; i += 1) {
+        expect(controller.firstPersonView.getObjectByName(`${side} finger ${i}`)).toBeDefined()
+      }
+    }
+
+    const leftForearm = controller.firstPersonView.getObjectByName('fp left forearm') as THREE.Mesh
+    const rightSleeve = controller.firstPersonView.getObjectByName('fp right sleeve') as THREE.Mesh
+    expect(leftForearm.material).toBe(built.materials.skinMat)
+    expect(rightSleeve.material).toBe(built.materials.shirtMat)
+
+    // Attach/detach keeps the camera in the active scene so camera-space arms render everywhere.
+    const scene = new THREE.Scene()
+    controller.attachTo(scene)
+    expect(controller.camera.parent).toBe(scene)
+    controller.detach()
+    expect(controller.camera.parent).toBeNull()
+
+    // Ensure geometry stays strictly clear of camera.near (0.1) in camera space.
+    controller.camera.updateMatrixWorld(true)
+    const camInv = controller.camera.matrixWorld.clone().invert()
+    const bounds = new THREE.Box3().setFromObject(controller.firstPersonView).applyMatrix4(camInv)
+    expect(bounds.max.z).toBeLessThan(-controller.camera.near)
+  })
+
+  it('controls visibility cleanly across camera mode, mounting, dismounting, and suppression', () => {
+    const { controller } = makeController()
+    expect(controller.cameraMode).toBe('first')
+    expect(controller.firstPersonView.visible).toBe(true)
+
+    controller.setCameraMode('third')
+    expect(controller.firstPersonView.visible).toBe(false)
+
+    controller.setCameraMode('first')
+    expect(controller.firstPersonView.visible).toBe(true)
+
+    controller.setMountedMode(true, 'boat')
+    expect(controller.firstPersonView.visible).toBe(false)
+
+    controller.setMountedMode(false)
+    expect(controller.firstPersonView.visible).toBe(true)
+
+    controller.setMountedMode(true, 'donkeys')
+    expect(controller.firstPersonView.visible).toBe(false)
+
+    // Dismounting while in third-person must keep first-person arms hidden.
+    controller.setCameraMode('third')
+    controller.setMountedMode(false)
+    expect(controller.firstPersonView.visible).toBe(false)
+
+    controller.setCameraMode('first')
+    controller.setFirstPersonArmsSuppressed(true)
+    expect(controller.firstPersonView.visible).toBe(false)
+    controller.setFirstPersonArmsSuppressed(false)
+    expect(controller.firstPersonView.visible).toBe(true)
+  })
+
+  it('animates breathing, walking, sprinting, jumping, landing, and adapts to aspect ratio', () => {
+    const { controller, context, state } = makeController()
+    controller.camera.aspect = 1.6
+    controller.step(0.016, context)
+    const idleZ0 = controller.firstPersonArms.leftArm.position.z
+    const wideX = Math.abs(controller.firstPersonArms.rightArm.position.x)
+
+    // Narrower portrait aspect pulls arms inward proportionally.
+    controller.camera.aspect = 0.75
+    controller.step(0.016, context)
+    const narrowX = Math.abs(controller.firstPersonArms.rightArm.position.x)
+    expect(narrowX).toBeLessThan(wideX)
+
+    controller.camera.aspect = 1.6
+    // Idle breathing produces gentle vertical motion without snapping.
+    const idleY0 = controller.firstPersonArms.leftArm.position.y
+    for (let i = 0; i < 30; i += 1) controller.step(0.03, context)
+    expect(Math.abs(controller.firstPersonArms.leftArm.position.y - idleY0)).toBeGreaterThan(0.0005)
+    expect(Math.abs(controller.firstPersonArms.leftArm.position.y - idleY0)).toBeLessThan(0.02)
+
+    // Walking moves arms smoothly along Z opposite each other.
+    state.move = { x: 0, y: 1 }
+    let maxWalkDeltaZ = 0
+    for (let i = 0; i < 20; i += 1) {
+      controller.step(0.03, context)
+      maxWalkDeltaZ = Math.max(maxWalkDeltaZ, Math.abs(controller.firstPersonArms.leftArm.position.z - idleZ0))
+    }
+    expect(maxWalkDeltaZ).toBeGreaterThan(0.004)
+
+    // Sprinting increases controlled arm swing relative to walking.
+    state.sprint = true
+    let maxSprintDeltaZ = 0
+    for (let i = 0; i < 20; i += 1) {
+      controller.step(0.03, context)
+      maxSprintDeltaZ = Math.max(maxSprintDeltaZ, Math.abs(controller.firstPersonArms.leftArm.position.z - idleZ0))
+    }
+    expect(maxSprintDeltaZ).toBeGreaterThan(maxWalkDeltaZ)
+
+    // Jumping lifts/pitches arms and landing triggers a smooth bounded downward dip.
+    state.move = { x: 0, y: 0 }
+    state.sprint = false
+    state.jump = true
+    controller.step(0.03, context)
+    expect(controller.groundedState).toBe(false)
+    for (let i = 0; i < 35 && !controller.groundedState; i += 1) {
+      controller.step(0.03, context)
+    }
+    expect(controller.groundedState).toBe(true)
+    const afterLandY = controller.firstPersonArms.leftArm.position.y
+    controller.step(0.04, context)
+    expect(Math.abs(controller.firstPersonArms.leftArm.position.y - afterLandY)).toBeLessThan(0.04)
   })
 })

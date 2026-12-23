@@ -594,6 +594,7 @@ export class ArchiveScene {
     this.player.visible = true
     this.playerVisual.visible = false
     this.playerVisual.scale.setScalar(1)
+    this.controller.setFirstPersonArmsSuppressed(false)
     this.restorePlayerVisualOpacity()
     ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0
     this.finaleCameraOrigin.set(this.player.position.x, this.player.position.y + 1.58, this.player.position.z)
@@ -712,6 +713,7 @@ export class ArchiveScene {
     this.player.visible = true
     this.playerVisual.scale.setScalar(1)
     this.restorePlayerVisualOpacity()
+    this.controller.setFirstPersonArmsSuppressed(false)
     ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28
     this.controller.setLookOnlyMode(null)
     this.controller.setCameraTremor(0, 0, 0, 0)
@@ -2398,11 +2400,13 @@ export class ArchiveScene {
         const dp = THREE.MathUtils.clamp((t - 9.8) / 1.15, 0, 1)
         const alpha = Math.pow(Math.max(0, 1 - dp), 1.22)
         this.playerVisual.visible = alpha > 0.02
+        this.controller.setFirstPersonArmsSuppressed(alpha <= 0.02)
         this.playerVisual.scale.set(1 + dp * 0.16, 1 + dp * 0.34, 1 + dp * 0.16)
         this.setPlayerVisualDissolve(alpha)
         ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0.28 * alpha
       } else {
         this.playerVisual.visible = false
+        this.controller.setFirstPersonArmsSuppressed(true)
         ;(this.playerShadow.material as THREE.MeshBasicMaterial).opacity = 0
       }
     }
@@ -2620,6 +2624,7 @@ export class ArchiveScene {
   private buildFallbackExplorer(): void {
     const built = buildProceduralExplorer(this.playerVisual)
     this.fallbackLimbs = built.fallbackLimbs
+    this.controller.applyExplorerMaterials(built.materials)
   }
 
   private buildRoom(): THREE.Group {
