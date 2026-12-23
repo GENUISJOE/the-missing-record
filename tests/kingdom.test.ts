@@ -181,7 +181,7 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     expect(world.consumeInteraction()).toEqual({ type: 'return-to-archive' })
   })
 
-  it('mounts Arabic plaques on key buildings only, animates Narmer pedestal pickup, emits non-blocking statusText, and adds detail colliders', () => {
+  it('mounts Arabic plaques on key buildings only, animates Narmer pedestal pickup, emits non-blocking statusText, and adds detail colliders', async () => {
     const { world, controller, pressed } = createWorld({
       initialMissions: ['pharaoh-governor'],
       initialState: { officeInspected: true, unfinishedRecordCollected: true, grainStoreVisited: true },
