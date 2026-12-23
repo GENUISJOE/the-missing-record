@@ -23,8 +23,8 @@ function expectReadableFace(character: { getObjectByName(name: string): { type?:
   for (const feature of ['Face eyes', 'Face pupils', 'Face brows', 'Face ears', 'Face nose', 'Face mouth']) {
     expect(character.getObjectByName(feature)).toBeDefined()
   }
-  expect(character.getObjectByName('Face eyes')?.type).toBe('InstancedMesh')
-  expect(character.getObjectByName('Face pupils')?.type).toBe('InstancedMesh')
+  expect((character.getObjectByName('Face eyes') as { isInstancedMesh?: boolean } | undefined)?.isInstancedMesh).toBe(true)
+  expect((character.getObjectByName('Face pupils') as { isInstancedMesh?: boolean } | undefined)?.isInstancedMesh).toBe(true)
 }
 
 describe('shared historical NPC face details', () => {
