@@ -643,7 +643,7 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     donkeyTan: trackMat(new THREE.MeshStandardMaterial({ map: animalFurTex, bumpMap: animalFurTex, bumpScale: 0.012, color: '#ad906e', roughness: 0.96 })),
     donkeyMuzzle: trackMat(new THREE.MeshStandardMaterial({ color: '#c6ad92', roughness: 0.92 })),
     animalCream: trackMat(new THREE.MeshStandardMaterial({ map: animalFurTex, bumpMap: animalFurTex, bumpScale: 0.010, color: '#e3d7c0', roughness: 0.97 })),
-    fishSilver: trackMat(new THREE.MeshStandardMaterial({ color: '#6b94ad', roughness: 0.35, metalness: 0.45 })),
+    fishSilver: trackMat(new THREE.MeshStandardMaterial({ color: '#a9bbc1', roughness: 0.52, metalness: 0.16 })),
     netRope: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.018, color: '#be9e6b', roughness: 0.94, metalness: 0 })),
     netRopeWet: trackMat(new THREE.MeshStandardMaterial({ map: ropeTex, bumpMap: ropeTex, bumpScale: 0.022, color: '#785e3b', roughness: 0.80, metalness: 0 })),
     netFloat: trackMat(new THREE.MeshStandardMaterial({ color: '#9c7442', roughness: 0.90, metalness: 0 })),
@@ -829,6 +829,69 @@ export function buildWickerBasket(mat: THREE.Material, fillMat?: THREE.Material,
     g.add(mound)
   }
   return g
+}
+
+
+export function buildFishBasket(res: EconomyVisualResources, radius = 0.36, height = 0.34): THREE.Group {
+  const { mats } = res
+  const basket = buildWickerBasket(mats.wicker, undefined, radius, height)
+  basket.name = 'fish-filled wicker basket'
+
+  // Keep the contents as separate, readable fish silhouettes instead of one smooth mound.
+  // Geometry is shared by the fish within this basket and registered for world cleanup.
+  const bodyGeometry = new THREE.SphereGeometry(0.5, 12, 8)
+  const tailGeometry = new THREE.ConeGeometry(radius * 0.18, radius * 0.42, 4)
+  const snoutGeometry = new THREE.ConeGeometry(radius * 0.15, radius * 0.28, 6)
+  const dorsalGeometry = new THREE.ConeGeometry(radius * 0.11, radius * 0.24, 4)
+  const eyeGeometry = new THREE.SphereGeometry(1, 8, 6)
+  res.geometries.push(bodyGeometry, tailGeometry, snoutGeometry, dorsalGeometry, eyeGeometry)
+
+  const fishLayout = [
+    { x: -0.08, z: -0.17, layer: 0, yaw: -0.08 },
+    { x: 0.05, z: 0.00, layer: 0.055, yaw: 0.62 },
+    { x: -0.02, z: 0.17, layer: 0.11, yaw: -0.60 },
+  ] as const
+
+  fishLayout.forEach((layout, index) => {
+    const number = index + 1
+    const fish = new THREE.Group()
+    fish.name = `basket fish ${number}`
+    fish.position.set(layout.x * radius, height * 0.68 + layout.layer * radius, layout.z * radius)
+    fish.rotation.y = layout.yaw
+
+    const body = new THREE.Mesh(bodyGeometry, mats.fishSilver)
+    body.name = `basket fish ${number} body`
+    body.scale.set(radius * 1.52, radius * 0.36, radius * 0.62)
+    body.castShadow = true
+    body.receiveShadow = true
+
+    const tail = new THREE.Mesh(tailGeometry, mats.fishSilver)
+    tail.name = `basket fish ${number} tail`
+    tail.position.set(-radius * 0.72, 0, 0)
+    tail.rotation.z = Math.PI / 2
+    tail.castShadow = true
+
+    const snout = new THREE.Mesh(snoutGeometry, mats.fishSilver)
+    snout.name = `basket fish ${number} snout`
+    snout.position.set(radius * 0.72, 0, 0)
+    snout.rotation.z = -Math.PI / 2
+    snout.castShadow = true
+
+    const dorsal = new THREE.Mesh(dorsalGeometry, mats.fishSilver)
+    dorsal.name = `basket fish ${number} dorsal fin`
+    dorsal.position.set(-radius * 0.02, radius * 0.16, 0)
+    dorsal.castShadow = true
+
+    const eye = new THREE.Mesh(eyeGeometry, mats.woodDark)
+    eye.name = `basket fish ${number} eye`
+    eye.scale.setScalar(radius * 0.055)
+    eye.position.set(radius * 0.40, radius * 0.09, radius * 0.18)
+
+    fish.add(body, tail, snout, dorsal, eye)
+    basket.add(fish)
+  })
+
+  return basket
 }
 
 export function buildVillageHouse(res: EconomyVisualResources, width = 4.6, depth = 4.0, height = 2.6, doorSide: 'n' | 's' | 'e' | 'w' = 's'): THREE.Group {
