@@ -6,6 +6,7 @@ import type { Input } from '../engine/input'
 import type { Renderer } from '../engine/renderer'
 import type { ArchiveMaterials } from './archive/materials'
 import { ExplorerController } from './worlds/explorer-controller'
+import { buildProceduralExplorer, type ExplorerRigLimbs } from './characters/explorer-model'
 import type { WorldCollisionContext, WorldHudState, WorldInteraction } from './worlds/types'
 import {
   ECONOMY_FINAL_OBJECT_ID,
@@ -302,20 +303,7 @@ export class ArchiveScene {
   private explorerMixer?: THREE.AnimationMixer
   private explorerActions: Partial<Record<ExplorerState, THREE.AnimationAction>> = {}
   private explorerState: ExplorerState = 'idle'
-  private fallbackLimbs?: {
-    torsoPivot: THREE.Group
-    headPivot: THREE.Group
-    leftLeg: THREE.Group
-    rightLeg: THREE.Group
-    leftKnee: THREE.Group
-    rightKnee: THREE.Group
-    leftArm: THREE.Group
-    rightArm: THREE.Group
-    leftElbow: THREE.Group
-    rightElbow: THREE.Group
-    leftHand: THREE.Object3D
-    rightHand: THREE.Object3D
-  }
+  private fallbackLimbs?: ExplorerRigLimbs
   private rideBlend = 0
   private readonly options: ArchiveOptions
   private elapsed = 0
@@ -2630,154 +2618,8 @@ export class ArchiveScene {
   }
 
   private buildFallbackExplorer(): void {
-    // Realistic modern field explorer (~1.75m tall, ~0.48m shoulder width, authored facing -Z)
-    const shirt = new THREE.MeshStandardMaterial({ color: '#d7c3a3', roughness: 0.85, metalness: 0.02 })
-    const vest = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.86, metalness: 0.02 })
-    const trousers = new THREE.MeshStandardMaterial({ color: '#4d4136', roughness: 0.88, metalness: 0.02 })
-    const bootMat = new THREE.MeshStandardMaterial({ color: '#3a2a1e', roughness: 0.72, metalness: 0.08 })
-    const skin = new THREE.MeshStandardMaterial({ color: '#c48962', roughness: 0.68, metalness: 0.02 })
-    const hairMat = new THREE.MeshStandardMaterial({ color: '#271e19', roughness: 0.78, metalness: 0.05 })
-    const scarfMat = new THREE.MeshStandardMaterial({ color: '#355169', roughness: 0.84, metalness: 0.02 })
-    const packMat = new THREE.MeshStandardMaterial({ color: '#6b533b', roughness: 0.85, metalness: 0.04 })
-
-    // Pelvis, belt & buckle
-    const pelvis = this.rounded(0.31, 0.14, 0.19, 0.03, trousers)
-    pelvis.position.set(0, 0.89, 0)
-    const belt = this.rounded(0.325, 0.048, 0.20, 0.015, bootMat)
-    belt.position.set(0, 0.945, 0)
-    const buckle = this.box(0.05, 0.04, 0.02, 0, 0.945, -0.102, this.gold, false, true)
-    this.playerVisual.add(pelvis, belt, buckle)
-
-    // Articulated upper-body pivot at waist (y = 0.94) overlapping the belt so forward lean never opens a gap
-    const torsoPivot = new THREE.Group()
-    torsoPivot.name = 'explorer torso pivot'
-    torsoPivot.position.set(0, 0.94, 0)
-
-    // Upper shirt torso + tailored khaki field vest with front pocket reliefs
-    const torso = this.rounded(0.33, 0.50, 0.19, 0.04, shirt)
-    torso.position.set(0, 0.24, 0)
-    const fieldVest = this.rounded(0.35, 0.44, 0.205, 0.035, vest)
-    fieldVest.position.set(0, 0.225, 0)
-    const pocketL = this.rounded(0.085, 0.10, 0.02, 0.008, packMat)
-    pocketL.position.set(-0.085, 0.30, -0.102)
-    const pocketR = pocketL.clone()
-    pocketR.position.x = 0.085
-    torsoPivot.add(torso, fieldVest, pocketL, pocketR)
-
-    // Slim modern canvas backpack (+Z rear, compact depth to avoid corridor clipping)
-    const backpack = this.rounded(0.24, 0.34, 0.11, 0.03, packMat)
-    backpack.position.set(0, 0.26, 0.15)
-    const packFlap = this.rounded(0.245, 0.09, 0.12, 0.02, bootMat)
-    packFlap.position.set(0, 0.39, 0.155)
-    torsoPivot.add(backpack, packFlap)
-
-    // Articulated thigh -> knee -> calf/boot legs grounded cleanly at y = 0
-    const makeLegPivot = (side: -1 | 1) => {
-      const hip = new THREE.Group()
-      hip.name = side < 0 ? 'explorer left leg' : 'explorer right leg'
-      hip.position.set(side * 0.088, 0.86, 0)
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.275, 4, 10), trousers)
-      thigh.position.set(0, -0.19, 0)
-      thigh.castShadow = true
-      const cargoPocket = this.rounded(0.03, 0.11, 0.09, 0.01, vest)
-      cargoPocket.position.set(side * 0.062, -0.22, 0)
-
-      const knee = new THREE.Group()
-      knee.name = side < 0 ? 'explorer left knee' : 'explorer right knee'
-      knee.position.set(0, -0.39, 0)
-      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.066, 12, 10), trousers)
-      kneeCap.castShadow = true
-      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.060, 0.30, 4, 10), trousers)
-      calf.position.set(0, -0.198, 0)
-      calf.castShadow = true
-      const boot = this.rounded(0.11, 0.105, 0.22, 0.025, bootMat)
-      boot.position.set(0, -0.417, -0.035)
-      boot.castShadow = true
-      knee.add(kneeCap, calf, boot)
-      hip.add(thigh, cargoPocket, knee)
-      this.playerVisual.add(hip)
-      return { hip, knee }
-    }
-
-    // Articulated shoulder -> elbow -> forearm/hand arms inside torsoPivot
-    const makeArmPivot = (side: -1 | 1) => {
-      const shoulder = new THREE.Group()
-      shoulder.name = side < 0 ? 'explorer left arm' : 'explorer right arm'
-      shoulder.position.set(side * 0.205, 0.43, 0)
-      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), shirt)
-      shoulderCap.position.set(0, -0.008, 0)
-      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.049, 0.165, 4, 8), shirt)
-      sleeve.position.set(0, -0.108, 0)
-      sleeve.rotation.z = side * -0.05
-
-      const elbow = new THREE.Group()
-      elbow.name = side < 0 ? 'explorer left elbow' : 'explorer right elbow'
-      elbow.position.set(side * 0.012, -0.24, 0)
-      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.043, 8, 8), skin)
-      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.041, 0.18, 4, 8), skin)
-      forearm.position.set(0, -0.095, -0.006)
-      forearm.rotation.z = side * -0.04
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), skin)
-      hand.scale.set(0.85, 1.12, 0.72)
-      hand.position.set(side * 0.006, -0.24, -0.015)
-      elbow.add(elbowCap, forearm, hand)
-      shoulder.add(shoulderCap, sleeve, elbow)
-      torsoPivot.add(shoulder)
-      return { shoulder, elbow, hand }
-    }
-
-    const leftLegRig = makeLegPivot(-1)
-    const rightLegRig = makeLegPivot(1)
-    const leftArmRig = makeArmPivot(-1)
-    const rightArmRig = makeArmPivot(1)
-
-    // Neck, scarf collar, head with facial features & sculpted hair
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.064, 0.10, 10), skin)
-    neck.position.set(0, 0.52, 0)
-    const scarfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.075, 14), scarfMat)
-    scarfCollar.position.set(0, 0.49, 0)
-    torsoPivot.add(neck, scarfCollar)
-
-    const headGroup = new THREE.Group()
-    headGroup.name = 'explorer head pivot'
-    headGroup.position.set(0, 0.67, 0)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), skin)
-    head.scale.set(0.88, 1.12, 0.96)
-    head.castShadow = true
-    const nose = this.rounded(0.022, 0.036, 0.028, 0.008, skin)
-    nose.position.set(0, -0.005, -0.105)
-    for (const ex of [-0.034, 0.034]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), hairMat)
-      eye.position.set(ex, 0.014, -0.098)
-      const brow = this.box(0.028, 0.008, 0.012, ex, 0.032, -0.101, hairMat, false, false)
-      headGroup.add(eye, brow)
-    }
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.116, 16, 12), hairMat)
-    hair.scale.set(0.92, 1.05, 1.01)
-    hair.position.set(0, 0.028, 0.012)
-    headGroup.add(head, nose, hair)
-    torsoPivot.add(headGroup)
-    this.playerVisual.add(torsoPivot)
-
-    this.fallbackLimbs = {
-      torsoPivot,
-      headPivot: headGroup,
-      leftLeg: leftLegRig.hip,
-      rightLeg: rightLegRig.hip,
-      leftKnee: leftLegRig.knee,
-      rightKnee: rightLegRig.knee,
-      leftArm: leftArmRig.shoulder,
-      rightArm: rightArmRig.shoulder,
-      leftElbow: leftArmRig.elbow,
-      rightElbow: rightArmRig.elbow,
-      leftHand: leftArmRig.hand,
-      rightHand: rightArmRig.hand,
-    }
-    this.playerVisual.userData.riderHands = {
-      leftHand: leftArmRig.hand,
-      rightHand: rightArmRig.hand,
-    }
-    this.playerVisual.userData.fallbackLimbs = this.fallbackLimbs
+    const built = buildProceduralExplorer(this.playerVisual)
+    this.fallbackLimbs = built.fallbackLimbs
   }
 
   private buildRoom(): THREE.Group {
