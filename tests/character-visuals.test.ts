@@ -4,6 +4,10 @@ import {
   buildStylizedScribe,
   buildStylizedSteward,
   createEconomyVisualResources,
+  stepScribeRig,
+  stepStewardRig,
+  type ScribeAnimRig,
+  type StewardAnimRig,
 } from '../src/game/worlds/economy-visuals'
 import {
   buildKingdomNpc,
@@ -307,3 +311,136 @@ describe('first-person explorer arms and hands', () => {
     expect(Math.abs(controller.firstPersonArms.leftArm.position.y - afterLandY)).toBeLessThan(0.04)
   })
 })
+
+describe('upgraded Economy ancient Egyptian NPCs', () => {
+  function countTriangles(root: THREE.Object3D): number {
+    let total = 0
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry) return
+      const index = mesh.geometry.index
+      const pos = mesh.geometry.attributes.position
+      total += index ? index.count / 3 : pos ? pos.count / 3 : 0
+    })
+    return total
+  }
+
+  it('builds a detailed Village Scribe with preserved rig pivots, props, grounding, and writing/examining/handover motion', () => {
+    const scribe = buildStylizedScribe(economyResources)
+    const scribeAgain = buildStylizedScribe(economyResources)
+    const rig = scribe.userData.rig as ScribeAnimRig
+
+    expect(rig).toBeDefined()
+    expect(rig.root).toBe(scribe)
+    expect(rig.torsoPivot.position.y).toBeCloseTo(1.02, 3)
+    expect(rig.headPivot.position.y).toBeCloseTo(0.65, 3)
+    expect(rig.leftArmPivot.position.y).toBeCloseTo(0.46, 3)
+    expect(rig.rightArmPivot.position.y).toBeCloseTo(0.46, 3)
+    expect(rig.leftArmPivot.position.x).toBeCloseTo(-0.25, 3)
+    expect(rig.rightArmPivot.position.x).toBeCloseTo(0.25, 3)
+
+    expectReadableFace(scribe)
+    for (const part of [
+      'scribe sculpted head',
+      'scribe braided Egyptian wig',
+      'scribe pleated shendyt kilt',
+      'scribe lapis waist sash',
+      'scribe lapis kilt apron',
+      'scribe pleated linen tunic',
+      'scribe diagonal lapis sash',
+      'scribe usekh beaded collar',
+      'scribe left hand',
+      'scribe right hand',
+      'scribe wooden palette',
+      'scribe reed stylus',
+    ]) {
+      expect(scribe.getObjectByName(part)).toBeDefined()
+    }
+
+    // Shared palette materials keep draw overhead minimal across instances.
+    const tunicA = scribe.getObjectByName('scribe pleated linen tunic') as THREE.Mesh
+    const tunicB = scribeAgain.getObjectByName('scribe pleated linen tunic') as THREE.Mesh
+    expect(tunicA.material).toBe(tunicB.material)
+
+    // Grounded reed mat base and believable adult height within Chromebook polygon budget.
+    scribe.updateMatrixWorld(true)
+    const bounds = new THREE.Box3().setFromObject(scribe)
+    expect(bounds.min.y).toBeCloseTo(0, 2)
+    expect(bounds.max.y).toBeGreaterThan(1.85)
+    expect(bounds.max.y).toBeLessThan(2.08)
+
+    const tris = countTriangles(scribe)
+    expect(tris).toBeGreaterThan(2000)
+    expect(tris).toBeLessThan(18000)
+
+    // Idle writing, examining, and handover poses remain responsive on preserved pivots.
+    stepScribeRig(rig, 1.2, 0.08, 10, false, 0.5, false)
+    const idleRightX = rig.rightArmPivot.rotation.x
+    stepScribeRig(rig, 1.6, 0.08, 10, false, 0.5, false)
+    expect(rig.rightArmPivot.rotation.x).not.toBeCloseTo(idleRightX, 3)
+
+    for (let i = 0; i < 25; i += 1) stepScribeRig(rig, 2 + i * 0.05, 0.05, 2, false, 0.5, true)
+    expect(rig.examineBlend).toBeGreaterThan(0.8)
+    expect(rig.leftArmPivot.rotation.x).toBeLessThan(-0.2)
+
+    for (let i = 0; i < 25; i += 1) stepScribeRig(rig, 4 + i * 0.05, 0.05, 2, true, 0.6, false)
+    expect(rig.handoverBlend).toBeGreaterThan(0.8)
+    expect(rig.headPivot.rotation.y).toBeCloseTo(0.6, 1)
+  })
+
+  it('builds a detailed Agricultural Steward with preserved rig pivots, map, staff, and speaking gestures', () => {
+    const steward = buildStylizedSteward(economyResources)
+    const rig = steward.userData.rig as StewardAnimRig
+
+    expect(rig).toBeDefined()
+    expect(rig.root).toBe(steward)
+    expect(rig.torsoPivot.position.y).toBeCloseTo(1.02, 3)
+    expect(rig.headPivot.position.y).toBeCloseTo(0.66, 3)
+    expect(rig.leftArmPivot.position.x).toBeCloseTo(-0.25, 3)
+    expect(rig.rightArmPivot.position.x).toBeCloseTo(0.25, 3)
+
+    expectReadableFace(steward)
+    for (const part of [
+      'steward sculpted head',
+      'steward braided Egyptian wig',
+      'steward pleated under-robe',
+      'steward crimson robe hem',
+      'steward front teal tabard',
+      'steward Nile-teal over-tunic',
+      'steward usekh beaded collar',
+      'steward left inner linen sleeve',
+      'steward right inner linen sleeve',
+      'steward left hand',
+      'steward right hand',
+      'steward rolled agriculture map',
+      'steward bronze-tipped measuring staff',
+    ]) {
+      expect(steward.getObjectByName(part)).toBeDefined()
+    }
+
+    // Rolled map stays inside leftArmPivot and measuring staff stays inside rightArmPivot.
+    expect(steward.getObjectByName('steward rolled agriculture map')?.parent).toBe(rig.leftArmPivot)
+    expect(steward.getObjectByName('steward bronze-tipped measuring staff')?.parent).toBe(rig.rightArmPivot)
+
+    steward.updateMatrixWorld(true)
+    const bounds = new THREE.Box3().setFromObject(steward)
+    expect(bounds.min.y).toBeCloseTo(0, 2)
+    expect(bounds.max.y).toBeGreaterThan(1.85)
+    expect(bounds.max.y).toBeLessThan(2.12)
+
+    const tris = countTriangles(steward)
+    expect(tris).toBeGreaterThan(2000)
+    expect(tris).toBeLessThan(18000)
+
+    // Speaking lifts map slightly and raises staff arm in explanation gesture.
+    stepStewardRig(rig, 1.0, 0.05, 10, false, 0.65)
+    const idleLeftX = rig.leftArmPivot.rotation.x
+    const idleRightX = rig.rightArmPivot.rotation.x
+    for (let i = 0; i < 30; i += 1) stepStewardRig(rig, 2 + i * 0.05, 0.05, 2, true, 0.65)
+    expect(rig.speakBlend).toBeGreaterThan(0.8)
+    expect(rig.leftArmPivot.rotation.x).toBeLessThan(idleLeftX - 0.1)
+    expect(rig.rightArmPivot.rotation.x).toBeLessThan(idleRightX - 0.15)
+    expect(rig.headPivot.rotation.y).toBeCloseTo(0.65, 1)
+  })
+})
+

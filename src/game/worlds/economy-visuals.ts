@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { buildHumanFaceDetails } from '../characters/human-face'
+import { buildDetailedScribe, buildDetailedSteward } from '../characters/egyptian-npc-models'
 
 export const ECONOMY_ENVIRONMENT_PALETTE = {
   background: '#aebfb5',
@@ -997,101 +997,7 @@ export type BirdAnimRig = {
 }
 
 export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
-  const { mats } = res
-  const g = new THREE.Group()
-  g.name = 'village scribe NPC'
-  // Woven reed standing mat
-  g.add(cyl(0.62, 0.64, 0.04, 14, 0, 0.02, 0, mats.thatch))
-  // Sandals & ankles (anchored to mat)
-  for (const sx of [-0.12, 0.12]) {
-    g.add(box(0.11, 0.04, 0.24, sx, 0.06, 0.04, mats.wood))
-    g.add(cyl(0.055, 0.05, 0.46, 8, sx, 0.31, 0, mats.skinWarm))
-  }
-  // Pleated white Egyptian shendyt kilt with rich lapis-blue apron trim & golden girdle sash for strong visual contrast
-  g.add(cyl(0.18, 0.23, 0.52, 12, 0, 0.76, 0, mats.linenKilt))
-  g.add(cyl(0.19, 0.19, 0.08, 12, 0, 1.02, 0, mats.gold))
-  g.add(box(0.14, 0.48, 0.042, 0, 0.77, 0.205, mats.lapis))
-  g.add(box(0.08, 0.44, 0.046, 0, 0.77, 0.212, mats.linenKilt))
-
-  // Articulated waist/torso pivot at y = 1.02
-  const torsoPivot = new THREE.Group()
-  torsoPivot.position.set(0, 1.02, 0)
-  // Muscular warm-ochre torso, deep lapis royal scribe mantle strip & broad usekh collar necklace
-  torsoPivot.add(cyl(0.215, 0.175, 0.52, 12, 0, 0.28, 0, mats.skinWarm))
-  torsoPivot.add(cyl(0.225, 0.245, 0.11, 14, 0, 0.47, 0, mats.lapis))
-  torsoPivot.add(cyl(0.205, 0.215, 0.045, 14, 0, 0.525, 0, mats.gold))
-  const sash = box(0.115, 0.60, 0.255, -0.05, 0.29, 0.008, mats.lapis)
-  sash.rotation.z = -0.36
-  const sashTrim = box(0.036, 0.60, 0.262, -0.05, 0.29, 0.008, mats.gold)
-  sashTrim.rotation.z = -0.36
-  torsoPivot.add(sash, sashTrim)
-  torsoPivot.add(cyl(0.065, 0.075, 0.12, 10, 0, 0.59, 0, mats.skinWarm))
-
-  // Articulated head pivot
-  const headPivot = new THREE.Group()
-  headPivot.position.set(0, 0.65, 0)
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), mats.skinWarm)
-  head.position.set(0, 0.10, 0.01)
-  head.scale.set(0.92, 1.08, 0.98)
-  headPivot.add(head)
-  headPivot.add(buildHumanFaceDetails({ skin: mats.skinWarm, eyeWhite: mats.linen, dark: mats.hairDark, lip: mats.terracotta }))
-  const wigCrown = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), mats.hairDark)
-  wigCrown.position.set(0, 0.12, -0.01)
-  headPivot.add(wigCrown)
-  for (const sx of [-0.12, 0.12]) {
-    headPivot.add(box(0.08, 0.24, 0.16, sx, 0.06, -0.02, mats.hairDark))
-  }
-  headPivot.add(box(0.18, 0.22, 0.12, 0, 0.07, -0.11, mats.hairDark))
-  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.014, 6, 16), mats.gold)
-  circlet.rotation.x = Math.PI / 2
-  circlet.position.set(0, 0.17, -0.01)
-  headPivot.add(circlet)
-  torsoPivot.add(headPivot)
-
-  // Left shoulder pivot holding wooden scribe's palette & unrolled scroll
-  const leftArmPivot = new THREE.Group()
-  leftArmPivot.position.set(-0.25, 0.46, 0.02)
-  const lUpper = cyl(0.055, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.skinWarm)
-  lUpper.rotation.z = 0.26
-  lUpper.rotation.x = -0.35
-  const lFore = cyl(0.045, 0.04, 0.26, 8, 0.04, -0.24, 0.17, mats.skinWarm)
-  lFore.rotation.x = Math.PI * 0.42
-  const board = box(0.32, 0.025, 0.22, 0.21, -0.26, 0.32, mats.wood)
-  board.rotation.x = 0.35
-  const scroll = box(0.26, 0.016, 0.18, 0.21, -0.24, 0.32, mats.oldScroll)
-  scroll.rotation.x = 0.35
-  const rollEnd = cyl(0.025, 0.025, 0.26, 8, 0.21, -0.20, 0.24, mats.linen)
-  rollEnd.rotation.z = Math.PI / 2
-  leftArmPivot.add(lUpper, lFore, board, scroll, rollEnd)
-  torsoPivot.add(leftArmPivot)
-
-  // Right shoulder pivot holding reed stylus over palette
-  const rightArmPivot = new THREE.Group()
-  rightArmPivot.position.set(0.25, 0.46, 0.02)
-  const rUpper = cyl(0.055, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.skinWarm)
-  rUpper.rotation.z = -0.26
-  rUpper.rotation.x = -0.35
-  const rFore = cyl(0.045, 0.04, 0.26, 8, -0.09, -0.22, 0.18, mats.skinWarm)
-  rFore.rotation.x = Math.PI * 0.38
-  rFore.rotation.z = 0.45
-  const reedPen = cyl(0.008, 0.01, 0.24, 6, -0.17, -0.18, 0.30, mats.cropGold)
-  reedPen.rotation.set(0.4, 0, 0.6)
-  rightArmPivot.add(rUpper, rFore, reedPen)
-  torsoPivot.add(rightArmPivot)
-
-  g.add(torsoPivot)
-  const rig: ScribeAnimRig = {
-    root: g,
-    torsoPivot,
-    headPivot,
-    leftArmPivot,
-    rightArmPivot,
-    attentiveBlend: 0,
-    handoverBlend: 0,
-    examineBlend: 0,
-  }
-  g.userData.rig = rig
-  return g
+  return buildDetailedScribe(res)
 }
 
 function intermittentNpcLookWeight(elapsed: number, phase: number): number {
@@ -1158,98 +1064,7 @@ export function stepScribeRig(
 }
 
 export function buildStylizedSteward(res: EconomyVisualResources): THREE.Group {
-  const { mats } = res
-  const g = new THREE.Group()
-  g.name = 'agriculture steward NPC'
-
-  // Woven reed mat anchored flush at NPC origin
-  g.add(cyl(0.60, 0.62, 0.04, 14, 0, 0.02, 0, mats.thatch))
-  // Sandals & ankles
-  for (const sx of [-0.11, 0.11]) {
-    g.add(box(0.11, 0.04, 0.24, sx, 0.06, 0.04, mats.woodDark))
-    g.add(cyl(0.052, 0.048, 0.46, 8, sx, 0.31, 0, mats.skinWarm))
-  }
-  // Full-length pleated Ancient Egyptian administrator linen robe with deep teal-lapis lower band
-  g.add(cyl(0.19, 0.26, 0.56, 12, 0, 0.74, 0, mats.linenKilt))
-  g.add(cyl(0.245, 0.265, 0.12, 12, 0, 0.50, 0, mats.stewardRobe))
-  g.add(cyl(0.20, 0.20, 0.08, 12, 0, 1.02, 0, mats.stewardTrim))
-  g.add(box(0.09, 0.09, 0.05, 0, 1.02, 0.20, mats.gold))
-  g.add(box(0.12, 0.52, 0.045, 0, 0.74, 0.22, mats.stewardRobe))
-
-  // Articulated waist/torso pivot
-  const torsoPivot = new THREE.Group()
-  torsoPivot.position.set(0, 1.02, 0)
-  // Upper tunic in deep Nile teal with broad gold-and-crimson usekh collar
-  torsoPivot.add(cyl(0.22, 0.185, 0.54, 12, 0, 0.28, 0, mats.stewardRobe))
-  torsoPivot.add(cyl(0.23, 0.25, 0.10, 14, 0, 0.48, 0, mats.stewardTrim))
-  torsoPivot.add(cyl(0.21, 0.22, 0.045, 14, 0, 0.535, 0, mats.gold))
-  const sash = box(0.10, 0.58, 0.25, 0.05, 0.29, 0.01, mats.linenKilt)
-  sash.rotation.z = 0.36
-  torsoPivot.add(sash)
-  torsoPivot.add(cyl(0.064, 0.074, 0.12, 10, 0, 0.60, 0, mats.skinWarm))
-
-  // Articulated head pivot with Egyptian bob wig & gold headband
-  const headPivot = new THREE.Group()
-  headPivot.position.set(0, 0.66, 0)
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.142, 12, 10), mats.skinWarm)
-  head.position.set(0, 0.10, 0.01)
-  head.scale.set(0.92, 1.08, 0.98)
-  headPivot.add(head)
-  headPivot.add(buildHumanFaceDetails({ skin: mats.skinWarm, eyeWhite: mats.linen, dark: mats.hairDark, lip: mats.terracotta }))
-  const wigCrown = new THREE.Mesh(new THREE.SphereGeometry(0.158, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.60), mats.hairDark)
-  wigCrown.position.set(0, 0.12, -0.01)
-  headPivot.add(wigCrown)
-  for (const sx of [-0.115, 0.115]) {
-    headPivot.add(box(0.078, 0.23, 0.16, sx, 0.06, -0.02, mats.hairDark))
-  }
-  headPivot.add(box(0.18, 0.21, 0.12, 0, 0.07, -0.11, mats.hairDark))
-  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.015, 6, 16), mats.gold)
-  circlet.rotation.x = Math.PI / 2
-  circlet.position.set(0, 0.17, -0.01)
-  headPivot.add(circlet)
-  torsoPivot.add(headPivot)
-
-  // Left arm holding rolled cadastral map scroll
-  const leftArmPivot = new THREE.Group()
-  leftArmPivot.position.set(-0.25, 0.46, 0.02)
-  const lUpper = cyl(0.054, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.stewardRobe)
-  lUpper.rotation.z = 0.22
-  lUpper.rotation.x = -0.32
-  const lFore = cyl(0.044, 0.04, 0.26, 8, 0.02, -0.24, 0.18, mats.skinWarm)
-  lFore.rotation.x = Math.PI * 0.42
-  const mapRoll = cyl(0.036, 0.036, 0.36, 10, 0.08, -0.23, 0.28, mats.adminMap)
-  mapRoll.rotation.z = Math.PI * 0.36
-  const rollBand = cyl(0.04, 0.04, 0.05, 10, 0.08, -0.23, 0.28, mats.stewardTrim)
-  rollBand.rotation.z = Math.PI * 0.36
-  leftArmPivot.add(lUpper, lFore, mapRoll, rollBand)
-  torsoPivot.add(leftArmPivot)
-
-  // Right arm holding bronze-tipped administrator's measuring staff & gesturing to the map
-  const rightArmPivot = new THREE.Group()
-  rightArmPivot.position.set(0.25, 0.46, 0.02)
-  const rUpper = cyl(0.054, 0.048, 0.28, 8, 0, -0.10, 0.02, mats.stewardRobe)
-  rUpper.rotation.z = -0.22
-  rUpper.rotation.x = -0.25
-  const rFore = cyl(0.044, 0.04, 0.26, 8, -0.04, -0.24, 0.19, mats.skinWarm)
-  rFore.rotation.x = Math.PI * 0.38
-  const staff = cyl(0.018, 0.022, 1.38, 7, -0.05, -0.34, 0.28, mats.woodDark)
-  const staffCap = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), mats.gold)
-  staffCap.position.set(-0.05, 0.37, 0.28)
-  rightArmPivot.add(rUpper, rFore, staff, staffCap)
-  torsoPivot.add(rightArmPivot)
-
-  g.add(torsoPivot)
-  const rig: StewardAnimRig = {
-    root: g,
-    torsoPivot,
-    headPivot,
-    leftArmPivot,
-    rightArmPivot,
-    attentiveBlend: 0,
-    speakBlend: 0,
-  }
-  g.userData.rig = rig
-  return g
+  return buildDetailedSteward(res)
 }
 
 export function stepStewardRig(
