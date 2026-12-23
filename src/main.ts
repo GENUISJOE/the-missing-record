@@ -200,7 +200,7 @@ async function boot(): Promise<void> {
     } else {
       audio?.play('ui')
     }
-    if (collectedNow && activeWorld === 'land' && record.id === LAND_EVIDENCE_ID) {
+    if (collectedNow && activeWorld === 'land' && (record.id as string) === LAND_EVIDENCE_ID) {
       await worlds.waitForPapyrusCollectionAnimation()
     }
     ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
