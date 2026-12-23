@@ -725,6 +725,7 @@ export type AfterlifeRig = {
   attachOsirisGlb: (template: THREE.Object3D) => void
   setClueCollected: (id: string, collected: boolean) => void
   setPapyrusCollected: (collected: boolean, animate?: boolean) => void
+  waitForPapyrusCollectionAnimation: () => Promise<void>
   setReturnRouteActive: (active: boolean) => void
   isShallowWater: (x: number, z: number, y: number) => boolean
   getScalePosition: () => THREE.Vector3
@@ -1524,6 +1525,13 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
   const collectDuration = 0.65
   const collectStartPos = LAND_EVIDENCE_RECORD.position.clone()
   const collectHandTarget = new THREE.Vector3()
+  let papyrusCollectionPromise: Promise<void> = Promise.resolve()
+  let resolvePapyrusCollectionAnimation: (() => void) | undefined
+  const finishPapyrusCollectionAnimation = () => {
+    resolvePapyrusCollectionAnimation?.()
+    resolvePapyrusCollectionAnimation = undefined
+    papyrusCollectionPromise = Promise.resolve()
+  }
 
   const scalePos = new THREE.Vector3(0, 0.25, -208)
   const returnRoutePos = new THREE.Vector3(28, 0.26, -296)
@@ -1569,19 +1577,26 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
     setPapyrusCollected(collected: boolean, animate = false): void {
       papyrusCollected = collected
       if (!collected) {
+        finishPapyrusCollectionAnimation()
         collectAnim = 0
         papyrusGroup.visible = true
         papyrusGroup.position.copy(LAND_EVIDENCE_RECORD.position)
         papyrusGroup.scale.setScalar(1)
         papyrusLight.intensity = 1.6
       } else if (animate) {
+        finishPapyrusCollectionAnimation()
         collectStartPos.copy(papyrusGroup.position)
         collectAnim = 0.01
+        papyrusCollectionPromise = new Promise<void>(resolve => {
+          resolvePapyrusCollectionAnimation = resolve
+        })
       } else {
+        finishPapyrusCollectionAnimation()
         papyrusGroup.visible = false
         papyrusLight.intensity = 0.3
       }
     },
+    waitForPapyrusCollectionAnimation: () => papyrusCollectionPromise,
     setReturnRouteActive(active: boolean): void {
       returnRouteActive = active
     },
@@ -1675,6 +1690,7 @@ export function buildAfterlifeSection(ctx: LandBuildContext, mats: LandMaterials
         if (collectAnim >= collectDuration) {
           papyrusGroup.visible = false
           papyrusLight.intensity = 0.3
+          finishPapyrusCollectionAnimation()
         }
       }
 
