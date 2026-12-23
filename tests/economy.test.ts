@@ -1133,6 +1133,13 @@ describe('Economy world map, collision, underground camera, living rigs & discov
     const steward = stateRoleWorld.world.scene.getObjectByName('agriculture steward npc')!
     const stewardBeacon = steward.getObjectByName('npc-quest-beacon')!
     const mapGroup = stateRoleWorld.world.scene.getObjectByName('agricultural administration map')!
+    const administration = stateRoleWorld.world.scene.getObjectByName('state administration and agricultural map')!
+    const porticoColumns = administration.children.filter(child => child.name.startsWith('agriculture map portico column '))
+    expect(porticoColumns).toHaveLength(2)
+    const mapBounds = new THREE.Box3().setFromObject(mapGroup)
+    for (const column of porticoColumns) {
+      expect(new THREE.Box3().setFromObject(column).intersectsBox(mapBounds)).toBe(false)
+    }
     expect(steward.position.x).toBeCloseTo(ECONOMY_STEWARD_POS.x, 2)
     expect(steward.position.z).toBeCloseTo(ECONOMY_STEWARD_POS.z, 2)
     expect(mapGroup.rotation.y).toBe(0)
