@@ -719,7 +719,11 @@ function getKingdomNpcPalette(res: KingdomVisualResources): KingdomNpcPalette {
     goldMat: stdMat(res, { color: '#e6b852', roughness: 0.28, metalness: 0.86 }),
     bronzeMat: stdMat(res, { color: '#a5743c', roughness: 0.38, metalness: 0.78 }),
     woodDark: res.mats.woodDark,
-    woodMallet: res.mats.wood,
+    woodMallet: stdMat(res, {
+      color: '#9a6b3e',
+      roughness: 0.78,
+      metalness: 0.0,
+    }),
     yarnMat: stdMat(res, { color: '#ebe0c8', map: strawMap, roughness: 0.92, metalness: 0.0 }),
     eyeWhite: stdMat(res, { color: '#f1ece2', roughness: 0.22, metalness: 0.0 }),
     lipMat: stdMat(res, { color: '#945242', roughness: 0.56, metalness: 0.0 }),
@@ -767,8 +771,8 @@ function buildSculptedHead(
 
   for (const sx of [-1, 1]) {
     const cheek = shadow(new THREE.Mesh(pal.shared.cheekGeo, skinMat), false, true)
-    cheek.position.set(sx * 0.072, 0.096, 0.096)
-    cheek.scale.set(1.15, 0.72, 0.78)
+    cheek.position.set(sx * 0.068, 0.098, 0.080)
+    cheek.scale.set(1.25, 0.85, 0.58)
     head.add(cheek)
 
     const nostril = shadow(new THREE.Mesh(pal.shared.nostrilGeo, skinMat), false, true)
@@ -828,8 +832,8 @@ function buildNemesHeaddress(res: KingdomVisualResources, pal: KingdomNpcPalette
 
   // Swept arched crown cloth tapering gracefully into wide winged brow fan
   const crownGeo = trackGeo(res, buildLoftedForm([
-    { y: 0.145, rx: 0.165, rz: 0.148, oz: -0.005 },
-    { y: 0.21, rx: 0.185, rz: 0.168, oz: -0.016 },
+    { y: 0.172, rx: 0.165, rz: 0.148, oz: -0.005 },
+    { y: 0.215, rx: 0.185, rz: 0.168, oz: -0.016 },
     { y: 0.268, rx: 0.168, rz: 0.156, oz: -0.032 },
     { y: 0.305, rx: 0.095, rz: 0.105, oz: -0.042 },
   ], 18, true, true))
@@ -946,16 +950,16 @@ function buildVizierHeadwear(res: KingdomVisualResources, pal: KingdomNpcPalette
   const headwear = new THREE.Group()
   headwear.name = 'vizier official cap'
 
-  // Dignified close-cropped matte scalp/official cap (refined, restrained)
-  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.138, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56))
+  // Dignified close-cropped matte scalp/official cap (clear above brow line)
+  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.140, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.43))
   const cap = shadow(new THREE.Mesh(capGeo, pal.hairShortMat), true, true)
-  cap.position.set(0, 0.142, -0.006)
-  cap.scale.set(0.94, 1.01, 1.01)
+  cap.position.set(0, 0.145, -0.003)
+  cap.scale.set(0.99, 1.04, 1.06)
   headwear.add(cap)
 
   // Slender restrained lapis-and-gold brow band with tiny oval official clasp
   const band = shadow(
-    new THREE.Mesh(trackGeo(res, new THREE.TorusGeometry(0.134, 0.009, 6, 26)), pal.goldMat),
+    new THREE.Mesh(trackGeo(res, new THREE.TorusGeometry(0.141, 0.010, 6, 28)), pal.goldMat),
     false,
     true,
   )
@@ -976,10 +980,10 @@ function buildCraftsmanHair(res: KingdomVisualResources, pal: KingdomNpcPalette)
   const hair = new THREE.Group()
   hair.name = 'craftsman workman hair'
 
-  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.142, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58))
+  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.144, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.43))
   const cap = shadow(new THREE.Mesh(capGeo, pal.hairMat), true, true)
-  cap.position.set(0, 0.142, -0.008)
-  cap.scale.set(0.95, 1.02, 1.02)
+  cap.position.set(0, 0.145, -0.004)
+  cap.scale.set(0.99, 1.04, 1.06)
   hair.add(cap)
 
   // Shorter flared artisan sides framing jaw/ears (matches 4th character in reference sheet)
@@ -1021,15 +1025,15 @@ function buildWorkerHair(res: KingdomVisualResources, pal: KingdomNpcPalette): T
   const hair = new THREE.Group()
   hair.name = 'worker cropped hair'
 
-  // Simple weathered close-cropped dark hair with knotted straw sweatband
-  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.136, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.56))
+  // Simple weathered close-cropped dark hair with knotted straw sweatband (clear above brow line)
+  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.139, 20, 11, 0, Math.PI * 2, 0, Math.PI * 0.43))
   const cap = shadow(new THREE.Mesh(capGeo, pal.hairShortMat), true, true)
-  cap.position.set(0, 0.143, -0.006)
-  cap.scale.set(0.94, 1.00, 1.01)
+  cap.position.set(0, 0.146, -0.003)
+  cap.scale.set(0.99, 1.04, 1.06)
   hair.add(cap)
 
   const band = shadow(
-    new THREE.Mesh(trackGeo(res, new THREE.TorusGeometry(0.135, 0.010, 5, 22)), pal.strawMat),
+    new THREE.Mesh(trackGeo(res, new THREE.TorusGeometry(0.141, 0.011, 5, 24)), pal.strawMat),
     false,
     true,
   )
@@ -1209,9 +1213,10 @@ function buildAthleticTorso(
     { y: 0.14, rx: 0.184, rz: 0.135 },
     { y: 0.30, rx: 0.210, rz: 0.146, frontFlat: 0.05 },
     { y: 0.44, rx: rxTop, rz: rzTop, oz: -0.002 },
-    { y: 0.53, rx: 0.180, rz: 0.112, oz: -0.004 },
-    { y: 0.56, rx: 0.098, rz: 0.088, oz: -0.004 },
-  ], 20, false, true))
+    { y: 0.52, rx: 0.165, rz: 0.106, oz: -0.004 },
+    { y: 0.56, rx: 0.092, rz: 0.082, oz: -0.004 },
+    { y: 0.59, rx: 0.064, rz: 0.064, oz: -0.004 },
+  ], 20, false, false))
   const mesh = shadow(new THREE.Mesh(geo, skinMat), true, true)
   mesh.name = name
   return mesh
@@ -1517,12 +1522,13 @@ export function buildDetailedKingdomNpc(res: KingdomVisualResources, role: Kingd
   headPivot.add(buildSculptedHead(res, pal, skin, role))
   torsoPivot.add(headPivot)
 
-  // Left arm pivot (-0.25, 0.46, 0.02)
+  // Left arm pivot (-0.200, 0.445, 0.012) blended smoothly into torso deltoid
   const leftArmPivot = new THREE.Group()
   leftArmPivot.name = `${role} left arm pivot`
-  leftArmPivot.position.set(-0.25, 0.46, 0.02)
+  leftArmPivot.position.set(-0.200, 0.445, 0.012)
 
-  const lShoulder = shadow(new THREE.Mesh(trackGeo(res, new THREE.SphereGeometry(0.062, 10, 8)), skin), true, true)
+  const lShoulder = shadow(new THREE.Mesh(trackGeo(res, new THREE.SphereGeometry(0.056, 12, 10)), skin), true, true)
+  lShoulder.scale.set(0.95, 0.88, 0.96)
   leftArmPivot.add(lShoulder)
   leftArmPivot.add(buildArmSeg(res, skin, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.02, -0.24, 0.045), 0.052, 0.043, `${role} left upper arm`))
   const lElbow = shadow(new THREE.Mesh(pal.shared.elbowGeo, skin), false, true)
@@ -1535,12 +1541,13 @@ export function buildDetailedKingdomNpc(res: KingdomVisualResources, role: Kingd
   lHand.rotation.set(Math.PI * 0.46, 0.18, -0.14)
   leftArmPivot.add(lHand)
 
-  // Right arm pivot (0.25, 0.46, 0.02)
+  // Right arm pivot (0.200, 0.445, 0.012) blended smoothly into torso deltoid
   const rightArmPivot = new THREE.Group()
   rightArmPivot.name = `${role} right arm pivot`
-  rightArmPivot.position.set(0.25, 0.46, 0.02)
+  rightArmPivot.position.set(0.200, 0.445, 0.012)
 
-  const rShoulder = shadow(new THREE.Mesh(trackGeo(res, new THREE.SphereGeometry(0.062, 10, 8)), skin), true, true)
+  const rShoulder = shadow(new THREE.Mesh(trackGeo(res, new THREE.SphereGeometry(0.056, 12, 10)), skin), true, true)
+  rShoulder.scale.set(0.95, 0.88, 0.96)
   rightArmPivot.add(rShoulder)
   rightArmPivot.add(buildArmSeg(res, skin, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.02, -0.23, 0.055), 0.052, 0.043, `${role} right upper arm`))
   const rElbow = shadow(new THREE.Mesh(pal.shared.elbowGeo, skin), false, true)
@@ -1684,15 +1691,15 @@ export function buildDetailedKingdomNpc(res: KingdomVisualResources, role: Kingd
     const spindle = shadow(new THREE.Mesh(trackGeo(res, new THREE.CylinderGeometry(0.012, 0.016, 0.38, 8)), pal.woodMallet), false, true)
     const yarnBobbin = shadow(
       new THREE.Mesh(trackGeo(res, buildLoftedForm([
-        { y: -0.08, rx: 0.018, rz: 0.018 },
-        { y: -0.02, rx: 0.068, rz: 0.068 },
-        { y: 0.05, rx: 0.072, rz: 0.072 },
-        { y: 0.11, rx: 0.022, rz: 0.022 },
+        { y: -0.075, rx: 0.016, rz: 0.016 },
+        { y: -0.025, rx: 0.044, rz: 0.044 },
+        { y: 0.035, rx: 0.048, rz: 0.048 },
+        { y: 0.095, rx: 0.018, rz: 0.018 },
       ], 12, true, true)), pal.yarnMat),
       true,
       true,
     )
-    yarnBobbin.position.y = 0.08
+    yarnBobbin.position.y = 0.065
     spool.add(spindle, yarnBobbin)
     rightArmPivot.add(spool)
   }

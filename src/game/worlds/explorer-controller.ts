@@ -285,9 +285,9 @@ export class ExplorerController {
       const bob = Math.abs(Math.cos(gait)) * moveAmp
 
       // Base unarmed framing: cuffs enter cleanly from bottom corners, hands frame lower outer thirds.
-      const baseX = side * 0.235 * aspectScale
-      const baseY = -0.178
-      const baseZ = -0.355
+      const baseX = side * 0.285 * aspectScale
+      const baseY = -0.192
+      const baseZ = -0.440
 
       obj.position.set(
         baseX + this.fpLookSwayX + Math.sin(gait) * 0.009 * moveAmp * opp - side * 0.010 * this.fpRunBlend,
@@ -295,16 +295,16 @@ export class ExplorerController {
         baseZ - stride * (0.018 * this.fpWalkBlend + 0.020 * this.fpRunBlend) + this.fpAirBlend * 0.016,
       )
       obj.rotation.set(
-        0.14 + breath * 0.012 + stride * (0.06 * this.fpWalkBlend + 0.07 * this.fpRunBlend) + airPitch - this.fpLandingImpulse * 0.09,
-        side * 0.30 + this.fpLookSwayX * 1.4 - stride * 0.04 * this.fpRunBlend,
-        side * -0.10 + side * breath * 0.010 + side * 0.03 * this.fpRunBlend,
+        0.10 + breath * 0.012 + stride * (0.055 * this.fpWalkBlend + 0.065 * this.fpRunBlend) + airPitch - this.fpLandingImpulse * 0.08,
+        side * 0.20 + this.fpLookSwayX * 1.3 - stride * 0.03 * this.fpRunBlend,
+        side * -0.08 + side * breath * 0.010 + side * 0.025 * this.fpRunBlend,
       )
 
       // Subtle relaxed wrist articulation layered on top of arm motion.
       hand.rotation.set(
-        -0.08 + breath * 0.010 - this.fpLandingImpulse * 0.06 + stride * 0.04 * this.fpRunBlend,
-        side * 0.22,
-        side * -0.46 + side * bob * 0.03,
+        -0.06 + breath * 0.010 - this.fpLandingImpulse * 0.05 + stride * 0.035 * this.fpRunBlend,
+        side * 0.14,
+        side * -0.34 + side * bob * 0.03,
       )
     }
   }

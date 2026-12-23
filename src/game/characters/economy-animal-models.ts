@@ -157,6 +157,23 @@ function deriveCoatMat(
 // Geometry sculpting helpers (verified outward-facing winding)
 // ---------------------------------------------------------------------------
 
+function weldSeamNormals(geo: THREE.BufferGeometry, ringCount: number, radialSegs: number): void {
+  const normal = geo.attributes.normal
+  if (!normal) return
+  const stride = radialSegs + 1
+  for (let i = 0; i < ringCount; i += 1) {
+    const a = i * stride
+    const b = a + radialSegs
+    const nx = normal.getX(a) + normal.getX(b)
+    const ny = normal.getY(a) + normal.getY(b)
+    const nz = normal.getZ(a) + normal.getZ(b)
+    const len = Math.hypot(nx, ny, nz) || 1
+    normal.setXYZ(a, nx / len, ny / len, nz / len)
+    normal.setXYZ(b, nx / len, ny / len, nz / len)
+  }
+  normal.needsUpdate = true
+}
+
 function buildLoftedAlongZ(
   res: EconomyVisualResources,
   rings: readonly LoftRing[],
@@ -182,12 +199,14 @@ function buildLoftedAlongZ(
     const v = (r.pos - minZ) / spanZ
     for (let j = 0; j <= radialSegs; j += 1) {
       const u = j / radialSegs
-      const theta = u * Math.PI * 2
+      // Put UV seam underneath the belly (-PI/2) instead of straight down the side flank!
+      const theta = u * Math.PI * 2 - Math.PI * 0.5
       const ct = Math.cos(theta)
       const st = Math.sin(theta)
-      const lobe = st >= 0 ? topMul : botMul
-      const ridgeBoost = st > 0 ? Math.pow(st, 4) * ridge : 0
-      const x = cx + ct * r.rx * (1 - ridgeBoost * 0.25)
+      const wTop = 0.5 + 0.5 * st
+      const lobe = botMul + (topMul - botMul) * wTop
+      const ridgeBoost = st > 0 ? Math.pow(st, 3) * ridge : 0
+      const x = cx + ct * r.rx * (1 - ridgeBoost * 0.22)
       const y = cy + st * ryBase * lobe + ridgeBoost * ryBase
       positions.push(x, y, r.pos)
       uvs.push(u, v)
@@ -230,6 +249,7 @@ function buildLoftedAlongZ(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
+  weldSeamNormals(geo, rings.length, radialSegs)
   res.geometries.push(geo)
   return geo
 }
@@ -300,6 +320,7 @@ function buildLoftedAlongY(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
+  weldSeamNormals(geo, rings.length, radialSegs)
   res.geometries.push(geo)
   return geo
 }
@@ -375,6 +396,7 @@ function buildTaperedTube(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
+  weldSeamNormals(geo, tubularSegs + 1, radialSegs)
   res.geometries.push(geo)
   return geo
 }
@@ -518,26 +540,27 @@ function buildFishBodyGeo(res: EconomyVisualResources): THREE.BufferGeometry {
       const b = a + 1
       const d = (i + 1) * stride + j
       const c = d + 1
-      indices.push(a, d, b, b, d, c)
+      indices.push(a, b, d, b, c, d)
     }
   }
 
   const startIdx = positions.length / 3
   positions.push(stations[0].x, 0, stations[0].zShift)
   uvs.push(0, 0.5)
-  for (let j = 0; j < radialSegs; j += 1) indices.push(startIdx, j, j + 1)
+  for (let j = 0; j < radialSegs; j += 1) indices.push(startIdx, j + 1, j)
 
   const endIdx = positions.length / 3
   const lastOff = (stations.length - 1) * stride
   positions.push(stations[stations.length - 1].x, 0, stations[stations.length - 1].zShift)
   uvs.push(1, 0.5)
-  for (let j = 0; j < radialSegs; j += 1) indices.push(endIdx, lastOff + j + 1, lastOff + j)
+  for (let j = 0; j < radialSegs; j += 1) indices.push(endIdx, lastOff + j, lastOff + j + 1)
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
+  weldSeamNormals(geo, stations.length, radialSegs)
   res.geometries.push(geo)
   return geo
 }
@@ -876,57 +899,53 @@ function getAnimalPalette(res: EconomyVisualResources): AnimalPalette {
   const fishBodyGeo = buildFishBodyGeo(res)
 
   const fishTailGeo = buildExtrudedFinGeo(res, (s) => {
-    s.moveTo(0.02, -0.11)
-    s.quadraticCurveTo(-0.22, -0.26, -0.34, -0.33)
-    s.quadraticCurveTo(-0.22, -0.09, -0.21, 0)
-    s.quadraticCurveTo(-0.22, 0.09, -0.34, 0.33)
-    s.quadraticCurveTo(-0.22, 0.26, 0.02, 0.11)
+    s.moveTo(0.03, -0.075)
+    s.quadraticCurveTo(-0.18, -0.20, -0.28, -0.24)
+    s.quadraticCurveTo(-0.20, -0.07, -0.19, 0)
+    s.quadraticCurveTo(-0.20, 0.07, -0.28, 0.24)
+    s.quadraticCurveTo(-0.18, 0.20, 0.03, 0.075)
     s.closePath()
-  }, 0.016)
+  }, 0.012)
 
   const fishDorsalGeo = buildExtrudedFinGeo(res, (s) => {
-    s.moveTo(0.28, -0.02)
-    s.lineTo(0.18, -0.14)
-    s.lineTo(0.08, -0.19)
-    s.lineTo(-0.04, -0.22)
-    s.lineTo(-0.18, -0.23)
-    s.lineTo(-0.32, -0.16)
-    s.lineTo(-0.36, -0.02)
+    s.moveTo(0.24, 0.01)
+    s.quadraticCurveTo(0.14, -0.10, 0.02, -0.13)
+    s.quadraticCurveTo(-0.14, -0.145, -0.28, -0.10)
+    s.quadraticCurveTo(-0.34, -0.05, -0.32, 0.01)
     s.closePath()
-  }, 0.014)
+  }, 0.011)
 
   const fishPectoralGeo = buildExtrudedFinGeo(res, (s) => {
-    s.moveTo(0, 0)
-    s.quadraticCurveTo(-0.10, -0.08, -0.24, -0.06)
-    s.quadraticCurveTo(-0.20, 0.04, -0.06, 0.08)
+    s.moveTo(0.01, 0)
+    s.quadraticCurveTo(-0.08, -0.06, -0.18, -0.035)
+    s.quadraticCurveTo(-0.15, 0.035, -0.04, 0.055)
     s.closePath()
-  }, 0.012)
+  }, 0.008)
 
   const fishLowerFinGeo = buildExtrudedFinGeo(res, (s) => {
-    s.moveTo(0.08, 0)
-    s.quadraticCurveTo(-0.02, 0.14, -0.16, 0.16)
-    s.quadraticCurveTo(-0.10, 0.06, -0.06, 0)
+    s.moveTo(0.06, -0.01)
+    s.quadraticCurveTo(-0.01, 0.09, -0.12, 0.10)
+    s.quadraticCurveTo(-0.08, 0.03, -0.04, -0.01)
     s.closePath()
-  }, 0.012)
+  }, 0.009)
 
   const fishAnalFinGeo = buildExtrudedFinGeo(res, (s) => {
-    s.moveTo(0.04, 0)
-    s.lineTo(-0.08, 0.14)
-    s.lineTo(-0.24, 0.11)
-    s.lineTo(-0.20, 0)
+    s.moveTo(0.04, -0.01)
+    s.quadraticCurveTo(-0.04, 0.095, -0.18, 0.075)
+    s.quadraticCurveTo(-0.20, 0.03, -0.16, -0.01)
     s.closePath()
-  }, 0.012)
+  }, 0.009)
 
   const fishGillGeo = buildTaperedTube(
     res,
     [
-      new THREE.Vector3(0.01, 0.02, -0.16),
-      new THREE.Vector3(-0.055, 0.08, 0.0),
-      new THREE.Vector3(0.01, 0.02, 0.16),
+      new THREE.Vector3(0.015, 0.005, -0.12),
+      new THREE.Vector3(-0.032, 0.026, 0.0),
+      new THREE.Vector3(0.015, 0.005, 0.12),
     ],
     8,
     6,
-    (t) => 0.010 + Math.sin(t * Math.PI) * 0.012,
+    (t) => 0.004 + Math.sin(t * Math.PI) * 0.0045,
     true,
     true,
   )
@@ -968,12 +987,12 @@ function getAnimalPalette(res: EconomyVisualResources): AnimalPalette {
       metalness: 0.02,
     }),
     goatHornMat: stdMat(res, {
-      color: '#4e4234',
+      color: '#8c7a62',
       map: hornRidges,
       bumpMap: hornBump,
-      bumpScale: 0.022,
-      roughness: 0.72,
-      metalness: 0.0,
+      bumpScale: 0.024,
+      roughness: 0.66,
+      metalness: 0.02,
     }),
     cattleHornMat: stdMat(res, {
       color: '#e0d2ba',
@@ -1029,9 +1048,9 @@ function getAnimalPalette(res: EconomyVisualResources): AnimalPalette {
       metalness: 0.0,
     }),
     fishEyeRingMat: stdMat(res, {
-      color: '#c9a65e',
-      roughness: 0.30,
-      metalness: 0.10,
+      color: '#9e9073',
+      roughness: 0.34,
+      metalness: 0.12,
     }),
     fishFinMat: stdMat(res, {
       color: '#8e968f',
@@ -1068,8 +1087,8 @@ function getAnimalPalette(res: EconomyVisualResources): AnimalPalette {
       }),
     ],
     fishLinerMat: stdMat(res, {
-      color: '#6e6346',
-      roughness: 0.94,
+      color: '#544933',
+      roughness: 0.96,
       metalness: 0.0,
     }),
     blanketMat: stdMat(res, {
@@ -1087,9 +1106,9 @@ function getAnimalPalette(res: EconomyVisualResources): AnimalPalette {
     }),
     sphereGeo,
     coatMatCache: new WeakMap(),
-    featherGeo: buildFeatherBlade(res, 0.22, 0.044, 0.018, 0.72),
-    covertGeo: buildFeatherBlade(res, 0.145, 0.068, 0.010, 0.95),
-    tailFeatherGeo: buildFeatherBlade(res, 0.15, 0.040, 0.008, 0.88),
+    featherGeo: buildFeatherBlade(res, 0.22, 0.048, 0.018, 0.72),
+    covertGeo: buildFeatherBlade(res, 0.165, 0.084, 0.010, 0.96),
+    tailFeatherGeo: buildFeatherBlade(res, 0.15, 0.044, 0.008, 0.88),
     fishBodyGeo,
     fishTailGeo,
     fishDorsalGeo,
@@ -1160,15 +1179,15 @@ export function buildDetailedDonkey(
   // Seamless lofted torso: deep brisket/chest (-Z) -> barrel -> arched croup/rump (+Z)
   const torsoGeo = buildLoftedAlongZ(res, [
     { pos: -0.68, cy: 0.84, rx: 0.09, ry: 0.11 },
-    { pos: -0.58, cy: 0.86, rx: 0.21, ry: 0.24, topMul: 1.08 },
-    { pos: -0.43, cy: 0.87, rx: 0.27, ry: 0.295, topMul: 1.12, ridge: 0.06 },
-    { pos: -0.22, cy: 0.86, rx: 0.285, ry: 0.295, topMul: 1.04, ridge: 0.04 },
-    { pos: 0.02, cy: 0.86, rx: 0.295, ry: 0.29, botMul: 1.04 },
-    { pos: 0.26, cy: 0.87, rx: 0.285, ry: 0.295, topMul: 1.07 },
-    { pos: 0.47, cy: 0.875, rx: 0.275, ry: 0.285, topMul: 1.08, ridge: 0.03 },
+    { pos: -0.58, cy: 0.86, rx: 0.21, ry: 0.235, topMul: 1.05 },
+    { pos: -0.43, cy: 0.865, rx: 0.268, ry: 0.285, topMul: 1.07, ridge: 0.03 },
+    { pos: -0.22, cy: 0.86, rx: 0.285, ry: 0.288, topMul: 1.03, ridge: 0.02 },
+    { pos: 0.02, cy: 0.86, rx: 0.292, ry: 0.286, botMul: 1.03 },
+    { pos: 0.26, cy: 0.868, rx: 0.284, ry: 0.288, topMul: 1.04 },
+    { pos: 0.47, cy: 0.87, rx: 0.272, ry: 0.280, topMul: 1.05, ridge: 0.02 },
     { pos: 0.62, cy: 0.86, rx: 0.20, ry: 0.22 },
     { pos: 0.71, cy: 0.84, rx: 0.08, ry: 0.10 },
-  ], 14)
+  ], 20)
   addMesh(bodyGroup, torsoGeo, 'Donkey barrel', coatMat)
 
   // Subtle muscular chest & hindquarters blend volumes (preserving legacy feature names)
@@ -1195,20 +1214,21 @@ export function buildDetailedDonkey(
   res.geometries.pop()
   blanketGeo.dispose()
 
-  const bSegZ = 4
-  const bSegA = 12
+  const bSegZ = 6
+  const bSegA = 16
   const bPos: number[] = []
   const bUv: number[] = []
   const bIdx: number[] = []
   for (let iz = 0; iz <= bSegZ; iz += 1) {
     const vz = iz / bSegZ
     const z = -0.22 + vz * 0.48
+    const endLift = Math.pow(Math.abs(vz - 0.5) * 2, 2) * 0.014
     for (let ia = 0; ia <= bSegA; ia += 1) {
       const va = ia / bSegA
-      // Arc from left flank (-0.08 rad) over back (+π/2) to right flank (π + 0.08 rad)
-      const angle = -0.10 + va * (Math.PI + 0.20)
-      const x = -Math.cos(angle) * 0.308
-      const y = 0.865 + Math.sin(angle) * 0.295
+      // Arc draped cleanly above the barrel spine & upper flanks without z-fighting
+      const angle = -0.14 + va * (Math.PI + 0.28)
+      const x = -Math.cos(angle) * 0.318
+      const y = 0.875 + Math.sin(angle) * (0.316 + endLift)
       bPos.push(x, y, z)
       bUv.push(va, vz)
     }
@@ -1304,15 +1324,15 @@ export function buildDetailedDonkey(
   headPivot.position.set(0, 0.36, -0.15)
   const skullGeo = buildLoftedAlongZ(res, [
     { pos: -0.32, cy: -0.095, rx: 0.068, ry: 0.062 }, // snout tip
-    { pos: -0.24, cy: -0.080, rx: 0.088, ry: 0.072 }, // muzzle
+    { pos: -0.24, cy: -0.080, rx: 0.086, ry: 0.072 }, // muzzle
     { pos: -0.15, cy: -0.042, rx: 0.104, ry: 0.092 }, // bridge & jaw (matches bridle noseband/rings!)
     { pos: -0.06, cy: 0.008, rx: 0.126, ry: 0.132 },  // cheeks / eye plane
     { pos: 0.03, cy: 0.032, rx: 0.128, ry: 0.138 },   // cranium
     { pos: 0.11, cy: 0.025, rx: 0.092, ry: 0.102 },   // poll
-  ], 12)
+  ], 16)
   addMesh(headPivot, skullGeo, 'Donkey skull', coatMat)
-  addSphere(headPivot, pal.sphereGeo, 'Donkey muzzle', pal.muzzleMat, [0, -0.088, -0.225], [0.096, 0.072, 0.108])
-  addSphere(headPivot, pal.sphereGeo, 'Donkey lower jaw', coatMat, [0, -0.138, -0.10], [0.082, 0.044, 0.090])
+  addSphere(headPivot, pal.sphereGeo, 'Donkey muzzle', pal.muzzleMat, [0, -0.086, -0.256], [0.076, 0.064, 0.088])
+  addSphere(headPivot, pal.sphereGeo, 'Donkey lower jaw', coatMat, [0, -0.136, -0.105], [0.080, 0.042, 0.088])
 
   // Large cupped upright donkey ears with pale hairy inner shell
   const outerEarGeo = buildCuppedEarGeo(res, 0.102, 0.31, 0.022, -0.028, 0.65)
@@ -1329,11 +1349,11 @@ export function buildDetailedDonkey(
     ears.push(earPivot)
     headPivot.add(earPivot)
 
-    // Pale eye-ring + glossy dark eye + tiny glint
-    addSphere(headPivot, pal.sphereGeo, 'Donkey eye ring', pal.muzzleMat, [sx * 0.108, 0.048, -0.112], [0.024, 0.028, 0.024], false)
-    addSphere(headPivot, pal.sphereGeo, 'Donkey eye', pal.eyeDarkMat, [sx * 0.114, 0.048, -0.116], [0.019, 0.022, 0.016], false)
-    addSphere(headPivot, pal.sphereGeo, 'Donkey eye glint', pal.eyeGlintMat, [sx * 0.120, 0.056, -0.128], [0.0045, 0.0055, 0.0035], false)
-    addSphere(headPivot, pal.sphereGeo, 'Donkey nostril', pal.noseWetMat, [sx * 0.046, -0.068, -0.312], [0.013, 0.009, 0.009], false)
+    // Subtle glossy dark eye seated flush on the cheek plane without diamond bump silhouette
+    addSphere(headPivot, pal.sphereGeo, 'Donkey eye ring', pal.darkManeMat, [sx * 0.106, 0.042, -0.102], [0.015, 0.019, 0.016], false)
+    addSphere(headPivot, pal.sphereGeo, 'Donkey eye', pal.eyeDarkMat, [sx * 0.111, 0.042, -0.106], [0.0135, 0.0165, 0.0135], false)
+    addSphere(headPivot, pal.sphereGeo, 'Donkey eye glint', pal.eyeGlintMat, [sx * 0.117, 0.048, -0.115], [0.0038, 0.0044, 0.0030], false)
+    addSphere(headPivot, pal.sphereGeo, 'Donkey nostril', pal.noseWetMat, [sx * 0.040, -0.072, -0.318], [0.012, 0.0085, 0.0085], false)
   }
 
   const mouthGeo = buildTaperedTube(res, [
@@ -1396,30 +1416,30 @@ export function buildDetailedGoat(res: EconomyVisualResources): THREE.Group {
   // Compact agile Nubian torso
   const torsoGeo = buildLoftedAlongZ(res, [
     { pos: -0.38, cy: 0.56, rx: 0.07, ry: 0.09 },
-    { pos: -0.26, cy: 0.565, rx: 0.165, ry: 0.185, topMul: 1.08, ridge: 0.05 },
-    { pos: -0.08, cy: 0.555, rx: 0.19, ry: 0.205, botMul: 1.06 },
-    { pos: 0.12, cy: 0.56, rx: 0.192, ry: 0.20, botMul: 1.04 },
-    { pos: 0.27, cy: 0.565, rx: 0.175, ry: 0.19, topMul: 1.06 },
+    { pos: -0.26, cy: 0.565, rx: 0.165, ry: 0.185, topMul: 1.05, ridge: 0.025 },
+    { pos: -0.08, cy: 0.555, rx: 0.19, ry: 0.202, botMul: 1.04 },
+    { pos: 0.12, cy: 0.56, rx: 0.192, ry: 0.198, botMul: 1.03 },
+    { pos: 0.27, cy: 0.565, rx: 0.175, ry: 0.188, topMul: 1.04 },
     { pos: 0.39, cy: 0.555, rx: 0.075, ry: 0.085 },
-  ], 12)
+  ], 18)
   addMesh(bodyGroup, torsoGeo, 'Goat barrel', coatMat)
-  addSphere(bodyGroup, pal.sphereGeo, 'Goat underside', pal.muzzleMat, [0, 0.41, 0.02], [0.135, 0.068, 0.24], false)
+  addSphere(bodyGroup, pal.sphereGeo, 'Goat underside', pal.muzzleMat, [0, 0.415, 0.02], [0.132, 0.062, 0.23], false)
 
   // Slim sculpted legs with cloven hooves (pivot y = 0.46, hoof bottom y = -0.46 => world y = 0)
   const frontLegGeo = buildLoftedAlongY(res, [
     { pos: -0.415, rx: 0.026, rz: 0.028 },
     { pos: -0.35, rx: 0.029, rz: 0.032 },
     { pos: -0.23, rx: 0.034, rz: 0.036, cz: -0.004 },
-    { pos: -0.09, rx: 0.044, rz: 0.050 },
-    { pos: 0.02, rx: 0.058, rz: 0.072 },
-  ], 9)
+    { pos: -0.09, rx: 0.048, rz: 0.056 },
+    { pos: 0.06, rx: 0.068, rz: 0.084 },
+  ], 10)
   const hindLegGeo = buildLoftedAlongY(res, [
     { pos: -0.415, rx: 0.026, rz: 0.028 },
     { pos: -0.34, rx: 0.028, rz: 0.032, cz: 0.012 },
     { pos: -0.22, rx: 0.034, rz: 0.040, cz: 0.026 },
-    { pos: -0.09, rx: 0.052, rz: 0.062, cz: 0.004 },
-    { pos: 0.02, rx: 0.068, rz: 0.086, cz: -0.012 },
-  ], 9)
+    { pos: -0.09, rx: 0.055, rz: 0.068, cz: 0.004 },
+    { pos: 0.06, rx: 0.078, rz: 0.096, cz: -0.012 },
+  ], 10)
   const clovenToeGeo = buildLoftedAlongY(res, [
     { pos: -0.46, rx: 0.017, rz: 0.032, cz: -0.008 },
     { pos: -0.425, rx: 0.015, rz: 0.025, cz: -0.003 },
@@ -1461,16 +1481,16 @@ export function buildDetailedGoat(res: EconomyVisualResources): THREE.Group {
   headPivot.name = 'Goat head pivot'
   headPivot.position.set(0, 0.235, -0.14)
   const skullGeo = buildLoftedAlongZ(res, [
-    { pos: -0.27, cy: -0.108, rx: 0.056, ry: 0.052 },
-    { pos: -0.19, cy: -0.068, rx: 0.072, ry: 0.072, topMul: 1.24 }, // convex bridge
-    { pos: -0.10, cy: -0.012, rx: 0.088, ry: 0.098, topMul: 1.18 }, // Roman nose arch
-    { pos: -0.01, cy: 0.022, rx: 0.105, ry: 0.115 },
+    { pos: -0.27, cy: -0.106, rx: 0.054, ry: 0.050 },
+    { pos: -0.19, cy: -0.066, rx: 0.070, ry: 0.068, topMul: 1.16 }, // smooth convex bridge
+    { pos: -0.10, cy: -0.014, rx: 0.086, ry: 0.094, topMul: 1.12 }, // refined Roman nose arch
+    { pos: -0.01, cy: 0.022, rx: 0.104, ry: 0.114 },
     { pos: 0.08, cy: 0.018, rx: 0.082, ry: 0.088 },
-  ], 12)
+  ], 16)
   addMesh(headPivot, skullGeo, 'Goat skull', coatMat)
-  addSphere(headPivot, pal.sphereGeo, 'Goat Roman nose', coatMat, [0, -0.022, -0.128], [0.068, 0.078, 0.095])
-  addSphere(headPivot, pal.sphereGeo, 'Goat muzzle', pal.muzzleMat, [0, -0.102, -0.232], [0.062, 0.054, 0.070])
-  addSphere(headPivot, pal.sphereGeo, 'Goat lower jaw', coatMat, [0, -0.138, -0.155], [0.058, 0.032, 0.075])
+  addSphere(headPivot, pal.sphereGeo, 'Goat Roman nose', coatMat, [0, -0.036, -0.135], [0.054, 0.052, 0.076])
+  addSphere(headPivot, pal.sphereGeo, 'Goat muzzle', pal.muzzleMat, [0, -0.102, -0.246], [0.050, 0.045, 0.060])
+  addSphere(headPivot, pal.sphereGeo, 'Goat lower jaw', coatMat, [0, -0.138, -0.155], [0.056, 0.030, 0.072])
   // Subtle chin beard tuft
   const beardGeo = buildTaperedTube(res, [
     new THREE.Vector3(0, -0.148, -0.195),
@@ -1529,7 +1549,7 @@ export function buildDetailedGoat(res: EconomyVisualResources): THREE.Group {
     new THREE.Vector3(0, 0.16, 0.072),
   ], 6, 6, (t) => 0.022 - t * 0.010)
   addMesh(tailPivot, tailGeo, 'Goat tail', coatMat)
-  addSphere(tailPivot, pal.sphereGeo, 'Goat tail tuft', coatMat, [0, 0.172, 0.074], [0.026, 0.040, 0.028])
+  addSphere(tailPivot, pal.sphereGeo, 'Goat tail tuft', coatMat, [0, 0.165, 0.072], [0.024, 0.050, 0.030])
   bodyGroup.add(tailPivot)
 
   const rig: GoatAnimRig = {
@@ -1566,26 +1586,27 @@ export function buildDetailedCattle(
   // Heavy bovine torso with proud muscular shoulder hump, deep barrel, and wide rump
   const torsoGeo = buildLoftedAlongZ(res, [
     { pos: -0.92, cy: 0.90, rx: 0.13, ry: 0.16 },
-    { pos: -0.76, cy: 0.94, rx: 0.30, ry: 0.33, topMul: 1.12 },
-    { pos: -0.52, cy: 0.96, rx: 0.375, ry: 0.385, topMul: 1.24, ridge: 0.08 }, // muscular hump/withers
-    { pos: -0.24, cy: 0.95, rx: 0.39, ry: 0.39, botMul: 1.08 },
-    { pos: 0.06, cy: 0.945, rx: 0.40, ry: 0.395, botMul: 1.10 },
-    { pos: 0.36, cy: 0.955, rx: 0.385, ry: 0.38, topMul: 1.08 },
-    { pos: 0.62, cy: 0.95, rx: 0.365, ry: 0.365, topMul: 1.07, ridge: 0.05 },
+    { pos: -0.76, cy: 0.94, rx: 0.30, ry: 0.33, topMul: 1.09 },
+    { pos: -0.54, cy: 0.955, rx: 0.372, ry: 0.382, topMul: 1.15, ridge: 0.03 }, // smooth muscular withers
+    { pos: -0.36, cy: 0.952, rx: 0.384, ry: 0.386, topMul: 1.09, botMul: 1.03 },
+    { pos: -0.14, cy: 0.948, rx: 0.392, ry: 0.388, botMul: 1.06 },
+    { pos: 0.12, cy: 0.945, rx: 0.398, ry: 0.392, botMul: 1.07 },
+    { pos: 0.38, cy: 0.952, rx: 0.385, ry: 0.378, topMul: 1.05 },
+    { pos: 0.62, cy: 0.948, rx: 0.362, ry: 0.362, topMul: 1.04, ridge: 0.02 },
     { pos: 0.82, cy: 0.92, rx: 0.25, ry: 0.26 },
     { pos: 0.94, cy: 0.89, rx: 0.10, ry: 0.12 },
-  ], 16)
+  ], 22)
   addMesh(bodyGroup, torsoGeo, 'Cattle barrel', coatMat)
-  addSphere(bodyGroup, pal.sphereGeo, 'Cattle shoulder', coatMat, [0, 0.96, -0.52], [0.355, 0.37, 0.33])
+  addSphere(bodyGroup, pal.sphereGeo, 'Cattle shoulder', coatMat, [0, 0.95, -0.52], [0.352, 0.365, 0.33])
 
-  // Drooping bovine skin dewlap & brisket flap
+  // Naturally blended bovine skin dewlap & brisket flap
   const dewlapGeo = buildLoftedAlongZ(res, [
-    { pos: -0.90, cy: 0.72, rx: 0.075, ry: 0.15, botMul: 1.25 },
-    { pos: -0.76, cy: 0.69, rx: 0.135, ry: 0.21, botMul: 1.28 },
-    { pos: -0.58, cy: 0.68, rx: 0.11, ry: 0.16, botMul: 1.15 },
-    { pos: -0.44, cy: 0.69, rx: 0.06, ry: 0.09 },
-  ], 10)
-  addMesh(bodyGroup, dewlapGeo, 'Cattle dewlap', pal.muzzleMat)
+    { pos: -0.88, cy: 0.76, rx: 0.068, ry: 0.135, botMul: 1.18 },
+    { pos: -0.74, cy: 0.72, rx: 0.102, ry: 0.175, botMul: 1.20 },
+    { pos: -0.56, cy: 0.71, rx: 0.095, ry: 0.140, botMul: 1.12 },
+    { pos: -0.42, cy: 0.72, rx: 0.055, ry: 0.085 },
+  ], 14)
+  addMesh(bodyGroup, dewlapGeo, 'Cattle dewlap', coatMat)
 
   // Heavy articulated bovine legs with knees/hocks/fetlocks/split hooves (pivot y = 0.76, bottom y = -0.76)
   const frontLegGeo = buildLoftedAlongY(res, [
@@ -1639,7 +1660,7 @@ export function buildDetailedCattle(
     new THREE.Vector3(0, 0.24, -0.38),
   ], 10, 12, (t, theta) => (0.29 - t * 0.085) * (1 + Math.abs(Math.sin(theta)) * 0.18))
   addMesh(neckPivot, neckGeo, 'Cattle neck', coatMat)
-  addSphere(neckPivot, pal.sphereGeo, 'Cattle brisket', pal.muzzleMat, [0, -0.06, -0.22], [0.15, 0.18, 0.14], false)
+  addSphere(neckPivot, pal.sphereGeo, 'Cattle brisket', coatMat, [0, -0.04, -0.15], [0.155, 0.165, 0.145], false)
 
   // Sculpted bovine skull, broad damp muzzle, horizontal cupped ears, sweeping lyre longhorns
   const headPivot = new THREE.Group()
@@ -1651,9 +1672,9 @@ export function buildDetailedCattle(
     { pos: -0.12, cy: -0.015, rx: 0.172, ry: 0.152 },
     { pos: 0.02, cy: 0.032, rx: 0.188, ry: 0.172 },
     { pos: 0.13, cy: 0.024, rx: 0.142, ry: 0.145 },
-  ], 14)
+  ], 16)
   addMesh(headPivot, skullGeo, 'Cattle skull', coatMat)
-  addSphere(headPivot, pal.sphereGeo, 'Cattle muzzle', pal.muzzleMat, [0, -0.092, -0.275], [0.145, 0.102, 0.115])
+  addSphere(headPivot, pal.sphereGeo, 'Cattle muzzle', pal.muzzleMat, [0, -0.094, -0.312], [0.118, 0.086, 0.094])
   addSphere(headPivot, pal.sphereGeo, 'Cattle lower jaw', coatMat, [0, -0.165, -0.15], [0.112, 0.052, 0.098])
 
   const outerEarGeo = buildCuppedEarGeo(res, 0.115, 0.24, 0.022, -0.015, 0.45)
@@ -1741,12 +1762,13 @@ export function buildDetailedBird(res: EconomyVisualResources): THREE.Group {
 
   // Streamlined teardrop wading bird body lofted along Z
   const bodyGeo = buildLoftedAlongZ(res, [
-    { pos: -0.22, cy: -0.005, rx: 0.032, ry: 0.030 },
+    { pos: -0.22, cy: -0.005, rx: 0.030, ry: 0.028 },
     { pos: -0.14, cy: -0.005, rx: 0.074, ry: 0.072 },
     { pos: -0.02, cy: 0.0, rx: 0.088, ry: 0.076 },
-    { pos: 0.11, cy: 0.006, rx: 0.068, ry: 0.056 },
-    { pos: 0.22, cy: 0.012, rx: 0.030, ry: 0.024 },
-  ], 12)
+    { pos: 0.11, cy: 0.006, rx: 0.066, ry: 0.054 },
+    { pos: 0.175, cy: 0.009, rx: 0.042, ry: 0.032 },
+    { pos: 0.225, cy: 0.012, rx: 0.014, ry: 0.011 },
+  ], 16)
   addMesh(g, bodyGeo, 'Bird body', pal.plumageMat)
   addSphere(g, pal.sphereGeo, 'Bird breast', pal.plumageMat, [0, -0.006, -0.105], [0.070, 0.068, 0.11])
 
@@ -1833,9 +1855,9 @@ export function buildDetailedBird(res: EconomyVisualResources): THREE.Group {
         pal.covertGeo,
         `Bird ${label} covert ${i + 1}`,
         pal.plumageShadowMat,
-        [side * (0.045 + spread * 0.155), 0.008 + Math.sin(spread * Math.PI) * 0.010, -0.035 + spread * 0.022],
+        [side * (0.042 + spread * 0.148), 0.010 + Math.sin(spread * Math.PI) * 0.010, -0.038 + spread * 0.018],
       )
-      covert.rotation.y = side < 0 ? Math.PI + 0.18 + spread * 0.12 : -(0.18 + spread * 0.12)
+      covert.rotation.y = side < 0 ? Math.PI + 0.15 + spread * 0.10 : -(0.15 + spread * 0.10)
       covert.rotation.z = side * (0.04 - spread * 0.06)
 
       // Individually visible tapered primary flight feathers fanned near the wingtip
@@ -1879,7 +1901,7 @@ export function buildDetailedFishBasket(
     pal.fishLinerMat,
   )
   liner.name = 'basket inner lining'
-  liner.position.y = height * 0.76
+  liner.position.y = height * 0.66
   liner.receiveShadow = true
   res.geometries.push(liner.geometry)
   basket.add(liner)
@@ -1915,67 +1937,67 @@ export function buildDetailedFishBasket(
     body.castShadow = true
     body.receiveShadow = true
 
-    // Snout/mouth detail at head end (+X)
+    // Snout/mouth detail cleanly tucked at nose tip (+X)
     const snout = new THREE.Mesh(pal.sphereGeo, fishMat)
     snout.name = `basket fish ${number} snout`
-    snout.scale.set(s * 0.15, s * 0.11, s * 0.16)
-    snout.position.set(s * 0.69, 0, s * 0.03)
+    snout.scale.set(s * 0.056, s * 0.052, s * 0.072)
+    snout.position.set(s * 0.73, 0, s * 0.018)
     snout.castShadow = true
 
-    // Gill operculum ridge along the side of the head
+    // Gill operculum ridge flush along the curved cheek of the head
     const gill = new THREE.Mesh(pal.fishGillGeo, pal.noseWetMat)
     gill.name = `basket fish ${number} gill ridge`
-    gill.scale.setScalar(s * 1.05)
-    gill.position.set(s * 0.38, s * 0.045, s * 0.01)
+    gill.scale.set(s * 0.94, s * 0.72, s * 0.94)
+    gill.position.set(s * 0.36, s * 0.128, s * 0.008)
 
     // Forked rayed tail fin (-X)
     const tail = new THREE.Mesh(pal.fishTailGeo, pal.fishFinMat)
     tail.name = `basket fish ${number} tail`
-    tail.scale.setScalar(s * 1.05)
-    tail.position.set(-s * 0.72, 0, 0)
+    tail.scale.setScalar(s * 0.98)
+    tail.position.set(-s * 0.74, 0, 0)
     tail.castShadow = true
 
-    // Spiny dorsal fin along the curved back (-Z)
+    // Spiny dorsal fin tucked along the curved back (-Z)
     const dorsal = new THREE.Mesh(pal.fishDorsalGeo, pal.fishFinMat)
     dorsal.name = `basket fish ${number} dorsal fin`
-    dorsal.scale.setScalar(s * 1.15)
-    dorsal.position.set(-s * 0.04, 0, -s * 0.25)
+    dorsal.scale.setScalar(s * 1.12)
+    dorsal.position.set(-s * 0.02, 0, -s * 0.25)
     dorsal.castShadow = true
 
-    // Pectoral fin fanning over the upper flank (+Y)
+    // Pectoral fin lying flush across the upper flank (+Y)
     const pectoral = new THREE.Mesh(pal.fishPectoralGeo, pal.fishFinMat)
     pectoral.name = `basket fish ${number} pectoral fin`
-    pectoral.scale.setScalar(s * 0.90)
-    pectoral.position.set(s * 0.28, s * 0.16, s * 0.08)
-    pectoral.rotation.y = -0.22
-    pectoral.rotation.z = 0.08
+    pectoral.scale.setScalar(s * 0.82)
+    pectoral.position.set(s * 0.24, s * 0.148, s * 0.065)
+    pectoral.rotation.y = -0.18
+    pectoral.rotation.z = 0.06
 
     // Pelvic/lower fin & anal fin along belly edge (+Z)
     const lowerFin = new THREE.Mesh(pal.fishLowerFinGeo, pal.fishFinMat)
     lowerFin.name = `basket fish ${number} lower fin`
-    lowerFin.scale.setScalar(s * 0.85)
+    lowerFin.scale.setScalar(s * 0.82)
     lowerFin.position.set(s * 0.16, 0, s * 0.26)
 
     const analFin = new THREE.Mesh(pal.fishAnalFinGeo, pal.fishFinMat)
     analFin.name = `basket fish ${number} anal fin`
-    analFin.scale.setScalar(s * 0.82)
-    analFin.position.set(-s * 0.28, 0, s * 0.21)
+    analFin.scale.setScalar(s * 0.80)
+    analFin.position.set(-s * 0.27, 0, s * 0.21)
 
-    // Golden-ringed dark eyes on both flanks (upper flank +Y visible, lower flank -Y complete)
+    // Realistic tilapia bronze-ringed dark eyes seated snugly on both flanks
     const eyeRing = new THREE.Mesh(pal.sphereGeo, pal.fishEyeRingMat)
     eyeRing.name = `basket fish ${number} eye ring`
-    eyeRing.scale.set(s * 0.068, s * 0.040, s * 0.068)
-    eyeRing.position.set(s * 0.50, s * 0.115, -s * 0.05)
+    eyeRing.scale.set(s * 0.038, s * 0.022, s * 0.038)
+    eyeRing.position.set(s * 0.495, s * 0.118, -s * 0.042)
 
     const eye = new THREE.Mesh(pal.sphereGeo, pal.eyeDarkMat)
     eye.name = `basket fish ${number} eye`
-    eye.scale.set(s * 0.046, s * 0.044, s * 0.046)
-    eye.position.set(s * 0.505, s * 0.125, -s * 0.05)
+    eye.scale.set(s * 0.025, s * 0.024, s * 0.025)
+    eye.position.set(s * 0.498, s * 0.125, -s * 0.042)
 
     const eyeFar = new THREE.Mesh(pal.sphereGeo, pal.eyeDarkMat)
     eyeFar.name = `basket fish ${number} eye far`
-    eyeFar.scale.set(s * 0.044, s * 0.042, s * 0.044)
-    eyeFar.position.set(s * 0.505, -s * 0.125, -s * 0.05)
+    eyeFar.scale.set(s * 0.025, s * 0.024, s * 0.025)
+    eyeFar.position.set(s * 0.498, -s * 0.125, -s * 0.042)
 
     fish.add(body, snout, gill, tail, dorsal, pectoral, lowerFin, analFin, eyeRing, eye, eyeFar)
     basket.add(fish)

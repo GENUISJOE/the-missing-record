@@ -15,7 +15,7 @@ import {
   stepKingdomNpcRig,
   type KingdomNpcRole,
 } from '../src/game/worlds/kingdom-visuals'
-import { buildProceduralExplorer } from '../src/game/characters/explorer-model'
+import { buildFirstPersonArms, buildProceduralExplorer } from '../src/game/characters/explorer-model'
 import { ExplorerController } from '../src/game/worlds/explorer-controller'
 import type { Input } from '../src/engine/input'
 import type { Renderer } from '../src/engine/renderer'
@@ -32,7 +32,20 @@ afterAll(() => {
 function expectReadableFace(character: { getObjectByName(name: string): { type?: string } | undefined }): void {
   const face = character.getObjectByName('Human face details')
   expect(face).toBeDefined()
-  for (const feature of ['Face eyes', 'Face pupils', 'Face upper eyelids', 'Face lower eyelids', 'Face brows', 'Face ears', 'Face nose', 'Face mouth']) {
+  for (const feature of [
+    'Face eyes',
+    'Face irises',
+    'Face pupils',
+    'Face upper eyelids',
+    'Face lower eyelids',
+    'Face lash lines',
+    'Face left brow',
+    'Face right brow',
+    'Face brows',
+    'Face ears',
+    'Face nose',
+    'Face mouth',
+  ]) {
     expect(character.getObjectByName(feature)).toBeDefined()
   }
   expect((character.getObjectByName('Face eyes') as { isInstancedMesh?: boolean } | undefined)?.isInstancedMesh).toBe(true)
@@ -47,6 +60,13 @@ function expectReadableFace(character: { getObjectByName(name: string): { type?:
   eyeMatrix.decompose(eyePosition, eyeRotation, eyeScale)
   expect(eyeScale.x).toBeLessThan(0.025)
   expect(eyeScale.y).toBeLessThan(0.014)
+
+  // Ensure arched eyebrows sit cleanly above eye level (guards against origin-relative scale bugs).
+  for (const browName of ['Face left brow', 'Face right brow'] as const) {
+    const brow = character.getObjectByName(browName) as THREE.Mesh
+    brow.geometry.computeBoundingBox()
+    expect(brow.geometry.boundingBox!.min.y).toBeGreaterThan(eyePosition.y + 0.012)
+  }
 
   const pupils = character.getObjectByName('Face pupils') as THREE.InstancedMesh
   const pupilMatrix = new THREE.Matrix4()
@@ -226,6 +246,11 @@ describe('first-person explorer arms and hands', () => {
     const camInv = controller.camera.matrixWorld.clone().invert()
     const bounds = new THREE.Box3().setFromObject(controller.firstPersonView).applyMatrix4(camInv)
     expect(bounds.max.z).toBeLessThan(-controller.camera.near)
+
+    // Standalone default pose separates left and right arms cleanly along X.
+    const standalone = buildFirstPersonArms(built.materials)
+    expect(standalone.leftArm.position.x).toBeLessThan(-0.1)
+    expect(standalone.rightArm.position.x).toBeGreaterThan(0.1)
   })
 
   it('controls visibility cleanly across camera mode, mounting, dismounting, and suppression', () => {
@@ -542,8 +567,8 @@ describe('upgraded KINGDOM ancient Egyptian NPCs', () => {
       expect(rig.root.name).toBe(`Kingdom NPC — ${spec.role}`)
       expect(rig.torsoPivot.position.y).toBeCloseTo(1.02, 3)
       expect(rig.headPivot.position.y).toBeCloseTo(0.65, 3)
-      expect(rig.leftArmPivot.position.x).toBeCloseTo(-0.25, 3)
-      expect(rig.rightArmPivot.position.x).toBeCloseTo(0.25, 3)
+      expect(rig.leftArmPivot.position.x).toBeCloseTo(-0.200, 3)
+      expect(rig.rightArmPivot.position.x).toBeCloseTo(0.200, 3)
 
       expectReadableFace(rig.root)
       for (const name of spec.parts) {

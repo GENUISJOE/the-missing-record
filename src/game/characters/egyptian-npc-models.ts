@@ -734,12 +734,12 @@ function buildSculptedEgyptianHead(
   cranium.name = `${variant} cranium and jaw`
   headGroup.add(cranium)
 
-  // Subtle cheekbone fullness and refined chin planes
-  const cheekGeo = trackGeo(res, new THREE.SphereGeometry(0.034, 8, 6))
+  // Subtle cheekbone fullness blended softly inside the skull plane (no protruding cheek bumps)
+  const cheekGeo = trackGeo(res, new THREE.SphereGeometry(0.032, 8, 6))
   for (const sx of [-1, 1]) {
     const cheek = enableShadows(new THREE.Mesh(cheekGeo, skinMat), false, true)
-    cheek.position.set(sx * 0.072, 0.096, 0.096)
-    cheek.scale.set(1.15, 0.72, 0.78)
+    cheek.position.set(sx * 0.068, 0.098, 0.080)
+    cheek.scale.set(1.25, 0.85, 0.58)
     headGroup.add(cheek)
   }
 
@@ -802,11 +802,11 @@ function buildEgyptianWig(
   const wig = new THREE.Group()
   wig.name = `${variant} braided Egyptian wig`
 
-  // Fitted dome cap seated tightly over the upper forehead & crown
-  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.146, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56))
+  // Fitted dome cap seated cleanly over the upper cranium & forehead (above brow line)
+  const capGeo = trackGeo(res, new THREE.SphereGeometry(0.146, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.43))
   const cap = enableShadows(new THREE.Mesh(capGeo, pal.wigMat), true, true)
-  cap.position.set(0, 0.142, -0.008)
-  cap.scale.set(0.95, 1.02, 1.01)
+  cap.position.set(0, 0.145, -0.004)
+  cap.scale.set(0.99, 1.04, 1.06)
   wig.add(cap)
 
   const sideLen = variant === 'steward' ? 0.31 : 0.25

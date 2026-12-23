@@ -572,21 +572,21 @@ function buildBootGroup(
   // Positioned by parent at (0, -0.417, -0.035) inside knee pivot (y = 0.47).
   // Bottom of sole sits at local y = -0.053 => world y = 0.000!
 
-  // Sculpted rugged rubber lug sole + slight arch + stacked heel
+  // Sculpted rugged rubber lug sole snugly matching boot vamp footprint (no snowshoe overhang)
   const soleShape = new THREE.Shape()
-  soleShape.moveTo(-0.044, -0.095)
-  soleShape.quadraticCurveTo(-0.056, -0.04, -0.048, 0.035)
-  soleShape.quadraticCurveTo(-0.046, 0.095, -0.032, 0.118)
-  soleShape.quadraticCurveTo(0, 0.132, 0.032, 0.118)
-  soleShape.quadraticCurveTo(0.046, 0.095, 0.048, 0.035)
-  soleShape.quadraticCurveTo(0.056, -0.04, 0.044, -0.095)
-  soleShape.quadraticCurveTo(0, -0.108, -0.044, -0.095)
+  soleShape.moveTo(-0.040, -0.090)
+  soleShape.quadraticCurveTo(-0.048, -0.035, -0.045, 0.030)
+  soleShape.quadraticCurveTo(-0.042, 0.082, -0.028, 0.102)
+  soleShape.quadraticCurveTo(0, 0.112, 0.028, 0.102)
+  soleShape.quadraticCurveTo(0.042, 0.082, 0.045, 0.030)
+  soleShape.quadraticCurveTo(0.048, -0.035, 0.040, -0.090)
+  soleShape.quadraticCurveTo(0, -0.098, -0.040, -0.090)
 
   const soleGeo = new THREE.ExtrudeGeometry(soleShape, {
-    depth: 0.022,
+    depth: 0.018,
     bevelEnabled: true,
-    bevelThickness: 0.004,
-    bevelSize: 0.003,
+    bevelThickness: 0.0025,
+    bevelSize: 0.0015,
     bevelSegments: 1,
     curveSegments: 6,
   })
@@ -594,7 +594,7 @@ function buildBootGroup(
   // Align wider rounded toe toward -Z and bottom strictly at local y = -0.053
   soleGeo.computeBoundingBox()
   if (soleGeo.boundingBox) {
-    soleGeo.translate(0, -0.053 - soleGeo.boundingBox.min.y, -0.004)
+    soleGeo.translate(0, -0.053 - soleGeo.boundingBox.min.y, -0.006)
   }
   const sole = new THREE.Mesh(soleGeo, soleMat)
   sole.castShadow = true
@@ -831,10 +831,10 @@ function buildExplorerHead(
       new THREE.Vector3(0.006, 0.0085, -0.0065),
       new THREE.Vector3(0.015, 0.0005, -0.001),
     ])
-    const upperLid = new THREE.Mesh(new THREE.TubeGeometry(upperLidCurve, 8, 0.0032, 5, false), skinMat)
-    upperLid.position.y = 0.001
+    const upperLid = new THREE.Mesh(new THREE.TubeGeometry(upperLidCurve, 8, 0.0034, 5, false), skinMat)
+    upperLid.position.y = -0.0005
     const lashLine = new THREE.Mesh(new THREE.TubeGeometry(upperLidCurve, 8, 0.0014, 4, false), hairMat)
-    lashLine.position.set(0, -0.0006, -0.0018)
+    lashLine.position.set(0, -0.0020, -0.0018)
 
     // Lower eyelid rim
     const lowerLidCurve = new THREE.CatmullRomCurve3([
@@ -849,12 +849,11 @@ function buildExplorerHead(
 
     // Natural slightly arched masculine eyebrow sitting cleanly on the brow ridge
     const browCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(sx * 0.013, 0.036, -0.104),
-      new THREE.Vector3(sx * 0.032, 0.041, -0.101),
-      new THREE.Vector3(sx * 0.052, 0.035, -0.088),
+      new THREE.Vector3(sx * 0.014, 0.032, -0.104),
+      new THREE.Vector3(sx * 0.033, 0.037, -0.101),
+      new THREE.Vector3(sx * 0.052, 0.031, -0.088),
     ])
-    const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 7, 0.0040, 5, false), hairMat)
-    brow.scale.set(1, 0.72, 1)
+    const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 7, 0.0034, 5, false), hairMat)
     headGroup.add(brow)
   }
 
@@ -932,16 +931,16 @@ function buildExplorerHead(
     hairGroup.add(tuft)
   }
 
-  // Tapered side hair & sideburns hugging temples cleanly in front of ears
+  // Tapered side hair & sideburns hugging temples smoothly without ear-muff bulges
   for (const sx of [-1, 1] as const) {
-    const sideBurn = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.038, 3, 6), hairMat)
-    sideBurn.position.set(sx * 0.089, 0.012, -0.015)
-    sideBurn.scale.set(0.45, 1, 1.35)
-    sideBurn.rotation.x = 0.08
+    const sideBurn = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.034, 3, 6), hairMat)
+    sideBurn.position.set(sx * 0.083, 0.014, -0.012)
+    sideBurn.scale.set(0.38, 1, 1.25)
+    sideBurn.rotation.x = 0.06
     const sideCrown = new THREE.Mesh(tuftGeo, hairMat)
-    sideCrown.position.set(sx * 0.082, 0.068, -0.005)
-    sideCrown.scale.set(0.022, 0.046, 0.066)
-    sideCrown.rotation.z = sx * 0.16
+    sideCrown.position.set(sx * 0.068, 0.072, -0.002)
+    sideCrown.scale.set(0.020, 0.038, 0.058)
+    sideCrown.rotation.z = sx * 0.24
     hairGroup.add(sideBurn, sideCrown)
   }
 
@@ -1628,6 +1627,9 @@ export function buildFirstPersonArms(initialMaterials?: ExplorerMaterials): Firs
     hand.add(thumbPivot)
 
     arm.add(hand)
+    // Sensible standalone default framing entering cleanly from bottom-left / bottom-right corners
+    arm.position.set(side * 0.275, -0.185, -0.435)
+    arm.rotation.set(0.12, side * 0.22, side * -0.08)
     return { arm, hand }
   }
 

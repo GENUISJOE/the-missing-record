@@ -34,6 +34,27 @@ describe('ECONOMY fish basket readability', () => {
       expect(basket.getObjectByName(`${prefix} eye ring`), `${prefix} eye ring`).toBeDefined()
     }
 
+    // Outward-facing triangle winding (positive signed volume) prevents inside-out fish bodies.
+    const a = new THREE.Vector3()
+    const b = new THREE.Vector3()
+    const c = new THREE.Vector3()
+    const cross = new THREE.Vector3()
+    for (const body of bodies) {
+      const geo = body.geometry
+      const pos = geo.getAttribute('position')
+      const idx = geo.getIndex()
+      expect(idx, `${body.name} index`).not.toBeNull()
+      let signedVolume = 0
+      for (let i = 0; i < idx!.count; i += 3) {
+        a.fromBufferAttribute(pos, idx!.getX(i))
+        b.fromBufferAttribute(pos, idx!.getX(i + 1))
+        c.fromBufferAttribute(pos, idx!.getX(i + 2))
+        cross.crossVectors(b, c)
+        signedVolume += a.dot(cross) / 6
+      }
+      expect(signedVolume, `${body.name} outward winding`).toBeGreaterThan(0)
+    }
+
     // Subtle coloration variation across the three market fish
     expect(new Set(bodies.map(b => b.material)).size).toBe(3)
     let tris = 0
