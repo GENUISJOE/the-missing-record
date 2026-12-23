@@ -1094,6 +1094,12 @@ export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
   return g
 }
 
+function intermittentNpcLookWeight(elapsed: number, phase: number): number {
+  // Nearby NPCs acknowledge the player with occasional short glances, not a fixed stare.
+  const glancePulse = Math.pow(Math.max(0, Math.sin(elapsed * 0.72 + phase)), 10)
+  return 0.08 + 0.42 * glancePulse
+}
+
 export function stepScribeRig(
   rig: ScribeAnimRig | undefined,
   elapsed: number,
@@ -1122,11 +1128,12 @@ export function stepScribeRig(
   rig.torsoPivot.rotation.x = -0.05 * writeActive + 0.06 * hand + 0.12 * exam
   rig.torsoPivot.rotation.y = Math.sin(elapsed * 0.7) * 0.03 * writeActive
 
-  // Head gazes down at scroll when writing or inspecting seals, turns toward player when greeting
+  // The scribe keeps working, with brief glances nearby and direct eye contact during handover.
   const clampedLook = THREE.MathUtils.clamp(lookAngleDelta, -0.82, 0.82)
   const idleLookYaw = Math.sin(elapsed * 0.55) * 0.18 * Math.max(0, Math.sin(elapsed * 0.25))
+  const greetingLook = Math.max(hand, att * intermittentNpcLookWeight(elapsed, 0.35))
   rig.headPivot.rotation.y = THREE.MathUtils.lerp(
-    THREE.MathUtils.lerp(idleLookYaw, clampedLook, att),
+    THREE.MathUtils.lerp(idleLookYaw, clampedLook, greetingLook),
     Math.sin(elapsed * 3.1) * 0.14,
     exam,
   )
@@ -1269,10 +1276,11 @@ export function stepStewardRig(
   rig.torsoPivot.rotation.y = sway * 0.03 * (1 - spk) + Math.sin(elapsed * 2.2) * 0.08 * spk
   rig.torsoPivot.rotation.x = 0.04 * spk
 
-  // Head tracks player smoothly when nearby, nods slightly during map explanation
+  // The steward gives occasional nearby glances; speaking keeps natural direct eye contact.
   const clampedLook = THREE.MathUtils.clamp(lookAngleDelta, -0.82, 0.82)
   const idleYaw = Math.sin(elapsed * 0.45) * 0.16
-  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleYaw, clampedLook, Math.max(att, spk))
+  const greetingLook = Math.max(spk, att * intermittentNpcLookWeight(elapsed, 1.1))
+  rig.headPivot.rotation.y = THREE.MathUtils.lerp(idleYaw, clampedLook, greetingLook)
   rig.headPivot.rotation.x = Math.sin(elapsed * 3.1) * 0.07 * spk + Math.sin(elapsed * 1.2) * 0.025
 
   // Left arm lifts the rolled map slightly forward when explaining
