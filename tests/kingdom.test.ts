@@ -230,9 +230,20 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     const startX = prop.position.x
     expect(world.collectEvidence('kingdom-palette-piece')).toBe(true)
     expect(prop.visible).toBe(true)
+    let animationFinished = false
+    const animationComplete = world.waitForPalettePieceCollectionAnimation().then(() => {
+      animationFinished = true
+    })
+    await Promise.resolve()
+    expect(animationFinished).toBe(false)
     for (let i = 0; i < 5; i += 1) world.step(0.05)
     expect(prop.position.x).toBeLessThan(startX)
-    for (let i = 0; i < 12; i += 1) world.step(0.05)
+    expect(prop.visible).toBe(true)
+    await Promise.resolve()
+    expect(animationFinished).toBe(false)
+    for (let i = 0; i < 10; i += 1) world.step(0.05)
+    await animationComplete
+    expect(animationFinished).toBe(true)
     expect(prop.visible).toBe(false)
   })
 
@@ -298,6 +309,7 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     const mainSource = fs.readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
     const kingdomSource = fs.readFileSync(new URL('../src/game/worlds/kingdom.ts', import.meta.url), 'utf8')
     const kingdomTypesSource = fs.readFileSync(new URL('../src/game/worlds/kingdom-types.ts', import.meta.url), 'utf8')
+    const worldManagerSource = fs.readFileSync(new URL('../src/game/worlds/world-manager.ts', import.meta.url), 'utf8')
 
     for (const source of [mainSource, kingdomSource, kingdomTypesSource]) {
       expect(source).not.toContain('royal-handover')
@@ -308,5 +320,11 @@ describe('KINGDOM missions, map projection, and persistence', () => {
     expect(mainSource).toContain("interaction.statusText === 'palette-inspection'")
     expect(mainSource).toContain("interaction.activityId === 'scribe-confirm'")
     expect(mainSource).toContain('اعتماد وتسليم سجل الزراعة المفقود')
+    expect(mainSource).toContain('await worlds.waitForKingdomPaletteCollectionAnimation()')
+    expect(worldManagerSource).toContain('return this.kingdom?.waitForPalettePieceCollectionAnimation() ?? Promise.resolve()')
+    const paletteAnimationWait = mainSource.indexOf('await worlds.waitForKingdomPaletteCollectionAnimation()')
+    const discoveryPanelOpen = mainSource.indexOf('ui.showDiscovery(record')
+    expect(paletteAnimationWait).toBeGreaterThanOrEqual(0)
+    expect(discoveryPanelOpen).toBeGreaterThan(paletteAnimationWait)
   })
 })
