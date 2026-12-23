@@ -172,7 +172,7 @@ async function boot(): Promise<void> {
     scene.setAvailableDeposit(getEligibleFinalObject(archiveSequence, sequenceReadiness()))
   }
 
-  const collectAndOpenDiscovery = (record: EvidenceRecord) => {
+  const collectAndOpenDiscovery = async (record: EvidenceRecord) => {
     if (!ui || !scene || !worlds) return
     input.unlockPointer()
     worlds.setInputLocked(true)
@@ -199,6 +199,9 @@ async function boot(): Promise<void> {
       audio?.play(activeWorld === 'archive' && scene.progressComplete ? 'win' : activeWorld === 'land' && state.missionComplete ? 'win' : 'pickup')
     } else {
       audio?.play('ui')
+    }
+    if (collectedNow && activeWorld === 'land' && record.id === LAND_EVIDENCE_ID) {
+      await worlds.waitForPapyrusCollectionAnimation()
     }
     ui.showDiscovery(record, activeWorld === 'land' ? 'land' : activeWorld === 'economy' ? 'economy' : activeWorld === 'kingdom' ? 'kingdom' : 'archive')
   }
