@@ -1,6 +1,20 @@
 import * as THREE from 'three'
 import { buildHumanFaceDetails } from '../characters/human-face'
 
+export const ECONOMY_ENVIRONMENT_PALETTE = {
+  background: '#aebfb5',
+  skyTop: '#4f88a7',
+  skyHorizon: '#aebfb5',
+  skyBottom: '#748f79',
+  fog: '#aebfb5',
+  hemisphereSky: '#c8e4e8',
+  hemisphereGround: '#607b52',
+  sunlight: '#f5f6ec',
+  alluvialGround: '#789b52',
+  alluvialBank: '#647b48',
+  path: '#c0c5a7',
+} as const
+
 export type EconomyVisualResources = {
   textures: THREE.Texture[]
   materials: THREE.Material[]
@@ -20,7 +34,6 @@ export type EconomyVisualResources = {
   }
   dustUniforms: { uTime: { value: number } }
   mats: {
-    sandDesert: THREE.MeshStandardMaterial
     sandPath: THREE.MeshStandardMaterial
     mudbrick: THREE.MeshStandardMaterial
     mudbrickLight: THREE.MeshStandardMaterial
@@ -35,6 +48,7 @@ export type EconomyVisualResources = {
     soilMoist: THREE.MeshStandardMaterial
     soilDry: THREE.MeshStandardMaterial
     valleyMeadow: THREE.MeshStandardMaterial
+    valleyBank: THREE.MeshStandardMaterial
     waterNile: THREE.MeshStandardMaterial
     waterCanal: THREE.MeshStandardMaterial
     waterDryBed: THREE.MeshStandardMaterial
@@ -153,9 +167,9 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     uSunDir: { value: sunDir.clone() },
   }
   const skyUniforms = {
-    uTopColor: { value: new THREE.Color('#4f88c4') },
-    uHorizonColor: { value: new THREE.Color('#e9d4a6') },
-    uBottomColor: { value: new THREE.Color('#cda26e') },
+    uTopColor: { value: new THREE.Color(ECONOMY_ENVIRONMENT_PALETTE.skyTop) },
+    uHorizonColor: { value: new THREE.Color(ECONOMY_ENVIRONMENT_PALETTE.skyHorizon) },
+    uBottomColor: { value: new THREE.Color(ECONOMY_ENVIRONMENT_PALETTE.skyBottom) },
     uSunDir: { value: sunDir.clone() },
     uTime: { value: 0 },
   }
@@ -170,43 +184,20 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     return m
   }
 
-  const sandTex = trackTex(makeCanvasTexture(512, 512, (ctx, w, h) => {
-    ctx.fillStyle = '#cf9e68'
-    ctx.fillRect(0, 0, w, h)
-    for (let y = 0; y < h; y += 8) {
-      const phase = y * 0.12
-      ctx.fillStyle = y % 16 === 0 ? 'rgba(248,225,182,0.14)' : 'rgba(98,64,32,0.08)'
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      for (let x = 0; x <= w; x += 16) {
-        const wave = Math.sin((x / w) * Math.PI * 4 + phase) * 2.2 + Math.cos((x / w) * Math.PI * 8 - phase * 0.5) * 1.0
-        ctx.lineTo(x, y + wave)
-      }
-      ctx.lineTo(w, y + 4)
-      ctx.lineTo(0, y + 4)
-      ctx.closePath()
-      ctx.fill()
-    }
-    for (let i = 0; i < 1200; i += 1) {
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(252,235,200,0.16)' : 'rgba(94,58,28,0.12)'
-      ctx.fillRect((i * 97) % w, (i * 151) % h, 2, 1)
-    }
-  }, 16, 16, maxAnisotropy))
-
   const roadTex = trackTex(makeCanvasTexture(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#d9bc89'
+    ctx.fillStyle = '#bfc3a5'
     ctx.fillRect(0, 0, w, h)
     for (let r = 0; r < 6; r += 1) {
       for (let c = 0; c < 4; c += 1) {
         const off = (r % 2) * 32
         const px = (c * 64 + off) % w
         const py = r * (h / 6)
-        ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(255,244,218,0.14)' : 'rgba(130,94,52,0.12)'
+        ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(239,244,220,0.14)' : 'rgba(74,86,55,0.12)'
         ctx.fillRect(px + 2, py + 2, 60, h / 6 - 4)
       }
     }
     for (let i = 0; i < 400; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,246,225,0.18)' : 'rgba(110,76,42,0.14)'
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(242,246,222,0.16)' : 'rgba(74,86,55,0.12)'
       ctx.fillRect((i * 61) % w, (i * 107) % h, 2, 2)
     }
   }, 3, 18, maxAnisotropy))
@@ -591,8 +582,7 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
   }
 
   const mats = {
-    sandDesert: trackMat(new THREE.MeshStandardMaterial({ map: sandTex, color: '#d7a974', roughness: 0.94, metalness: 0 })),
-    sandPath: trackMat(new THREE.MeshStandardMaterial({ map: roadTex, color: '#e4ca98', roughness: 0.88, metalness: 0 })),
+    sandPath: trackMat(new THREE.MeshStandardMaterial({ map: roadTex, color: ECONOMY_ENVIRONMENT_PALETTE.path, roughness: 0.92, metalness: 0 })),
     mudbrick: trackMat(new THREE.MeshStandardMaterial({ map: mudTex, color: '#b57b52', roughness: 0.94, metalness: 0 })),
     mudbrickLight: trackMat(new THREE.MeshStandardMaterial({ map: mudLightTex, color: '#d8b489', roughness: 0.9, metalness: 0 })),
     mudbrickDark: trackMat(new THREE.MeshStandardMaterial({ map: mudTex, color: '#835438', roughness: 0.95, metalness: 0 })),
@@ -605,7 +595,8 @@ export function createEconomyVisualResources(maxAnisotropy = 4): EconomyVisualRe
     wicker: trackMat(new THREE.MeshStandardMaterial({ map: thatchTex, color: '#ad7d42', roughness: 0.9, metalness: 0 })),
     soilMoist: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#5c3c24', roughness: 0.96, metalness: 0 })),
     soilDry: trackMat(new THREE.MeshStandardMaterial({ map: soilTex, color: '#8a5d3b', roughness: 0.95, metalness: 0 })),
-    valleyMeadow: trackMat(new THREE.MeshStandardMaterial({ map: valleyTex, color: '#789b52', roughness: 0.92, metalness: 0 })),
+    valleyMeadow: trackMat(new THREE.MeshStandardMaterial({ map: valleyTex, color: ECONOMY_ENVIRONMENT_PALETTE.alluvialGround, roughness: 0.94, metalness: 0 })),
+    valleyBank: trackMat(new THREE.MeshStandardMaterial({ map: valleyTex, color: ECONOMY_ENVIRONMENT_PALETTE.alluvialBank, roughness: 0.98, metalness: 0 })),
     waterNile: makeWaterMat('#185e78', 0.026, 0.9, false),
     waterCanal: makeWaterMat('#227996', 0.012, 0.88, true),
     waterDryBed: trackMat(new THREE.MeshStandardMaterial({ color: '#7b583a', roughness: 0.96, metalness: 0 })),
@@ -683,8 +674,8 @@ export function createSkyDome(res: EconomyVisualResources): THREE.Mesh {
       void main() {
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, -1.0, 1.0);
-        vec3 skyLow = vec3(0.76, 0.85, 0.88);
-        vec3 skyMid = vec3(0.40, 0.66, 0.88);
+        vec3 skyLow = vec3(0.78, 0.86, 0.84);
+        vec3 skyMid = vec3(0.40, 0.66, 0.74);
         vec3 sky;
         if (h >= 0.0) {
           vec3 band1 = mix(uHorizonColor, skyLow, smoothstep(0.0, 0.14, h));
@@ -694,16 +685,16 @@ export function createSkyDome(res: EconomyVisualResources): THREE.Mesh {
           sky = mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
         }
 
-        // Faint drifting high-altitude desert cirrus wisps
+        // Faint drifting high-altitude Nile-valley cloud wisps
         if (h > 0.06) {
           float cloudBand = sin(dir.x * 6.5 + dir.z * 3.2 + uTime * 0.018) * cos(dir.z * 5.0 - dir.x * 2.1 + uTime * 0.012);
           float cloudMask = smoothstep(0.30, 0.82, cloudBand) * smoothstep(0.06, 0.24, h) * (1.0 - smoothstep(0.48, 0.88, h));
-          sky = mix(sky, vec3(0.98, 0.95, 0.88), cloudMask * 0.26);
+          sky = mix(sky, vec3(0.92, 0.96, 0.90), cloudMask * 0.20);
         }
 
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        sky += vec3(0.26, 0.20, 0.11) * pow(sunDot, 22.0);
-        sky += vec3(0.55, 0.46, 0.28) * pow(sunDot, 240.0);
+        sky += vec3(0.14, 0.17, 0.14) * pow(sunDot, 22.0);
+        sky += vec3(0.32, 0.36, 0.28) * pow(sunDot, 240.0);
         gl_FragColor = vec4(sky, 1.0);
       }
     `,
