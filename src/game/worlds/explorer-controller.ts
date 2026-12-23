@@ -248,7 +248,8 @@ export class ExplorerController {
     if (this.scriptedCamera) {
       const speed = this.scriptedCamera.lerpSpeed ?? 5.5
       const lerpAlpha = 1 - Math.exp(-speed * dt)
-      this.camera.position.lerp(this.scriptedCamera.pos, lerpAlpha)
+      this.tempCamera.copy(this.scriptedCamera.pos).add(this.cameraShake)
+      this.camera.position.lerp(this.tempCamera, lerpAlpha)
       if (!this.hasScriptedLook) {
         this.scriptedLookCurrent.copy(this.scriptedCamera.target)
         this.hasScriptedLook = true
@@ -263,9 +264,8 @@ export class ExplorerController {
         }
       }
       this.camera.lookAt(this.scriptedLookCurrent)
-      if (this.scriptedCamera.roll) {
-        this.camera.rotateZ(this.scriptedCamera.roll)
-      }
+      const totalRoll = (this.scriptedCamera.roll ?? 0) + this.cameraRoll
+      if (totalRoll) this.camera.rotateZ(totalRoll)
       return
     }
 

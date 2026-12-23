@@ -107,6 +107,18 @@ export type FinaleHooks = {
   onFadeChange?: (opacity: number) => void
 }
 
+/** Deterministic intensity envelope for the archive's escalating collapse tremor. */
+export function getArchiveCollapseIntensity(elapsedSeconds: number): number {
+  const t = Math.max(0, Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0)
+  const build = 0.12
+    + 0.22 * THREE.MathUtils.smoothstep(t, 0.15, 1.35)
+    + 0.10 * THREE.MathUtils.smoothstep(t, 7.4, 9.35)
+  const snapAftershock = t >= 9.35
+    ? 0.68 * Math.exp(-Math.max(0, t - 9.48) * 1.08)
+    : 0
+  return THREE.MathUtils.clamp(build + snapAftershock, 0, 1)
+}
+
 
 type GatewayShaderPalette = {
   deep: readonly [number, number, number]
@@ -314,6 +326,7 @@ export class ArchiveScene {
   private availableDeposit?: FinalObjectId
   private readonly depositPositions = FINAL_OBJECTS.map((object, index) => ({ id: object.id, x: [-2.8, 0, 2.8][index], z: 3.35 }))
   private centralMechanism?: THREE.Group
+  private readonly archiveStructure = new THREE.Group()
   private mechanismCore?: THREE.Mesh
   private mechanismLight?: THREE.PointLight
   private readonly mechanismSlots = new Map<FinalObjectId, THREE.Group>()
@@ -328,6 +341,7 @@ export class ArchiveScene {
   private anubisRightThumb?: THREE.Mesh
   private anubisRightFingers?: THREE.Mesh
   private anubisSnapRing?: THREE.Mesh
+  private anubisSnapEchoRing?: THREE.Mesh
   private anubisSnapLight?: THREE.PointLight
   private anubisLight?: THREE.PointLight
   private anubisKeyLight?: THREE.SpotLight
@@ -335,8 +349,12 @@ export class ArchiveScene {
   private anubisAuraMaterial?: THREE.MeshBasicMaterial
   private anubisSpeechEnvelope?: number[]
   private finaleParticles?: THREE.Points
+  private finaleDebris?: THREE.Points
+  private finaleDebrisVelocities?: THREE.Vector3[]
   private playerVanishParticles?: THREE.Points
   private playerVanishVelocities?: THREE.Vector3[]
+  private playerSnapRing?: THREE.Mesh
+  private playerSnapRingMaterial?: THREE.MeshBasicMaterial
   private finalePhase: FinalePhase = 'idle'
   private finaleElapsed = 0
   private finaleSpeech?: () => void
@@ -497,7 +515,9 @@ export class ArchiveScene {
     this.bounceLight = bounceLight
     this.scene.add(bounceLight)
 
-    this.scene.add(this.buildRoom())
+    this.archiveStructure.name = 'Archive hub structural collapse rig'
+    this.scene.add(this.archiveStructure)
+    this.archiveStructure.add(this.buildRoom())
     this.buildSouthWall()
     this.buildRoof()
     this.buildEntrance()
@@ -649,6 +669,9 @@ export class ArchiveScene {
     this.finaleThirdPersonSwitched = false
     this.torchDimFactor = 1
     this.sceneDim = 0
+    this.archiveStructure.position.set(0, 0, 0)
+    this.archiveStructure.rotation.set(0, 0, 0)
+    this.archiveStructure.scale.setScalar(1)
     this.hemiLight.intensity = 1.35
     this.sun.intensity = 3.4
     this.bounceLight.intensity = 1.05
@@ -670,6 +693,7 @@ export class ArchiveScene {
     this.anubisRightThumb = undefined
     this.anubisRightFingers = undefined
     this.anubisSnapRing = undefined
+    this.anubisSnapEchoRing = undefined
     this.anubisSnapLight?.removeFromParent()
     this.anubisSnapLight = undefined
     this.anubisLight?.removeFromParent()
@@ -683,8 +707,20 @@ export class ArchiveScene {
     this.finaleParticles?.removeFromParent()
     this.finaleParticles = undefined
     this.playerVanishParticles?.removeFromParent()
+    this.playerVanishParticles?.geometry.dispose()
+    ;(this.playerVanishParticles?.material as THREE.PointsMaterial | undefined)?.dispose()
     this.playerVanishParticles = undefined
     this.playerVanishVelocities = undefined
+    this.finaleDebris?.removeFromParent()
+    this.finaleDebris?.geometry.dispose()
+    ;(this.finaleDebris?.material as THREE.PointsMaterial | undefined)?.dispose()
+    this.finaleDebris = undefined
+    this.finaleDebrisVelocities = undefined
+    this.playerSnapRing?.removeFromParent()
+    this.playerSnapRing?.geometry.dispose()
+    this.playerSnapRingMaterial?.dispose()
+    this.playerSnapRing = undefined
+    this.playerSnapRingMaterial = undefined
     this.player.visible = true
     this.playerVisual.scale.setScalar(1)
     this.restorePlayerVisualOpacity()
@@ -1645,6 +1681,22 @@ export class ArchiveScene {
     kilt.scale.z = 0.76
     kilt.castShadow = true
     deity.add(kilt)
+    for (let i = 0; i < 13; i += 1) {
+      const angle = -1.04 + (i / 12) * 2.08
+      const pleat = new THREE.Mesh(
+        new THREE.BoxGeometry(0.052, 1.22, 0.045),
+        i % 4 === 0 ? lapis : royalLinen,
+      )
+      pleat.position.set(Math.sin(angle) * 1.02, 3.34, Math.cos(angle) * 0.79 + 0.04)
+      pleat.rotation.y = angle
+      pleat.rotation.z = 0.035
+      deity.add(pleat)
+    }
+    const kiltHem = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.045, 8, 48), divineGold)
+    kiltHem.rotation.x = Math.PI / 2
+    kiltHem.position.set(0, 2.53, 0.04)
+    kiltHem.scale.z = 0.76
+    deity.add(kiltHem)
 
     const belt = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.04, 0.36, 18), divineGold)
     belt.position.set(0, 4.18, 0.04)
@@ -1752,13 +1804,42 @@ export class ArchiveScene {
     upperSnout.position.set(0, -0.02, 1.02)
     headPivot.add(upperSnout)
 
-    const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), obsidianSkin)
-    noseTip.scale.set(1.05, 0.8, 0.9)
-    noseTip.position.set(0, -0.04, 1.66)
+    const muzzlePads: THREE.Mesh[] = []
+    for (const side of [-1, 1]) {
+      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), obsidianSkin)
+      pad.scale.set(1.0, 0.72, 0.82)
+      pad.position.set(side * 0.17, -0.16, 1.25)
+      muzzlePads.push(pad)
+      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), obsidianSkin)
+      cheek.scale.set(0.92, 1.05, 0.68)
+      cheek.position.set(side * 0.49, -0.12, 0.43)
+      headPivot.add(cheek)
+      const cheekInlay = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.055, 0.055), divineGold)
+      cheekInlay.position.set(side * 0.48, -0.24, 0.61)
+      cheekInlay.rotation.z = side * 0.22
+      headPivot.add(cheekInlay)
+    }
+    const noseTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), obsidianSkin)
+    noseTip.scale.set(1.12, 0.82, 0.72)
+    noseTip.position.set(0, -0.04, 1.68)
+    const noseBridge = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), obsidianSkin)
+    noseBridge.scale.set(1.0, 0.72, 1.25)
+    noseBridge.position.set(0, 0.05, 1.48)
+    const nostrilMat = new THREE.MeshStandardMaterial({ color: '#08070b', roughness: 0.92, metalness: 0.02 })
+    const nostrils = [-1, 1].map(side => {
+      const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), nostrilMat)
+      nostril.position.set(side * 0.095, -0.075, 1.805)
+      return nostril
+    })
     const muzzleGold = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.04, 8, 18), divineGold)
     muzzleGold.position.set(0, -0.02, 0.76)
     muzzleGold.scale.set(0.95, 0.72, 1.0)
-    headPivot.add(noseTip, muzzleGold)
+    const mouthInterior = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 0.16, 0.56),
+      new THREE.MeshBasicMaterial({ color: '#08060a' }),
+    )
+    mouthInterior.position.set(0, -0.235, 1.02)
+    headPivot.add(noseTip, noseBridge, ...nostrils, ...muzzlePads, muzzleGold, mouthInterior)
 
     // Articulated lower jaw pivot hinged cleanly beneath the snout for speaking animation.
     const jawPivot = new THREE.Group()
@@ -1770,15 +1851,33 @@ export class ArchiveScene {
     lowerJaw.position.set(0, -0.06, 0.52)
     const chinGold = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.14), divineGold)
     chinGold.position.set(0, -0.22, 0.92)
-    jawPivot.add(lowerJaw, chinGold)
+    const jawGuard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.12), divineGold)
+    jawGuard.position.set(0, -0.20, 0.84)
+    const ivory = new THREE.MeshStandardMaterial({ color: '#f0dfb2', roughness: 0.38, metalness: 0.02 })
+    const upperFangs = [-1, 1].map(side => {
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.19, 7), ivory)
+      fang.position.set(side * 0.22, -0.13, 1.16)
+      fang.rotation.z = Math.PI
+      return fang
+    })
+    const lowerFangs = [-1, 1].map(side => {
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.15, 7), ivory)
+      fang.position.set(side * 0.20, 0.02, 0.84)
+      return fang
+    })
+    jawPivot.add(lowerJaw, chinGold, jawGuard, ...lowerFangs)
+    headPivot.add(...upperFangs)
     headPivot.add(jawPivot)
     this.anubisJawPivot = jawPivot
 
     // Piercing glowing golden-amber eyes facing +Z under sculpted brow ridges + gold Wedjat kohl markings.
     for (const side of [-1, 1]) {
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.085, 0.24), divineGold)
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.25), divineGold)
       brow.position.set(side * 0.28, 0.22, 0.66)
       brow.rotation.z = -side * 0.18
+      const eyeSocket = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), lapis)
+      eyeSocket.scale.set(1.18, 0.78, 0.48)
+      eyeSocket.position.set(side * 0.27, 0.13, 0.62)
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), eyeGlow)
       eye.scale.set(1.2, 0.72, 0.78)
       eye.position.set(side * 0.27, 0.13, 0.69)
@@ -1788,7 +1887,9 @@ export class ArchiveScene {
       kohlWing.rotation.z = side * 0.1
       const kohlDrop = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.14, 0.06), divineGold)
       kohlDrop.position.set(side * 0.25, 0.02, 0.7)
-      headPivot.add(brow, eye, kohlWing, kohlDrop)
+      const eyeGlint = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), new THREE.MeshBasicMaterial({ color: '#fff5d8' }))
+      eyeGlint.position.set(side * 0.25 - 0.025, 0.155, 0.77)
+      headPivot.add(brow, eyeSocket, eye, eyeGlint, kohlWing, kohlDrop)
     }
 
     // Tall sweeping jackal ears reaching ~10.2m world height.
@@ -1890,7 +1991,17 @@ export class ArchiveScene {
     })
     const snapRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 32), snapRingMat)
     snapRing.position.set(0, -0.42, 0.16)
-    rightHand.add(snapRing)
+    const snapEchoMat = new THREE.MeshBasicMaterial({
+      color: '#72d9dc',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    const snapEchoRing = new THREE.Mesh(new THREE.RingGeometry(0.38, 0.48, 32), snapEchoMat)
+    snapEchoRing.position.set(0, -0.42, 0.145)
+    rightHand.add(snapRing, snapEchoRing)
 
     rightElbow.add(rightHand)
     rightShoulder.add(rightElbow)
@@ -1902,6 +2013,7 @@ export class ArchiveScene {
     this.anubisRightThumb = thumb
     this.anubisRightFingers = snapFingers
     this.anubisSnapRing = snapRing
+    this.anubisSnapEchoRing = snapEchoRing
 
     // Subtle ground divine seal & restrained shoulder halo (never obscuring face or chest).
     const auraMaterial = new THREE.MeshBasicMaterial({
@@ -1971,24 +2083,71 @@ export class ArchiveScene {
       }),
     )
     this.scene.add(this.finaleParticles)
+
+    // Light sandstone chips begin falling from the archive roof as the snap shockwave hits.
+    const debrisCount = 72
+    const debrisPositions = new Float32Array(debrisCount * 3)
+    const debrisVelocities: THREE.Vector3[] = []
+    for (let i = 0; i < debrisCount; i += 1) {
+      debrisPositions[i * 3] = (Math.random() - 0.5) * 43
+      debrisPositions[i * 3 + 1] = 10.4 + Math.random() * 2.0
+      debrisPositions[i * 3 + 2] = (Math.random() - 0.5) * 26
+      debrisVelocities.push(new THREE.Vector3((Math.random() - 0.5) * 0.75, -(2.2 + Math.random() * 3.0), (Math.random() - 0.5) * 0.75))
+    }
+    const debrisGeometry = new THREE.BufferGeometry()
+    debrisGeometry.setAttribute('position', new THREE.BufferAttribute(debrisPositions, 3))
+    this.finaleDebris = new THREE.Points(debrisGeometry, new THREE.PointsMaterial({
+      color: '#d9bd91',
+      size: 0.12,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }))
+    this.finaleDebrisVelocities = debrisVelocities
+    this.scene.add(this.finaleDebris)
+  }
+
+  private emitPlayerSnapImpact(): void {
+    if (this.playerSnapRing) return
+    const material = new THREE.MeshBasicMaterial({
+      color: '#ffe8a5',
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.48, 56), material)
+    ring.rotation.x = -Math.PI / 2
+    ring.position.copy(this.player.position)
+    ring.position.y += 0.055
+    ring.scale.setScalar(0.45)
+    this.playerSnapRing = ring
+    this.playerSnapRingMaterial = material
+    this.scene.add(ring)
   }
 
   private emitFirstPersonVanishParticles(): void {
     if (this.playerVanishParticles) return
-    const count = 360
+    const count = 520
     const positions = new Float32Array(count * 3)
     const velocities: THREE.Vector3[] = []
     const origin = this.player.position.clone()
     for (let i = 0; i < count; i += 1) {
       const angle = Math.random() * Math.PI * 2
-      const bodyRadius = Math.random() * 0.42
-      positions[i * 3] = origin.x + Math.cos(angle) * bodyRadius
-      positions[i * 3 + 1] = origin.y + 0.08 + Math.random() * 1.72
-      positions[i * 3 + 2] = origin.z + Math.sin(angle) * bodyRadius
+      const height = Math.random()
+      const bodyRadius = 0.12 + Math.sin(height * Math.PI) * 0.27
+      const radial = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle))
+      const tangent = new THREE.Vector3(-radial.z, 0, radial.x)
+      positions[i * 3] = origin.x + radial.x * bodyRadius
+      positions[i * 3 + 1] = origin.y + 0.08 + height * 1.72
+      positions[i * 3 + 2] = origin.z + radial.z * bodyRadius
+      const outward = 0.28 + Math.random() * 0.72
+      const swirl = 0.35 + Math.random() * 0.75
       velocities.push(new THREE.Vector3(
-        Math.cos(angle + 0.8) * (0.35 + Math.random() * 0.95),
-        0.95 + Math.random() * 2.15,
-        Math.sin(angle + 0.8) * (0.35 + Math.random() * 0.95) - 0.25,
+        radial.x * outward + tangent.x * swirl,
+        0.75 + Math.random() * 2.35,
+        radial.z * outward + tangent.z * swirl - 0.18,
       ))
     }
     const geometry = new THREE.BufferGeometry()
@@ -2101,6 +2260,7 @@ export class ArchiveScene {
       this.finaleSnapTriggered = true
       this.finalePhase = 'snap'
       this.finaleHooks?.onSnap?.()
+      this.emitPlayerSnapImpact()
       if (this.anubisRightHand && this.anubisSnapLight) {
         this.anubisRightHand.getWorldPosition(this.anubisSnapLight.position)
       }
@@ -2125,6 +2285,19 @@ export class ArchiveScene {
       this.finaleComplete?.()
       return
     }
+
+    const collapseIntensity = getArchiveCollapseIntensity(t)
+    const structureShake = collapseIntensity
+    this.archiveStructure.position.set(
+      Math.sin(t * 33.5) * 0.052 * structureShake,
+      Math.sin(t * 46.0) * 0.034 * structureShake,
+      Math.cos(t * 29.2) * 0.045 * structureShake,
+    )
+    this.archiveStructure.rotation.set(
+      Math.sin(t * 21.7) * 0.0019 * structureShake,
+      Math.cos(t * 17.4) * 0.0012 * structureShake,
+      Math.sin(t * 25.3) * 0.0027 * structureShake,
+    )
 
     // Smooth atmospheric dimming so Anubis dominates the hall visually.
     const dimTarget = t < 1.2 ? THREE.MathUtils.clamp(t / 1.2, 0, 1) * 0.78 : t < 11.75 ? 0.86 : 1.0
@@ -2183,6 +2356,13 @@ export class ArchiveScene {
         THREE.MathUtils.lerp(4.45, 6.2, p),
         THREE.MathUtils.lerp(1.5, -5.05, p),
       )
+      const introShake = collapseIntensity * 0.018
+      this.controller.setCameraTremor(
+        Math.sin(t * 21) * introShake,
+        Math.cos(t * 26) * introShake * 0.65,
+        0,
+        Math.sin(t * 16) * introShake * 0.16,
+      )
       this.controller.setScriptedCamera(camPos, camTarget, {
         fov: 54,
         roll: Math.sin(t * 21) * 0.004 * p,
@@ -2190,19 +2370,23 @@ export class ArchiveScene {
       })
     } else if (t < 8.1) {
       this.playerVisual.visible = false
+      const cameraShake = 0.008 + collapseIntensity * 0.042
       this.controller.setCameraTremor(
-        Math.sin(t * 22.3) * tremorStrength,
-        Math.cos(t * 27.1) * tremorStrength * 0.7,
-        0,
-        Math.sin(t * 16.4) * 0.0042,
+        Math.sin(t * 22.3) * cameraShake,
+        Math.cos(t * 27.1) * cameraShake * 0.7,
+        Math.sin(t * 18.4) * cameraShake * 0.42,
+        Math.sin(t * 16.4) * cameraShake * 0.16,
       )
     } else {
       // Third-person framing right before snap through fade-out.
-      const thirdCamPos = new THREE.Vector3(
-        4.95 + Math.sin(t * 36) * tremorStrength * 0.7,
-        2.15 + Math.cos(t * 42) * tremorStrength * 0.5,
-        6.55,
+      const cameraShake = 0.018 + collapseIntensity * 0.082
+      this.controller.setCameraTremor(
+        Math.sin(t * 35.4) * cameraShake,
+        Math.cos(t * 43.2) * cameraShake * 0.72,
+        Math.sin(t * 28.6) * cameraShake * 0.54,
+        Math.sin(t * 17.3) * cameraShake * 0.19,
       )
+      const thirdCamPos = new THREE.Vector3(4.95, 2.15, 6.55)
       const thirdCamTarget = new THREE.Vector3(1.05, 2.88, -2.1)
       let camFov = 56
       if (t >= 9.35 && t < 9.9) {
@@ -2218,13 +2402,13 @@ export class ArchiveScene {
       })
 
       // Explorer disintegration into golden dust starting at snap (t = 9.35..10.85s).
-      if (t < 9.35) {
+      if (t < 9.8) {
         this.playerVisual.visible = true
         this.playerVisual.scale.setScalar(1)
         this.restorePlayerVisualOpacity()
-      } else if (t < 10.85) {
-        const dp = THREE.MathUtils.clamp((t - 9.35) / 1.5, 0, 1)
-        const alpha = Math.pow(Math.max(0, 1 - dp), 1.15)
+      } else if (t < 10.95) {
+        const dp = THREE.MathUtils.clamp((t - 9.8) / 1.15, 0, 1)
+        const alpha = Math.pow(Math.max(0, 1 - dp), 1.22)
         this.playerVisual.visible = alpha > 0.02
         this.playerVisual.scale.set(1 + dp * 0.16, 1 + dp * 0.34, 1 + dp * 0.16)
         this.setPlayerVisualDissolve(alpha)
@@ -2292,13 +2476,19 @@ export class ArchiveScene {
 
       // Expanding golden snap shockwave ring & flash light.
       if (this.anubisSnapRing && this.anubisSnapLight) {
-        if (t >= 9.35 && t <= 10.45) {
-          const sp = THREE.MathUtils.clamp((t - 9.35) / 0.85, 0, 1)
+        if (t >= 9.35 && t <= 10.55) {
+          const sp = THREE.MathUtils.clamp((t - 9.35) / 0.82, 0, 1)
           this.anubisSnapRing.scale.setScalar(1 + sp * 11)
-          ;(this.anubisSnapRing.material as THREE.MeshBasicMaterial).opacity = (1 - sp) * 0.92
-          this.anubisSnapLight.intensity = Math.max(0, 1 - sp * 1.35) * 18
+          ;(this.anubisSnapRing.material as THREE.MeshBasicMaterial).opacity = (1 - sp) * 0.98
+          if (this.anubisSnapEchoRing) {
+            const echo = THREE.MathUtils.clamp((t - 9.47) / 0.92, 0, 1)
+            this.anubisSnapEchoRing.scale.setScalar(1 + echo * 8.5)
+            ;(this.anubisSnapEchoRing.material as THREE.MeshBasicMaterial).opacity = (1 - echo) * 0.68
+          }
+          this.anubisSnapLight.intensity = Math.max(0, 1 - sp * 1.35) * 24
         } else {
           ;(this.anubisSnapRing.material as THREE.MeshBasicMaterial).opacity = 0
+          if (this.anubisSnapEchoRing) (this.anubisSnapEchoRing.material as THREE.MeshBasicMaterial).opacity = 0
           this.anubisSnapLight.intensity = 0
         }
       }
@@ -2323,6 +2513,33 @@ export class ArchiveScene {
       }
     }
 
+    // Roof fragments drop and bounce through the hall once the snap shockwave begins.
+    if (this.finaleDebris && this.finaleDebrisVelocities) {
+      const positions = this.finaleDebris.geometry.getAttribute('position') as THREE.BufferAttribute
+      const active = THREE.MathUtils.smoothstep(t, 8.9, 9.55)
+      const debrisMat = this.finaleDebris.material as THREE.PointsMaterial
+      debrisMat.opacity = 0.62 * active * (1 - THREE.MathUtils.smoothstep(t, 13.1, 14.35) * 0.78)
+      for (let i = 0; i < this.finaleDebrisVelocities.length; i += 1) {
+        const velocity = this.finaleDebrisVelocities[i]
+        positions.setXYZ(
+          i,
+          positions.getX(i) + velocity.x * dt,
+          positions.getY(i) + velocity.y * dt,
+          positions.getZ(i) + velocity.z * dt,
+        )
+        if (positions.getY(i) < -0.18) {
+          positions.setXYZ(i, (Math.random() - 0.5) * 43, 10.4 + Math.random() * 2.0, (Math.random() - 0.5) * 26)
+        }
+      }
+      positions.needsUpdate = true
+    }
+
+    if (this.playerSnapRing && this.playerSnapRingMaterial) {
+      const ringProgress = THREE.MathUtils.clamp((t - 9.35) / 0.78, 0, 1)
+      this.playerSnapRing.scale.setScalar(0.45 + ringProgress * 8.5)
+      this.playerSnapRingMaterial.opacity = (1 - ringProgress) * 0.86
+    }
+
     // Third-person explorer disintegration particles swirling upward from player's body.
     if (this.playerVanishParticles && this.playerVanishVelocities) {
       const positions = this.playerVanishParticles.geometry.getAttribute('position') as THREE.BufferAttribute
@@ -2336,7 +2553,7 @@ export class ArchiveScene {
         this.playerVanishVelocities[i].y += dt * 0.42
       }
       positions.needsUpdate = true
-      const vp = THREE.MathUtils.clamp((t - 9.8) / 2.2, 0, 1)
+      const vp = THREE.MathUtils.clamp((t - 9.8) / 1.9, 0, 1)
       ;(this.playerVanishParticles.material as THREE.PointsMaterial).opacity = Math.max(0, 0.95 * (1 - vp * 0.78))
     }
 
@@ -2693,7 +2910,7 @@ export class ArchiveScene {
       }
     }
     south.add(stele)
-    this.scene.add(mergeStaticGroup(south))
+    this.archiveStructure.add(mergeStaticGroup(south))
 
     // Solid colliders backing the south wing walls and entrance threshold wall.
     this.addCollider(-16.0, 14.15, 8.0, 0.6)
@@ -2757,7 +2974,7 @@ export class ArchiveScene {
       roof.add(this.box(11.8, 0.08, 0.1, 0, 11.96, bayCenter, this.gold, false, false))
     }
 
-    this.scene.add(mergeStaticGroup(roof))
+    this.archiveStructure.add(mergeStaticGroup(roof))
   }
 
   private buildEntrance(): void {
@@ -2776,7 +2993,7 @@ export class ArchiveScene {
     sunDisk.rotation.x = Math.PI / 2
     sunDisk.position.set(0, 8.62, -0.88)
     entrance.add(sunDisk)
-    this.scene.add(mergeStaticGroup(entrance))
+    this.archiveStructure.add(mergeStaticGroup(entrance))
   }
 
   private buildColumns(): void {
@@ -2790,7 +3007,7 @@ export class ArchiveScene {
     columnsGroup.add(this.box(44, 0.72, 0.78, 0, 10.0, 10.55, this.sandstoneLight, true, true))
     columnsGroup.add(this.box(0.82, 0.78, 22, -19.4, 10.8, 0, this.sandstoneLight, true, true))
     columnsGroup.add(this.box(0.82, 0.78, 22, 19.4, 10.8, 0, this.sandstoneLight, true, true))
-    this.scene.add(mergeStaticGroup(columnsGroup))
+    this.archiveStructure.add(mergeStaticGroup(columnsGroup))
   }
 
   private addColumn(parent: THREE.Group, x: number, z: number, scale: number): void {
