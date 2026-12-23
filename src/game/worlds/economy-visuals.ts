@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { buildHumanFaceDetails } from '../characters/human-face'
 
 export type EconomyVisualResources = {
   textures: THREE.Texture[]
@@ -917,6 +918,7 @@ export function buildStylizedScribe(res: EconomyVisualResources): THREE.Group {
   head.position.set(0, 0.10, 0.01)
   head.scale.set(0.92, 1.08, 0.98)
   headPivot.add(head)
+  headPivot.add(buildHumanFaceDetails({ skin: mats.skinWarm, eyeWhite: mats.linen, dark: mats.hairDark, lip: mats.terracotta }))
   const wigCrown = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), mats.hairDark)
   wigCrown.position.set(0, 0.12, -0.01)
   headPivot.add(wigCrown)
@@ -1070,6 +1072,7 @@ export function buildStylizedSteward(res: EconomyVisualResources): THREE.Group {
   head.position.set(0, 0.10, 0.01)
   head.scale.set(0.92, 1.08, 0.98)
   headPivot.add(head)
+  headPivot.add(buildHumanFaceDetails({ skin: mats.skinWarm, eyeWhite: mats.linen, dark: mats.hairDark, lip: mats.terracotta }))
   const wigCrown = new THREE.Mesh(new THREE.SphereGeometry(0.158, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.60), mats.hairDark)
   wigCrown.position.set(0, 0.12, -0.01)
   headPivot.add(wigCrown)
