@@ -53,28 +53,48 @@ export function buildHumanFaceDetails(materials: HumanFaceMaterials): THREE.Grou
     { position: [x, y, z], scale: [sx, sy, sz] },
   ]
 
-  // Warm ivory sclerae and dark pupils give the small stylized heads a readable gaze.
+  // Smaller warm-ivory eyes sit slightly into the face rather than reading as bright round beads.
   addInstances(
     'Face eyes',
     new THREE.SphereGeometry(1, 12, 8),
     materials.eyeWhite,
-    paired(0.047, 0.135, 0.136, 0.027, 0.017, 0.010),
+    paired(0.047, 0.135, 0.138, 0.023, 0.0125, 0.008),
   )
   addInstances(
     'Face pupils',
     new THREE.SphereGeometry(1, 10, 8),
     materials.dark,
-    paired(0.047, 0.135, 0.147, 0.008, 0.011, 0.006),
+    paired(0.047, 0.132, 0.146, 0.0055, 0.008, 0.005),
   )
 
-  // A restrained brow line frames the eyes without turning the characters into caricatures.
+  // Soft skin-toned lids tuck the edges of the sclera into the head and soften the stare.
+  addInstances(
+    'Face upper eyelids',
+    new THREE.CapsuleGeometry(0.0028, 0.024, 2, 6),
+    materials.skin,
+    [
+      { position: [-0.047, 0.144, 0.147], scale: [1, 1, 1], rotationZ: Math.PI / 2 - 0.06 },
+      { position: [0.047, 0.144, 0.147], scale: [1, 1, 1], rotationZ: Math.PI / 2 + 0.06 },
+    ],
+  )
+  addInstances(
+    'Face lower eyelids',
+    new THREE.CapsuleGeometry(0.0018, 0.018, 2, 6),
+    materials.skin,
+    [
+      { position: [-0.047, 0.125, 0.146], scale: [1, 1, 1], rotationZ: Math.PI / 2 + 0.04 },
+      { position: [0.047, 0.125, 0.146], scale: [1, 1, 1], rotationZ: Math.PI / 2 - 0.04 },
+    ],
+  )
+
+  // Brows are narrow and gently angled, avoiding the permanently startled expression.
   addInstances(
     'Face brows',
-    new THREE.CapsuleGeometry(0.0045, 0.028, 2, 6),
+    new THREE.CapsuleGeometry(0.0035, 0.024, 2, 6),
     materials.dark,
     [
-      { position: [-0.047, 0.174, 0.133], scale: [1, 1, 1], rotationZ: Math.PI / 2 - 0.10 },
-      { position: [0.047, 0.174, 0.133], scale: [1, 1, 1], rotationZ: Math.PI / 2 + 0.10 },
+      { position: [-0.047, 0.168, 0.133], scale: [1, 1, 1], rotationZ: Math.PI / 2 - 0.08 },
+      { position: [0.047, 0.168, 0.133], scale: [1, 1, 1], rotationZ: Math.PI / 2 + 0.08 },
     ],
   )
 
@@ -88,8 +108,8 @@ export function buildHumanFaceDetails(materials: HumanFaceMaterials): THREE.Grou
 
   const nose = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), materials.skin)
   nose.name = 'Face nose'
-  nose.position.set(0, 0.092, 0.146)
-  nose.scale.set(0.014, 0.027, 0.018)
+  nose.position.set(0, 0.092, 0.145)
+  nose.scale.set(0.013, 0.022, 0.015)
   nose.castShadow = false
   nose.receiveShadow = false
   face.add(nose)
@@ -102,7 +122,7 @@ export function buildHumanFaceDetails(materials: HumanFaceMaterials): THREE.Grou
     new THREE.Vector3(0.014, 0.045, 0.148),
     new THREE.Vector3(0.030, 0.050, 0.141),
   ])
-  const mouth = new THREE.Mesh(new THREE.TubeGeometry(mouthCurve, 8, 0.0035, 4, false), materials.lip)
+  const mouth = new THREE.Mesh(new THREE.TubeGeometry(mouthCurve, 8, 0.0028, 4, false), materials.lip)
   mouth.name = 'Face mouth'
   mouth.castShadow = false
   mouth.receiveShadow = false
