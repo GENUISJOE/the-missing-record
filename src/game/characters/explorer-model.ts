@@ -135,13 +135,13 @@ function createExplorerTextures(): ExplorerTextureSet {
   })
 
   const skinRoughness = makeCanvasTexture(256, 256, THREE.NoColorSpace, (ctx, w, h) => {
-    ctx.fillStyle = '#a8a8a8'
+    ctx.fillStyle = '#d2d2d2'
     ctx.fillRect(0, 0, w, h)
     for (let i = 0; i < 550; i += 1) {
       const x = hash2D(i, 1, 17) * w
       const y = hash2D(i, 2, 17) * h
       const r = 3 + hash2D(i, 3, 17) * 14
-      const v = Math.floor(148 + hash2D(i, 4, 17) * 44)
+      const v = Math.floor(192 + hash2D(i, 4, 17) * 42)
       ctx.fillStyle = `rgba(${v},${v},${v},0.35)`
       ctx.beginPath()
       ctx.arc(x, y, r, 0, Math.PI * 2)
@@ -1028,7 +1028,7 @@ export function buildProceduralExplorer(playerVisual: THREE.Group): BuiltExplore
     roughnessMap: tex.skinRoughness,
     bumpMap: tex.skinBump,
     bumpScale: 0.0025,
-    roughness: 0.68,
+    roughness: 0.94,
     metalness: 0.02,
   })
   const lipMat = stdMat({

@@ -103,7 +103,7 @@ button {
   display: grid;
   place-items: center;
   background: radial-gradient(circle at 50% 34%, #3a2b1d 0, #17120f 66%);
-  transition: opacity 0.55s ease, visibility 0s linear 0.55s;
+  transition: opacity 0.22s ease, visibility 0s linear 0.22s;
 }
 
 .archive-boot {
@@ -590,6 +590,8 @@ body.clean-capture .confirm-modal {
   color: var(--ink);
 }
 
+#ui[data-world='archive'] .brand-lockup,
+#ui[data-world='economy'] .brand-lockup,
 #ui[data-world='kingdom'] .brand-lockup,
 #ui[data-world='land'] .brand-lockup {
   padding: 5px 10px 5px 12px;
@@ -611,6 +613,8 @@ body.clean-capture .confirm-modal {
   box-shadow: 0 12px 30px rgba(10, 7, 5, 0.38);
 }
 
+#ui[data-world='archive'] .archive-status,
+#ui[data-world='economy'] .archive-status,
 #ui[data-world='kingdom'] .archive-status,
 #ui[data-world='land'] .archive-status {
   padding: 8px 13px;
@@ -643,6 +647,12 @@ body.clean-capture .confirm-modal {
 
 #ui[data-world='land'] .evidence-progress-copy {
   color: #e6c999;
+}
+
+.evidence-progress-copy [dir='ltr'] {
+  display: inline-block;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .evidence-progress i {
@@ -1533,6 +1543,11 @@ body.clean-capture .confirm-modal {
   transform: translate(-50%, 0);
 }
 
+#ui:has(.notebook-drawer.is-open, .inspection-modal.is-open, .archive-map.is-expanded) .interaction-prompt {
+  opacity: 0 !important;
+  visibility: hidden;
+}
+
 .prompt-key,
 .control-key {
   display: grid;
@@ -2308,8 +2323,8 @@ body.clean-capture .confirm-modal {
   }
   .touch-stick {
     position: absolute;
-    left: 144px;
-    top: calc(100% - 160px);
+    left: 78px;
+    top: calc(100% - 156px);
     width: 112px;
     height: 112px;
     border: 1px solid rgba(231, 201, 157, 0.35);
@@ -2336,7 +2351,7 @@ body.clean-capture .confirm-modal {
   }
   .touch button {
     position: absolute;
-    bottom: 106px;
+    bottom: 98px;
     width: 70px;
     height: 70px;
     border: 1px solid rgba(231, 201, 157, 0.4);
@@ -2349,11 +2364,18 @@ body.clean-capture .confirm-modal {
     pointer-events: auto;
   }
   .touch button[data-touch='jump'] {
-    right: 112px;
+    right: 108px;
   }
+  .touch button[data-touch='interact'],
   .touch button[data-touch='dash'] {
-    right: 28px;
-    bottom: 174px;
+    right: 22px;
+    bottom: 164px;
+  }
+  .archive-status {
+    left: auto;
+    right: 14px;
+    bottom: calc(250px + var(--safe-b));
+    max-width: 175px;
   }
 }
 

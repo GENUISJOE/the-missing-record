@@ -56,7 +56,7 @@ import type { PlayableWorld, WorldCollisionContext, WorldEvidenceRecord, WorldHu
 
 export const ECONOMY_BOUNDS = { minX: -36, maxX: 36, minZ: -34, maxZ: 31 } as const
 export const ECONOMY_CAMERA_BOUNDS = { minX: -39, maxX: 39, minZ: -37, maxZ: 34, minY: -2.5, maxY: 18 } as const
-export const ECONOMY_SPAWN = { x: 0, y: 0, z: 14, yaw: Math.PI } as const
+export const ECONOMY_SPAWN = { x: 0, y: 0, z: 8.0, yaw: Math.PI } as const
 export const ECONOMY_STEWARD_POS = { x: -18.5, y: 0.045, z: -15.4 } as const
 export const ECONOMY_SCRIBE_POS = { x: 13.2, y: 0, z: 5.95 } as const
 export const ECONOMY_SCRIBE_PAVILION_POS = { x: 14.5, y: 0, z: 8.05 } as const
@@ -3396,9 +3396,9 @@ export class EconomyWorld implements PlayableWorld {
       const door = new THREE.Group()
       door.name = `economy-return-${side}-door`
       door.position.set(isLeft ? -3.05 : 3.05, 0, -0.58)
-      const centerX = isLeft ? 1.5 : -1.5
+      const centerX = isLeft ? 1.525 : -1.525
       door.add(
-        this.box(3.0, 5.4, 0.24, centerX, 2.7, 0, mats.woodDark),
+        this.box(3.05, 5.4, 0.24, centerX, 2.7, 0, mats.woodDark),
         this.box(1.92, 3.86, 0.055, centerX, 2.7, 0.15, mats.chamberStone),
         this.box(2.16, 0.08, 0.06, centerX, 4.68, 0.19, mats.gold),
         this.box(2.16, 0.08, 0.06, centerX, 0.72, 0.19, mats.gold),
