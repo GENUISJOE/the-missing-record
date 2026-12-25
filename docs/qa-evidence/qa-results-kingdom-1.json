@@ -24,7 +24,7 @@
       "status": "PASS",
       "detail": "activeWorld=kingdom",
       "shot": null,
-      "at": "+73.6s"
+      "at": "+59.9s"
     },
     {
       "stage": "kingdom",
@@ -32,7 +32,7 @@
       "status": "PASS",
       "detail": "{\"missions\":[\"pharaoh-governor\"],\"unfinished\":true,\"palette\":true}",
       "shot": null,
-      "at": "+167.3s"
+      "at": "+137.9s"
     },
     {
       "stage": "kingdom",
@@ -40,7 +40,7 @@
       "status": "FAIL",
       "detail": "{\"missions\":[\"pharaoh-governor\"],\"bins\":0}",
       "shot": null,
-      "at": "+202.6s"
+      "at": "+195.2s"
     }
   ]
 }

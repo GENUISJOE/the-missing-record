@@ -4,8 +4,8 @@
   "viewport": "800x500",
   "baseUrl": "http://127.0.0.1:4195",
   "counts": {
-    "PASS": 3,
-    "FAIL": 1,
+    "PASS": 4,
+    "FAIL": 0,
     "NOT TESTED": 0
   },
   "diagnostics": {
@@ -24,15 +24,15 @@
       "status": "PASS",
       "detail": "activeWorld=economy",
       "shot": null,
-      "at": "+31.0s"
+      "at": "+36.2s"
     },
     {
       "stage": "economy",
       "name": "Donkey mounted: KeyW moves north toward market (-Z)",
-      "status": "FAIL",
-      "detail": "zBefore=1.01, zAfterW=4.43, deltaZ=3.43",
+      "status": "PASS",
+      "detail": "zBefore=1.01, zAfterW=-2.54, deltaZ=-3.55",
       "shot": null,
-      "at": "+62.8s"
+      "at": "+57.3s"
     },
     {
       "stage": "economy",
@@ -40,15 +40,15 @@
       "status": "PASS",
       "detail": "{\"act\":true,\"progress\":7,\"objective\":\"قِس الحبوب وبادل السمك في السوق\",\"pos\":[5.6,-11.2]}",
       "shot": null,
-      "at": "+70.8s"
+      "at": "+66.4s"
     },
     {
       "stage": "economy",
       "name": "Market: weigh grain, exchange fish & record trade",
       "status": "PASS",
-      "detail": "{\"act\":true,\"progress\":8,\"objective\":\"استمع إلى شرح المشرف عند خريطة الزراعة\",\"pos\":[3,-11.2]}",
+      "detail": "{\"act\":true,\"progress\":8,\"objective\":\"استمع إلى شرح المشرف عند خريطة الزراعة\",\"pos\":[3.6,-11.2]}",
       "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_11_market.png",
-      "at": "+79.4s"
+      "at": "+75.9s"
     }
   ]
 }

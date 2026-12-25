@@ -4,7 +4,7 @@
   "viewport": "800x500",
   "baseUrl": "http://127.0.0.1:4195",
   "counts": {
-    "PASS": 7,
+    "PASS": 8,
     "FAIL": 0,
     "NOT TESTED": 0
   },
@@ -24,39 +24,47 @@
       "status": "PASS",
       "detail": "activeWorld=economy",
       "shot": null,
-      "at": "+69.1s"
+      "at": "+34.4s"
+    },
+    {
+      "stage": "economy",
+      "name": "Collect clue: economy-clay-tablet",
+      "status": "PASS",
+      "detail": "{\"collected\":[\"economy-missing-register\",\"economy-clay-tablet\"],\"pos\":[8.7,-0.35,4.98]}",
+      "shot": null,
+      "at": "+58.8s"
     },
     {
       "stage": "economy",
       "name": "Collect clue: economy-broken-seal",
       "status": "PASS",
-      "detail": "{\"collected\":[\"economy-clay-tablet\",\"economy-missing-register\",\"economy-broken-seal\"],\"pos\":[11,-2.5]}",
+      "detail": "{\"collected\":[\"economy-missing-register\",\"economy-clay-tablet\",\"economy-broken-seal\"],\"pos\":[10.7,-4.6]}",
       "shot": null,
-      "at": "+100.0s"
+      "at": "+75.9s"
     },
     {
       "stage": "economy",
       "name": "Collect clue: economy-market-discrepancy",
       "status": "PASS",
-      "detail": "{\"collected\":[\"economy-clay-tablet\",\"economy-missing-register\",\"economy-broken-seal\",\"economy-market-discrepancy\"],\"pos\":[4.1,-12]}",
+      "detail": "{\"collected\":[\"economy-missing-register\",\"economy-clay-tablet\",\"economy-broken-seal\",\"economy-market-discrepancy\"],\"pos\":[3.2,-12.3]}",
       "shot": null,
-      "at": "+124.3s"
+      "at": "+101.8s"
     },
     {
       "stage": "economy",
       "name": "Collect clue: economy-canal-symbol",
       "status": "PASS",
-      "detail": "{\"collected\":[\"economy-clay-tablet\",\"economy-missing-register\",\"economy-broken-seal\",\"economy-market-discrepancy\",\"economy-canal-symbol\"],\"pos\":[-19.2,6.1]}",
+      "detail": "{\"collected\":[\"economy-missing-register\",\"economy-clay-tablet\",\"economy-broken-seal\",\"economy-market-discrepancy\",\"economy-canal-symbol\"],\"pos\":[-19.5,6.9]}",
       "shot": null,
-      "at": "+137.5s"
+      "at": "+118.5s"
     },
     {
       "stage": "economy",
       "name": "ECONOMY all 12 activities + 5 clues unlock return gate",
       "status": "PASS",
-      "detail": "{\"progress\":12,\"collected\":[\"economy-clay-tablet\",\"economy-missing-register\",\"economy-broken-seal\",\"economy-market-discrepancy\",\"economy-canal-symbol\"],\"objective\":\"اكتمل سجل الزراعة. عد إلى الأرشيف لتسجيل القرينة النهائية.\"}",
+      "detail": "{\"progress\":12,\"collected\":[\"economy-missing-register\",\"economy-clay-tablet\",\"economy-broken-seal\",\"economy-market-discrepancy\",\"economy-canal-symbol\"],\"objective\":\"اكتمل سجل الزراعة. عد إلى الأرشيف لتسجيل القرينة النهائية.\"}",
       "shot": null,
-      "at": "+137.5s"
+      "at": "+118.9s"
     },
     {
       "stage": "economy",
@@ -64,7 +72,7 @@
       "status": "PASS",
       "detail": "world=archive",
       "shot": null,
-      "at": "+165.6s"
+      "at": "+125.4s"
     },
     {
       "stage": "archive",
@@ -72,7 +80,7 @@
       "status": "PASS",
       "detail": "{\"deposited\":[\"economy-missing-register\"],\"economyOpen\":true,\"kingdomOpen\":true,\"landOpen\":false}",
       "shot": "/app/applet/docs/qa-evidence/screenshots/qa_deposit_economy-missing-register.png",
-      "at": "+190.9s"
+      "at": "+142.5s"
     }
   ]
 }

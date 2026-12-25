@@ -1,0 +1,65 @@
+{
+  "stage": "intro-layout-verify",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "status": "PASS",
+  "measurements": {
+    "vw": 800,
+    "vh": 500,
+    "card": {
+      "top": 24,
+      "bottom": 476,
+      "left": 207,
+      "right": 728,
+      "height": 453
+    },
+    "h2": {
+      "top": 75,
+      "bottom": 231,
+      "left": 207,
+      "right": 706,
+      "height": 156
+    },
+    "lead": {
+      "top": 237,
+      "bottom": 300,
+      "left": 281,
+      "right": 633,
+      "height": 63
+    },
+    "enterButton": {
+      "top": 320,
+      "bottom": 384,
+      "left": 480,
+      "right": 706,
+      "height": 64
+    },
+    "enterButtonDisabled": false,
+    "galleryStatus": {
+      "top": 394,
+      "bottom": 431,
+      "left": 356,
+      "right": 706,
+      "height": 37,
+      "text": "اكتمل الفحص، لكن تعذّر تحميل 2 من النماذج. يمكنك الدخول ومتابعة اللعب."
+    },
+    "controls": {
+      "top": 441,
+      "bottom": 458,
+      "left": 207,
+      "right": 706,
+      "height": 17
+    },
+    "controlsClipped": false,
+    "cardClipped": false
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  }
+}

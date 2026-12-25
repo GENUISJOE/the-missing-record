@@ -24,23 +24,23 @@
       "status": "PASS",
       "detail": "activeWorld=economy",
       "shot": null,
-      "at": "+30.5s"
+      "at": "+35.7s"
     },
     {
       "stage": "economy",
       "name": "Hidden chamber & collect missing register",
       "status": "PASS",
-      "detail": "{\"act\":true,\"progress\":11,\"objective\":\"سلّم سجل الزراعة إلى الكاتب ليؤكده\",\"pos\":[8.5,7.5]}",
+      "detail": "{\"act\":true,\"progress\":11,\"objective\":\"سلّم سجل الزراعة إلى الكاتب ليؤكده\",\"pos\":[8.4,8]}",
       "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_14_chamber.png",
-      "at": "+121.5s"
+      "at": "+77.0s"
     },
     {
       "stage": "economy",
       "name": "Scribe confirms missing register",
       "status": "PASS",
-      "detail": "{\"act\":true,\"progress\":12,\"objective\":\"اجمع القرائن المتبقية في العالم لفتح بوابة العودة.\",\"pos\":[14,4.9]}",
+      "detail": "{\"act\":true,\"progress\":12,\"objective\":\"اجمع القرائن المتبقية في العالم لفتح بوابة العودة.\",\"pos\":[14,5]}",
       "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_15_complete.png",
-      "at": "+145.2s"
+      "at": "+102.5s"
     }
   ]
 }

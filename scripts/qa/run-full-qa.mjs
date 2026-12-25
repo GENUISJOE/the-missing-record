@@ -445,8 +445,9 @@ async function runEconomyStage(page, ctx, part = 'all') {
     await checkEconAct(page, 'scribe-briefing', 'Scribe briefing & mission accept', (p) => p.activities.includes('scribe-briefing'))
 
     // 2. Irrigation: sluice (-18, 6) then breach (-12, 2)
-    await walkWithKeyboard(page, readEconPose, 0, 8.0, { stopDist: 2.5, maxSteps: 55, label: 'econ:cross-center' })
-    await walkWithKeyboard(page, readEconPose, -18, 6.2, { stopDist: 2.4, maxSteps: 75, label: 'econ:sluice' })
+    await walkWithKeyboard(page, readEconPose, 0, 8.0, { stopDist: 2.2, maxSteps: 55, label: 'econ:cross-center' })
+    await walkWithKeyboard(page, readEconPose, -18, 8.0, { stopDist: 1.8, maxSteps: 75, framesPerStep: 8, label: 'econ:sluice-w' })
+    await walkWithKeyboard(page, readEconPose, -18, 7.2, { stopDist: 1.4, maxSteps: 30, framesPerStep: 4, label: 'econ:sluice' })
     await holdKey(page, 'KeyE', 2)
     await waitFrames(page, 2)
     const afterSluice = await page.evaluate(readEconPose)
@@ -475,11 +476,12 @@ async function runEconomyStage(page, ctx, part = 'all') {
     }
     await checkEconAct(page, 'harvest', 'Harvest: reap 3 crop sections', (p) => p.state.harvestedSections.length === 3 && p.state.produce >= 3 && p.activities.includes('harvest'), 'qa_econ_06_harvest.png')
 
-    // 5. Fishing at (19, 10): cross x=0 bridge south at z=2 -> east to (18.2, 10)
+    // 5. Fishing at (19, 10): cross x=0 bridge south at z=2 -> corridor west of Scribe pavilion (x=12.6, z=9.8) -> east to (18.2, 9.8)
     await walkWithKeyboard(page, readEconPose, 0, -2.5, { stopDist: 2.2, maxSteps: 55, label: 'econ:bridge-fish-north' })
-    await walkWithKeyboard(page, readEconPose, 0, 5.5, { stopDist: 2.2, maxSteps: 45, label: 'econ:bridge-fish-south' })
-    await walkWithKeyboard(page, readEconPose, 12, 8.0, { stopDist: 2.4, maxSteps: 55, label: 'econ:to-pier' })
-    await walkWithKeyboard(page, readEconPose, 18.2, 10.0, { stopDist: 2.5, maxSteps: 50, label: 'econ:fishing' })
+    await walkWithKeyboard(page, readEconPose, 0, 4.0, { stopDist: 1.8, maxSteps: 45, label: 'econ:bridge-fish-south' })
+    await walkWithKeyboard(page, readEconPose, 12.6, 4.0, { stopDist: 0.9, maxSteps: 55, label: 'econ:pavilion-nw' })
+    await walkWithKeyboard(page, readEconPose, 12.6, 9.8, { stopDist: 0.9, maxSteps: 45, label: 'econ:pavilion-sw' })
+    await walkWithKeyboard(page, readEconPose, 18.2, 9.8, { stopDist: 1.8, maxSteps: 45, label: 'econ:fishing' })
     await holdKey(page, 'KeyE', 2)
     await waitFrames(page, 2)
     await holdKey(page, 'KeyE', 2)
@@ -494,13 +496,13 @@ async function runEconomyStage(page, ctx, part = 'all') {
     if (!startEcon2.activities.includes('fishing')) {
       if (startEcon2.z < 1.5) {
         await walkWithKeyboard(page, readEconPose, 0, -2.5, { stopDist: 2.0, maxSteps: 55, label: 'econ:bridge-pier-n' })
-        await walkWithKeyboard(page, readEconPose, 0, 3.8, { stopDist: 2.0, maxSteps: 45, label: 'econ:bridge-pier-s' })
-      } else {
-        await walkWithKeyboard(page, readEconPose, 2.0, 3.8, { stopDist: 2.0, maxSteps: 55, label: 'econ:pier-corridor-w' })
+        await walkWithKeyboard(page, readEconPose, 0, 4.0, { stopDist: 1.6, maxSteps: 45, label: 'econ:bridge-pier-s' })
+      } else if (startEcon2.x < 11.8 || startEcon2.x > 13.4) {
+        await walkWithKeyboard(page, readEconPose, 12.6, 4.0, { stopDist: 1.2, maxSteps: 55, label: 'econ:pavilion-nw' })
       }
-      await walkWithKeyboard(page, readEconPose, 15.0, 3.8, { stopDist: 2.0, maxSteps: 60, label: 'econ:pier-corridor-e' })
-      await walkWithKeyboard(page, readEconPose, 15.0, 10.0, { stopDist: 1.8, maxSteps: 45, label: 'econ:fishing-west' })
-      await walkWithKeyboard(page, readEconPose, 18.2, 10.0, { stopDist: 2.4, maxSteps: 35, label: 'econ:fishing' })
+      await walkWithKeyboard(page, readEconPose, 12.6, 4.0, { stopDist: 0.9, maxSteps: 45, label: 'econ:pavilion-w' })
+      await walkWithKeyboard(page, readEconPose, 12.6, 9.8, { stopDist: 0.9, maxSteps: 45, label: 'econ:pavilion-sw' })
+      await walkWithKeyboard(page, readEconPose, 18.2, 9.8, { stopDist: 1.8, maxSteps: 45, label: 'econ:fishing' })
       await holdKey(page, 'KeyE', 2)
       await waitFrames(page, 2)
       await holdKey(page, 'KeyE', 2)
@@ -508,10 +510,10 @@ async function runEconomyStage(page, ctx, part = 'all') {
       await checkEconAct(page, 'fishing', 'Fishing: cast & haul net', (p) => p.state.fishCaught > 0 && p.activities.includes('fishing'), 'qa_econ_07_fishing.png')
     }
 
-    // 6. Boat transport: load at (19, 14.5), mount, steer manually to dock, dismount, unload at (14.8, -10.2)
-    await walkWithKeyboard(page, readEconPose, 15.0, 10.0, { stopDist: 1.8, maxSteps: 35, label: 'econ:boat-west-n' })
-    await walkWithKeyboard(page, readEconPose, 15.0, 14.5, { stopDist: 1.8, maxSteps: 35, label: 'econ:boat-west-s' })
-    await walkWithKeyboard(page, readEconPose, 18.2, 14.5, { stopDist: 2.2, maxSteps: 35, label: 'econ:boat-load' })
+    // 6. Boat transport: pass between canal end (x=18.4) and fishing post (x=19.57) via (19.0, 9.8) -> (19.0, 12.6) -> (18.4, 14.5)
+    await walkWithKeyboard(page, readEconPose, 19.0, 9.8, { stopDist: 0.55, maxSteps: 35, framesPerStep: 4, label: 'econ:boat-east-n' })
+    await walkWithKeyboard(page, readEconPose, 19.0, 12.6, { stopDist: 0.7, maxSteps: 35, framesPerStep: 4, label: 'econ:boat-gap-s' })
+    await walkWithKeyboard(page, readEconPose, 18.4, 14.5, { stopDist: 1.5, maxSteps: 40, framesPerStep: 4, label: 'econ:boat-load' })
     await holdKey(page, 'KeyE', 2) // load cargo
     await waitFrames(page, 2)
     await holdKey(page, 'KeyE', 2) // mount boat
@@ -622,10 +624,16 @@ async function runEconomyStage(page, ctx, part = 'all') {
       }
     }
 
-    // 11. Hidden chamber via x=0 bridges
-    await walkWithKeyboard(page, readEconPose, -10.0, -11.5, { stopDist: 2.6, maxSteps: 45, label: 'econ:chamber-route-w' })
-    await walkWithKeyboard(page, readEconPose, 0, -10.5, { stopDist: 2.4, maxSteps: 45, label: 'econ:chamber-route-n' })
-    await walkWithKeyboard(page, readEconPose, 0, 4.5, { stopDist: 2.2, maxSteps: 60, label: 'econ:chamber-route-s' })
+    // 11. Hidden chamber via x=0 bridges (skip detour if already south of canal at spawn z=8.0)
+    const chStart = await page.evaluate(readEconPose)
+    if (chStart.z < 2.0) {
+      await walkWithKeyboard(page, readEconPose, -10.0, -11.5, { stopDist: 2.6, maxSteps: 45, label: 'econ:chamber-route-w' })
+      await walkWithKeyboard(page, readEconPose, 0, -10.5, { stopDist: 2.4, maxSteps: 45, label: 'econ:chamber-route-n' })
+      await walkWithKeyboard(page, readEconPose, 0, 4.5, { stopDist: 2.2, maxSteps: 60, label: 'econ:chamber-route-s' })
+    } else {
+      await walkWithKeyboard(page, readEconPose, 0, 3.6, { stopDist: 1.0, maxSteps: 30, label: 'econ:chamber-spawn-n' })
+      await walkWithKeyboard(page, readEconPose, 8.0, 3.6, { stopDist: 0.7, maxSteps: 35, label: 'econ:chamber-corridor-e' })
+    }
     await walkWithKeyboard(page, readEconPose, 8.0, 4.1, { stopDist: 0.7, maxSteps: 45, label: 'econ:chamber-switch' })
     for (let i = 0; i < 3; i += 1) {
       await holdKey(page, 'KeyE', 2)
@@ -683,8 +691,16 @@ async function runEconomyStage(page, ctx, part = 'all') {
         await walkWithKeyboard(page, readEconPose, 0, -2.5, { stopDist: 2.0, maxSteps: 45, label: 'econ:clue-tablet-bn' })
         await walkWithKeyboard(page, readEconPose, 0, 4.0, { stopDist: 2.0, maxSteps: 45, label: 'econ:clue-tablet-bs' })
       }
-      await collectClueAt('economy-clay-tablet', [[8.0, 4.6, 0.5], [8.0, 8.2, 1.3]], 'clay-tablet')
-      await walkWithKeyboard(page, readEconPose, 8.0, 4.8, { stopDist: 0.6, maxSteps: 35, allowUnstuck: false, label: 'econ:clue-tablet-up' })
+      await walkWithKeyboard(page, readEconPose, 8.0, 3.6, { stopDist: 0.5, maxSteps: 40, label: 'econ:clue-tablet-align' })
+      await walkWithKeyboard(page, readEconPose, 8.0, 5.05, { stopDist: 0.25, maxSteps: 30, sprint: false, framesPerStep: 2, allowUnstuck: false, label: 'econ:clay-tablet' })
+      for (let i = 0; i < 3; i += 1) {
+        await holdKey(page, 'KeyE', 2)
+        await waitFrames(page, 2)
+        await closeAnyModal(page)
+        if ((await page.evaluate(readEconPose)).collected.includes('economy-clay-tablet')) break
+      }
+      const afterTablet = await page.evaluate(readEconPose)
+      record('economy', 'Collect clue: economy-clay-tablet', afterTablet.collected.includes('economy-clay-tablet') ? 'PASS' : 'FAIL', JSON.stringify({ collected: afterTablet.collected, pos: [Number(afterTablet.x.toFixed(2)), Number(afterTablet.y.toFixed(2)), Number(afterTablet.z.toFixed(2))] }))
       await walkWithKeyboard(page, readEconPose, 8.0, 3.6, { stopDist: 1.0, maxSteps: 25, label: 'econ:clue-tablet-exit' })
     }
 
@@ -944,16 +960,28 @@ async function runLandStage(page, ctx, part = 'all') {
       const jOpen = await page.evaluate(() => Boolean(document.querySelector('.inspection-modal.is-judgment.is-open, .inspection-modal.is-open [data-judgment-option]')))
       await captureShot(page, 'qa_land_02_judgment_hall.png')
       if (jOpen) {
-        // Test wrong answer + retry first
-        await answerJudgmentSequence(['wealth-test', 'innocence', 'maat-balance', 'thoth-osiris-pass'])
+        // Test wrong answers (2/4 -> outcome='failed') + retry reset flow per JUDGMENT_REQUIRED_CORRECT = 3
+        await answerJudgmentSequence(['wealth-test', 'deny-blame', 'maat-balance', 'thoth-osiris-pass'])
+        const failedVerdict = await page.evaluate(() => ({
+          hasRetry: Boolean(document.querySelector('[data-judgment-retry]')),
+          headline: document.querySelector('.judgment-stage-title')?.textContent?.trim() || '',
+          feedback: document.querySelector('.judgment-feedback')?.textContent?.trim() || '',
+        }))
+        await captureShot(page, 'qa_land_02b_judgment_failed.png')
         const retryBtn = page.locator('[data-judgment-retry]').first()
         if (await retryBtn.count() && await retryBtn.isVisible()) {
           await retryBtn.click()
           await waitFrames(page, 2)
-          record('land', 'Judgment Hall wrong answer + retry flow', 'PASS', 'Retry button appeared and reset judgment.')
+          const resetCheck = await page.evaluate(() => ({
+            answersCount: Object.keys(window.__game.worlds.land.getJudgmentAnswers?.() || {}).length,
+            stageTitle: document.querySelector('.judgment-stage-title')?.textContent?.trim() || '',
+            judgmentPassed: Boolean(window.__game.worlds.land.judgmentPassed),
+          }))
+          await captureShot(page, 'qa_land_02c_judgment_reset.png')
+          record('land', 'Judgment Hall wrong answer (2/4) + retry reset flow', resetCheck.answersCount === 0 && !resetCheck.judgmentPassed ? 'PASS' : 'FAIL', JSON.stringify({ failedVerdict, resetCheck }))
           await answerJudgmentSequence(['moral-accountability', 'innocence', 'maat-balance', 'thoth-osiris-pass'])
         } else {
-          record('land', 'Judgment Hall wrong answer + retry flow', 'FAIL', 'Retry button did not appear after wrong answer.')
+          record('land', 'Judgment Hall wrong answer (2/4) + retry reset flow', 'FAIL', JSON.stringify({ failedVerdict }))
         }
         // Click final pass button if still open
         const finishBtn = page.locator('.judgment-next-btn').first()

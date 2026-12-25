@@ -283,24 +283,27 @@ button {
 }
 
 @media (max-height: 560px) {
-  .intro-panel {
+  .intro-card {
     padding: 18px 28px;
   }
-  .intro-title {
+  .intro-card h2 {
     font-size: clamp(28px, 6vw, 44px);
     margin: 8px 0 6px;
   }
-  .intro-lead {
-    margin: 0 auto 12px;
+  .intro-card > p {
+    margin: 0 auto 10px;
     font-size: 14px;
     line-height: 1.5;
   }
-  .intro-button {
-    margin-top: 12px;
+  .enter-button {
+    margin-top: 10px;
     padding: 12px 24px;
   }
+  .gallery-load-status {
+    margin-top: 8px;
+  }
   .intro-controls {
-    margin-top: 12px;
+    margin-top: 10px;
     line-height: 1.45;
   }
 }
