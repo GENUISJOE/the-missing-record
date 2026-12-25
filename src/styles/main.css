@@ -282,6 +282,29 @@ button {
   line-height: 1.8;
 }
 
+@media (max-height: 560px) {
+  .intro-panel {
+    padding: 18px 28px;
+  }
+  .intro-title {
+    font-size: clamp(28px, 6vw, 44px);
+    margin: 8px 0 6px;
+  }
+  .intro-lead {
+    margin: 0 auto 12px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .intro-button {
+    margin-top: 12px;
+    padding: 12px 24px;
+  }
+  .intro-controls {
+    margin-top: 12px;
+    line-height: 1.45;
+  }
+}
+
 .archive-shell {
   position: absolute;
   inset: 0;

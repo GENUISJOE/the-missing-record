@@ -1099,6 +1099,9 @@ export class ArchiveUi {
     this.settingsPanel.setAttribute('aria-hidden', String(!this.settingsOpen))
     this.settingsButton.classList.toggle('is-active', this.settingsOpen)
     this.settingsButton.setAttribute('aria-expanded', String(this.settingsOpen))
+    if (!this.settingsOpen && this.settingsControl.contains(document.activeElement)) {
+      ;(document.activeElement as HTMLElement | null)?.blur?.()
+    }
     return this.settingsOpen
   }
 
@@ -1110,6 +1113,9 @@ export class ArchiveUi {
     this.settingsPanel.setAttribute('aria-hidden', 'true')
     this.settingsButton.classList.remove('is-active')
     this.settingsButton.setAttribute('aria-expanded', 'false')
+    if (this.settingsControl.contains(document.activeElement)) {
+      ;(document.activeElement as HTMLElement | null)?.blur?.()
+    }
   }
 
   toggleNotebook(): boolean {

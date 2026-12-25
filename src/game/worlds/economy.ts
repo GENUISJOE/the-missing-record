@@ -1809,11 +1809,18 @@ export class EconomyWorld implements PlayableWorld {
       return
     }
     const speed = this.input.held('sprint') ? 5.2 : 2.8
-    this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + move.x * speed * dt, -28, 17.8)
-    this.donkeys.position.z = THREE.MathUtils.clamp(this.donkeys.position.z + move.y * speed * dt, -27, 20)
+    const yaw = this.controller.playerYaw
+    const fwdX = Math.sin(yaw)
+    const fwdZ = Math.cos(yaw)
+    const rightX = -Math.cos(yaw)
+    const rightZ = Math.sin(yaw)
+    const dirX = fwdX * move.y + rightX * move.x
+    const dirZ = fwdZ * move.y + rightZ * move.x
+    this.donkeys.position.x = THREE.MathUtils.clamp(this.donkeys.position.x + dirX * speed * dt, -28, 17.8)
+    this.donkeys.position.z = THREE.MathUtils.clamp(this.donkeys.position.z + dirZ * speed * dt, -27, 20)
     resolveCircleBoxCollisions(this.donkeys.position, 0.92, this.colliders, ECONOMY_BOUNDS, 0)
-    // Donkey nose points locally along -Z, so align -Z with (move.x, move.y)
-    const targetHeading = Math.atan2(-move.x, -move.y)
+    // Donkey nose points locally along -Z, so align -Z with (dirX, dirZ)
+    const targetHeading = Math.atan2(-dirX, -dirZ)
     const delta = Math.atan2(Math.sin(targetHeading - this.donkeys.rotation.y), Math.cos(targetHeading - this.donkeys.rotation.y))
     const step = delta * (1 - Math.exp(-8.5 * dt))
     this.donkeys.rotation.y += step
@@ -2826,9 +2833,10 @@ export class EconomyWorld implements PlayableWorld {
     }
     this.add(livestock)
 
-    // Hitching post & watering trough beside the caravan start (east of x = 4 so x = 4 lane is unobstructed)
+    // Hitching post & watering trough south of the east-west corridor so opening the chamber never softlocks the player
     const hitch = new THREE.Group()
-    hitch.position.set(6.0, 0, 4.2)
+    hitch.position.set(5.45, 0, 4.75)
+    hitch.rotation.y = Math.PI / 2
     hitch.add(
       this.cyl(0.07, 0.08, 1.2, 6, 0, 0.6, -0.9, mats.woodDark),
       this.cyl(0.07, 0.08, 1.2, 6, 0, 0.6, 0.9, mats.woodDark),
@@ -2836,7 +2844,7 @@ export class EconomyWorld implements PlayableWorld {
       this.box(0.7, 0.36, 1.2, 0.45, 0.18, 0, mats.limestone),
     )
     this.add(hitch)
-    this.collider(6.2, 4.2, 0.65, 1.02)
+    this.collider(5.45, 4.75, 0.95, 0.35)
 
     // Donkey caravan at (4, 0, 4) walking north along x = 4 to market quay (4, 0, -12)
     this.donkeys = new THREE.Group()

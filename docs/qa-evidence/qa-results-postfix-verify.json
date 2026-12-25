@@ -1,0 +1,39 @@
+{
+  "stage": "postfix-verify",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 1,
+    "FAIL": 2,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "archive",
+      "name": "Intro screen fits cleanly in 800x500 viewport without clipping",
+      "status": "FAIL",
+      "detail": "null"
+    },
+    {
+      "stage": "archive",
+      "name": "Settings open+close releases focus so KeyW moves player immediately",
+      "status": "PASS",
+      "detail": "{\"focusAfterClose\":\"BODY\",\"zBefore\":11.2,\"zAfterW\":5.6,\"deltaZ\":-5.6}"
+    },
+    {
+      "stage": "archive",
+      "name": "Collecting 3 Archive evidence items unlocks Economy gate",
+      "status": "FAIL",
+      "detail": "{\"collected\":[],\"economyOpen\":false}"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "http://127.0.0.1:4195",
+      "localStorage": [
+        {
+          "name": "missing-record.economy.progress.v1",
+          "value": "{\"collected\":[],\"activities\":[\"scribe-briefing\",\"irrigation\",\"sowing\",\"harvest\",\"fishing\",\"boat-transport\"],\"state\":{\"irrigationGatesOpen\":true,\"irrigationCanalRepaired\":true,\"fishingStarted\":false,\"boatCargoLoaded\":false,\"boatDocked\":true,\"boatArrived\":true,\"boatUnloaded\":true,\"donkeyCargoLoaded\":false,\"caravanArrived\":false,\"donkeyUnloaded\":false,\"grainWeighed\":false,\"fishExchanged\":false,\"tradeCompleted\":false,\"stateAdminInspected\":false,\"stateMapExamined\":false,\"oldRecordViewed\":false,\"stateRecordViewed\":false,\"discrepancyIdentified\":false,\"mechanismActivated\":false,\"chamberOpen\":false,\"chamberEntered\":false,\"missingRecordCollected\":false,\"scribeConfirmed\":false,\"produce\":2,\"fishCaught\":0,\"boatCargoProduce\":0,\"boatCargoFish\":0,\"donkeyCargoProduce\":0,\"marketGrain\":1,\"marketFish\":3,\"boatJourneyProgress\":0.9731802342934023,\"caravanJourneyProgress\":0,\"boatSpeed\":0,\"boatHeading\":-1.3201142633412453,\"boatPosX\":19.32969545006987,\"boatPosZ\":-10.868406491619092,\"plantedPlots\":[\"furrow-west\",\"furrow-centre\",\"furrow-east\"],\"harvestedSections\":[\"crop-west\",\"crop-centre\",\"crop-east\"]},\"playerPose\":{\"x\":14.8,\"y\":0,\"z\":-10.2,\"yaw\":1.5707963267948966}}"
+        },
+        {
+          "name": "missing-record.archive-hub.progress.v1",
+          "value": "{\"collected\":[\"record-fragment\",\"stone-palette-fragment\",\"missing-cartouche\"],\"landUnlocked\":false,\"savedAt\":\"2026-12-24T12:16:54.143Z\"}"
+        }
+      ]
+    }
+  ]
+}

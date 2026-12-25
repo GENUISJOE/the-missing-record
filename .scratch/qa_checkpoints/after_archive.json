@@ -1,0 +1,14 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "http://127.0.0.1:4195",
+      "localStorage": [
+        {
+          "name": "missing-record.archive-hub.progress.v1",
+          "value": "{\"collected\":[\"record-fragment\",\"stone-palette-fragment\",\"missing-cartouche\"],\"landUnlocked\":false,\"savedAt\":\"2026-12-24T12:16:54.143Z\"}"
+        }
+      ]
+    }
+  ]
+}

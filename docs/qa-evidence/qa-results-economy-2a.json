@@ -1,0 +1,62 @@
+{
+  "stage": "economy-2a",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_econ_p1.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 5,
+    "FAIL": 0,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "economy",
+      "name": "Enter ECONOMY via open Archive gate",
+      "status": "PASS",
+      "detail": "activeWorld=economy",
+      "shot": null,
+      "at": "+33.3s"
+    },
+    {
+      "stage": "economy",
+      "name": "Fishing: cast & haul net",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":5,\"objective\":\"حمّل البضائع وأبحر يدويًا عبر قناة السوق حتى ترسو أمام الرصيف\",\"pos\":[18.1,9.2]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_07_fishing.png",
+      "at": "+68.2s"
+    },
+    {
+      "stage": "economy",
+      "name": "Boat: load cargo & mount",
+      "status": "PASS",
+      "detail": "{\"mounted\":true,\"x\":22.8,\"z\":14.5,\"heading\":3.141592653589793,\"speed\":0,\"boatDocked\":false,\"boatArrived\":false}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_08_boat_mounted.png",
+      "at": "+141.0s"
+    },
+    {
+      "stage": "economy",
+      "name": "Boat: manual WASD navigation & docking",
+      "status": "PASS",
+      "detail": "{\"mounted\":true,\"x\":19.08020076858087,\"z\":-10.804792800146224,\"heading\":-1.3258844178903795,\"speed\":-0.23833333333333334,\"boatDocked\":true,\"boatArrived\":true}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_09_boat_docked.png",
+      "at": "+162.2s"
+    },
+    {
+      "stage": "economy",
+      "name": "Boat: unload cargo at Market Canal pier",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":6,\"objective\":\"حمّل الحمير وانضم إلى القافلة\",\"pos\":[14.8,-10.2]}",
+      "shot": null,
+      "at": "+163.8s"
+    }
+  ]
+}

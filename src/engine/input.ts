@@ -78,22 +78,9 @@ export class Input {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
     })
     on(window, 'keyup', e => this.keys.delete(e.code))
-    const clearActiveInput = () => {
-      this.keys.clear()
-      this.touchMove.x = 0
-      this.touchMove.y = 0
-      this.touchButtons.clear()
-      this.move.x = 0
-      this.move.y = 0
-      this.look.x = 0
-      this.look.y = 0
-      this.held_.clear()
-      this.pressed_.clear()
-      this.padNeedsNeutralRelease = true
-    }
-    on(window, 'blur', clearActiveInput)
+    on(window, 'blur', () => this.clear(true))
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') clearActiveInput()
+      if (document.visibilityState === 'hidden') this.clear(true)
     }
     if (typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange)
@@ -234,6 +221,20 @@ export class Input {
 
   endFrame(): void {
     this.pressed_.clear()
+  }
+
+  clear(resetPad = false): void {
+    this.keys.clear()
+    this.touchMove.x = 0
+    this.touchMove.y = 0
+    this.touchButtons.clear()
+    this.move.x = 0
+    this.move.y = 0
+    this.look.x = 0
+    this.look.y = 0
+    this.held_.clear()
+    this.pressed_.clear()
+    if (resetPad) this.padNeedsNeutralRelease = true
   }
 
   dispose(): void {

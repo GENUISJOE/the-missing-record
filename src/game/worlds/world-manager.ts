@@ -410,6 +410,7 @@ export class WorldManager {
   private async enterLand(): Promise<void> {
     this.transitioning = true
     this.input.unlockPointer()
+    this.input.clear?.()
     this.setInputLocked(true)
     try {
       this.archive.openLandGateway()
@@ -492,6 +493,7 @@ export class WorldManager {
       this.emitTransition('error', 'archive')
       console.error('Unable to initialize THE LAND; restored Archive Hall.', error)
     } finally {
+      this.input.clear?.()
       this.setInputLocked(false)
       this.transitioning = false
     }
@@ -500,6 +502,7 @@ export class WorldManager {
   private async enterEconomy(): Promise<void> {
     this.transitioning = true
     this.input.unlockPointer()
+    this.input.clear?.()
     this.setInputLocked(true)
     try {
       this.archive.setEconomyGatewayUnlocked(true)
@@ -555,6 +558,7 @@ export class WorldManager {
       this.emitTransition('error', 'archive')
       console.error('Unable to initialize ECONOMY; restored Archive Hall.', error)
     } finally {
+      this.input.clear?.()
       this.setInputLocked(false)
       this.transitioning = false
     }
@@ -563,6 +567,7 @@ export class WorldManager {
   private async enterKingdom(): Promise<void> {
     this.transitioning = true
     this.input.unlockPointer()
+    this.input.clear?.()
     this.setInputLocked(true)
     try {
       this.emitTransition('opening', 'kingdom')
@@ -607,13 +612,14 @@ export class WorldManager {
     } catch (error) {
       this.kingdom?.dispose(); this.kingdom = undefined; this.recoverPlayer('archive'); this.emitTransition('error', 'archive')
       console.error('Unable to initialize KINGDOM; restored Archive Hall.', error)
-    } finally { this.setInputLocked(false); this.transitioning = false }
+    } finally { this.input.clear?.(); this.setInputLocked(false); this.transitioning = false }
   }
 
   private async returnToArchive(immediate = false): Promise<void> {
 
     this.transitioning = true
     this.input.unlockPointer()
+    this.input.clear?.()
     this.setInputLocked(true)
     const source: 'land' | 'economy' | 'kingdom' = this.activeWorld === 'land' ? 'land' : this.activeWorld === 'economy' ? 'economy' : 'kingdom'
     const sourceWorld = source === 'land' ? this.land : source === 'economy' ? this.economy : this.kingdom
@@ -656,6 +662,7 @@ export class WorldManager {
       this.emitTransition('error', this.activeWorld === 'land' ? 'land' : this.activeWorld === 'economy' ? 'economy' : this.activeWorld === 'kingdom' ? 'kingdom' : 'archive')
       console.error('Unable to return to Archive Hall; restored a playable world.', error)
     } finally {
+      this.input.clear?.()
       this.setInputLocked(false)
       this.transitioning = false
     }

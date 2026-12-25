@@ -1,0 +1,86 @@
+{
+  "stage": "economy-1",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_archive.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 6,
+    "FAIL": 2,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "economy",
+      "name": "Enter ECONOMY via open Archive gate",
+      "status": "PASS",
+      "detail": "activeWorld=economy",
+      "shot": null,
+      "at": "+36.0s"
+    },
+    {
+      "stage": "economy",
+      "name": "ECONOMY spawn at z=8.0 without closed-gate prompt",
+      "status": "FAIL",
+      "detail": "{\"x\":1.6,\"z\":6.4,\"yaw\":3.14,\"prompt\":\"تابع سجل الزراعة بين الحقول والسوق والمخزن\"}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_01_spawn.png",
+      "at": "+49.2s"
+    },
+    {
+      "stage": "economy",
+      "name": "Scribe briefing & mission accept",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":1,\"objective\":\"افتح بوابة القناة ثم أصلح الجزء المتضرر\",\"pos\":[11.3,4.9]}",
+      "shot": null,
+      "at": "+86.1s"
+    },
+    {
+      "stage": "economy",
+      "name": "Irrigation: open sluice gate",
+      "status": "PASS",
+      "detail": "irrigationGatesOpen=true",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_03_sluice.png",
+      "at": "+121.7s"
+    },
+    {
+      "stage": "economy",
+      "name": "Irrigation: repair canal breach",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":2,\"objective\":\"ازرع الأخاديد المحددة في الحقل\",\"pos\":[-10.9,3.7]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_04_canal_repaired.png",
+      "at": "+132.7s"
+    },
+    {
+      "stage": "economy",
+      "name": "Sowing: plant 3 furrows",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":3,\"objective\":\"احصد أقسام الحقل الناضج\",\"pos\":[-6,-2.9]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_05_sowing.png",
+      "at": "+152.2s"
+    },
+    {
+      "stage": "economy",
+      "name": "Harvest: reap 3 crop sections",
+      "status": "PASS",
+      "detail": "{\"act\":true,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[12.2,-2.7]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_06_harvest.png",
+      "at": "+162.0s"
+    },
+    {
+      "stage": "economy",
+      "name": "Fishing: cast & haul net",
+      "status": "FAIL",
+      "detail": "{\"act\":false,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[6.2,6.5]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_07_fishing.png",
+      "at": "+316.8s"
+    }
+  ]
+}

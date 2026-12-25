@@ -1,0 +1,70 @@
+{
+  "stage": "kingdom-2",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_king_palette.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 6,
+    "FAIL": 0,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "kingdom",
+      "name": "Enter KINGDOM via open Archive gate",
+      "status": "PASS",
+      "detail": "activeWorld=kingdom",
+      "shot": null,
+      "at": "+65.2s"
+    },
+    {
+      "stage": "kingdom",
+      "name": "Mission 3: Craftsman & brick workshop",
+      "status": "PASS",
+      "detail": "{\"missions\":[\"pharaoh-governor\",\"vizier-grain\",\"craftsman-bricks\",\"worker-textiles\"],\"bricks\":3}",
+      "shot": null,
+      "at": "+72.3s"
+    },
+    {
+      "stage": "kingdom",
+      "name": "Mission 4: Worker & textile workshop",
+      "status": "PASS",
+      "detail": "{\"missions\":[\"pharaoh-governor\",\"vizier-grain\",\"craftsman-bricks\",\"worker-textiles\"],\"passes\":3}",
+      "shot": null,
+      "at": "+72.4s"
+    },
+    {
+      "stage": "kingdom",
+      "name": "Player retains Narmer Palette fragment after Pharaoh inspection",
+      "status": "PASS",
+      "detail": "{\"palettePieceCollected\":true,\"pharaohPaletteInspected\":true,\"collected\":[\"kingdom-unfinished-record\",\"kingdom-palette-piece\"],\"complete\":true}",
+      "shot": null,
+      "at": "+72.4s"
+    },
+    {
+      "stage": "kingdom",
+      "name": "Return gate transitions Kingdom -> Archive",
+      "status": "PASS",
+      "detail": "world=archive",
+      "shot": null,
+      "at": "+93.7s"
+    },
+    {
+      "stage": "archive",
+      "name": "Deposit stone-palette-fragment at Archive mechanism",
+      "status": "PASS",
+      "detail": "{\"deposited\":[\"economy-missing-register\",\"stone-palette-fragment\"],\"economyOpen\":true,\"kingdomOpen\":true,\"landOpen\":true}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_deposit_stone-palette-fragment.png",
+      "at": "+153.8s"
+    }
+  ]
+}

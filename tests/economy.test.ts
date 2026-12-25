@@ -464,7 +464,7 @@ describe('Economy Phase 1 agriculture and irrigation', () => {
     expect(controller.player.parent?.name).toBe('rideable grey donkey')
     const mountedStart = controller.player.getWorldPosition(new THREE.Vector3())
     expect(mountedStart.y).toBeGreaterThan(1.1)
-    input.move.y = -1
+    input.move.y = 1
     world.step(0.5)
     const walked = controller.player.getWorldPosition(new THREE.Vector3())
     expect(walked.z).toBeLessThan(mountedStart.z - 1)

@@ -1,0 +1,70 @@
+{
+  "stage": "economy-2",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_econ_p1.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 1,
+    "FAIL": 5,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "economy",
+      "name": "Enter ECONOMY via open Archive gate",
+      "status": "PASS",
+      "detail": "activeWorld=economy",
+      "shot": null,
+      "at": "+33.4s"
+    },
+    {
+      "stage": "economy",
+      "name": "Fishing: cast & haul net",
+      "status": "FAIL",
+      "detail": "{\"act\":false,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[12.2,-2.7]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_07_fishing.png",
+      "at": "+90.8s"
+    },
+    {
+      "stage": "economy",
+      "name": "Boat: load cargo & mount",
+      "status": "FAIL",
+      "detail": "{\"mounted\":false,\"x\":22.8,\"z\":14.5,\"heading\":3.141592653589793,\"speed\":0,\"boatDocked\":false,\"boatArrived\":false}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_08_boat_mounted.png",
+      "at": "+104.8s"
+    },
+    {
+      "stage": "economy",
+      "name": "Boat: unload cargo at Market Canal pier",
+      "status": "FAIL",
+      "detail": "{\"act\":false,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[12.2,-2.7]}",
+      "shot": null,
+      "at": "+104.8s"
+    },
+    {
+      "stage": "economy",
+      "name": "Donkey caravan: load, transport & unload",
+      "status": "FAIL",
+      "detail": "{\"act\":false,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[12.2,-2.7]}",
+      "shot": null,
+      "at": "+189.0s"
+    },
+    {
+      "stage": "economy",
+      "name": "Market: weigh grain, exchange fish & record trade",
+      "status": "FAIL",
+      "detail": "{\"act\":false,\"progress\":4,\"objective\":\"اسحب شبكة الصيد إلى القارب\",\"pos\":[12.2,-2.7]}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_econ_11_market.png",
+      "at": "+201.1s"
+    }
+  ]
+}
