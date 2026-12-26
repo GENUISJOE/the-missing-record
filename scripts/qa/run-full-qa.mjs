@@ -211,7 +211,11 @@ async function bootGame(page, baseUrl, clearStorage) {
     )
   }
   await page.click('[data-action="enter"]')
-  await waitFrames(page, 2)
+  await page.waitForFunction(() => {
+    const ov = document.querySelector('.archive-intro')
+    return !ov || ov.classList.contains('is-hidden')
+  }, { timeout: 15000 }).catch(() => {})
+  await waitFrames(page, 5)
   const frameMs = await page.evaluate(() => new Promise((res) => {
     const start = performance.now()
     requestAnimationFrame(() => requestAnimationFrame(() => res(Math.round(performance.now() - start))))
@@ -801,7 +805,7 @@ async function runKingdomStage(page, ctx, part = 'all') {
     if (part === '1') return true
   }
 
-  if (part === 'all' || part === '2') {
+  if (part === 'all' || part === '2' || part === '2a') {
     const startK2 = await page.evaluate(readKingdomPose)
     // Mission 2: if resuming from after_king_p1 where Vizier spoke but granary was 5.8m away
     if (!startK2.missions.includes('vizier-grain')) {
@@ -819,7 +823,7 @@ async function runKingdomStage(page, ctx, part = 'all') {
     const beforeK3 = await page.evaluate(readKingdomPose)
     if (!beforeK3.missions.includes('craftsman-bricks')) {
       if (beforeK3.z < -4.0) await walkWithKeyboard(page, readKingdomPose, 0, -7.5, { stopDist: 2.6, maxSteps: 45, label: 'king:k2-hub' })
-      await walkWithKeyboard(page, readKingdomPose, 0, 14.5, { stopDist: 2.8, maxSteps: 60, label: 'king:k2-south' })
+      await walkWithKeyboard(page, readKingdomPose, 0, 14.5, { stopDist: 2.8, maxSteps: 70, label: 'king:k2-south' })
       await walkWithKeyboard(page, readKingdomPose, -13, 14.5, { stopDist: 2.4, maxSteps: 55, label: 'king:artisan-entry' })
       await walkWithKeyboard(page, readKingdomPose, -13, 8.0, { stopDist: 2.2, maxSteps: 40, label: 'king:craftsman' })
       await interactAndClose('qa_king_06_craftsman.png')
@@ -850,7 +854,10 @@ async function runKingdomStage(page, ctx, part = 'all') {
     const p4 = await page.evaluate(readKingdomPose)
     record('kingdom', 'Mission 4: Worker & textile workshop', p4.missions.includes('worker-textiles') ? 'PASS' : 'FAIL', JSON.stringify({ missions: p4.missions, passes: p4.state.textilePasses }))
     if (p4.missions.length === 4) await saveCheckpoint(ctx, 'after_king_missions')
+    if (part === '2a') return p4.missions.length === 4
+  }
 
+  if (part === 'all' || part === '2' || part === '2b') {
     // Verify Narmer Palette retention with Pharaoh inspection
     const beforeCheck = await page.evaluate(readKingdomPose)
     if (!beforeCheck.state.pharaohPaletteInspected) {
@@ -881,7 +888,7 @@ async function runKingdomStage(page, ctx, part = 'all') {
       await walkWithKeyboard(page, readKingdomPose, -5.8, -6.8, { stopDist: 2.2, maxSteps: 75, framesPerStep: 5, label: 'king:return-avenue-w' })
       await walkWithKeyboard(page, readKingdomPose, -5.8, -24.5, { stopDist: 2.4, maxSteps: 75, framesPerStep: 5, label: 'king:return-bypass-granary' })
       await walkWithKeyboard(page, readKingdomPose, 0, -26.5, { stopDist: 2.2, maxSteps: 45, framesPerStep: 4, label: 'king:return-center' })
-      await walkWithKeyboard(page, readKingdomPose, 0, -30.0, { stopDist: 1.4, stopWhenWorld: 'archive', maxSteps: 45, framesPerStep: 4, label: 'king:return-gate' })
+      await walkWithKeyboard(page, readKingdomPose, 0, -31.0, { stopDist: 0.5, stopWhenWorld: 'archive', maxSteps: 45, framesPerStep: 4, label: 'king:return-gate' })
       await page.waitForFunction(() => window.__game.worlds.activeWorld === 'archive', { timeout: 15000 }).catch(() => {})
       const back = await page.evaluate(() => window.__game.worlds.activeWorld)
       record('kingdom', 'Return gate transitions Kingdom -> Archive', back === 'archive' ? 'PASS' : 'FAIL', `world=${back}`)
@@ -1100,15 +1107,16 @@ async function runLandStage(page, ctx, part = 'all') {
   return false
 }
 
-async function runFinaleStage(page, ctx) {
+async function runFinaleStage(page, ctx, buttonMode = 'menu') {
   const now = await page.evaluate(readArchivePose)
   if (now.world !== 'archive' || !now.deposited.includes('stone-palette-fragment')) {
     record('finale', 'Finale stage prerequisite', 'NOT TESTED', `Active world='${now.world}', deposited=${JSON.stringify(now.deposited)}`)
     return false
   }
-  const slot = await walkWithKeyboard(page, readArchivePose, 2.8, 4.1, { stopDist: 1.5, maxSteps: 65, label: 'finale:deposit-land' })
+  await walkWithKeyboard(page, readArchivePose, 0, 5.2, { stopDist: 1.5, maxSteps: 40, sprint: false, framesPerStep: 4, label: 'finale:deposit-north' })
+  const slot = await walkWithKeyboard(page, readArchivePose, 2.8, 4.1, { stopDist: 1.2, maxSteps: 45, sprint: false, framesPerStep: 3, label: 'finale:deposit-land' })
   if (!slot.ok) {
-    record('finale', 'Deposit 3rd object (land-seal-fragment)', 'NOT TESTED', 'Could not reach deposit slot.')
+    record('finale', 'Deposit 3rd object (land-seal-fragment)', 'NOT TESTED', `Could not reach deposit slot from (${slot.pose.x.toFixed(2)}, ${slot.pose.z.toFixed(2)}).`)
     return false
   }
   const camBefore = await page.evaluate(() => window.__game.scene.controller.camera.position.toArray())
@@ -1116,36 +1124,92 @@ async function runFinaleStage(page, ctx) {
   await page.waitForFunction(() => window.__game.scene.finalePhase !== 'idle', { timeout: 15000 }).catch(() => {})
 
   const phasesSeen = new Set()
+  const subtitlesSeen = []
   let armsHiddenDuringFinale = true
   let camMoved = false
-  for (let i = 0; i < 60; i += 1) {
+  let maxCamDist = 0
+  let anubisVisible = false
+  let collapseSeen = false
+  for (let i = 0; i < 120; i += 1) {
     const snap = await page.evaluate(() => {
       const s = window.__game.scene
+      const subEl = document.querySelector('.finale-subtitle')
+      const subText = subEl && subEl.classList.contains('is-visible') ? (subEl.textContent?.trim() || '') : ''
+      const phase = s.finalePhase || 'idle'
       return {
-        phase: s.finalePhase || 'idle',
+        phase,
         fpVisible: Boolean(s.controller.firstPersonView?.visible),
         camPos: s.controller.camera.position.toArray(),
-        subtitle: document.querySelector('.finale-subtitle')?.textContent?.trim() || '',
-        gameOver: Boolean(document.querySelector('.game-over-overlay.is-open, .game-over-screen.is-open, [data-action="replay-game"]')),
+        subtitle: subText,
+        anubisVisible: Boolean(s.anubis?.visible),
+        gameOver: Boolean(document.querySelector('.game-over-screen')),
       }
     })
+    if (snap.anubisVisible) anubisVisible = true
+    if (['raise', 'snap', 'vanish', 'anubisFade', 'fade', 'complete'].includes(snap.phase)) collapseSeen = true
+    if (snap.subtitle && !subtitlesSeen.includes(snap.subtitle)) {
+      subtitlesSeen.push(snap.subtitle)
+    }
     if (!phasesSeen.has(snap.phase)) {
       phasesSeen.add(snap.phase)
       await captureShot(page, `qa_finale_${snap.phase}.png`)
     }
     if (snap.phase !== 'idle' && snap.fpVisible) armsHiddenDuringFinale = false
-    if (Math.hypot(snap.camPos[0] - camBefore[0], snap.camPos[1] - camBefore[1], snap.camPos[2] - camBefore[2]) > 0.25) camMoved = true
-    if (snap.gameOver || snap.phase === 'complete') break
-    await new Promise((r) => setTimeout(r, 400))
+    const cd = Math.hypot(snap.camPos[0] - camBefore[0], snap.camPos[1] - camBefore[1], snap.camPos[2] - camBefore[2])
+    if (cd > maxCamDist) maxCamDist = cd
+    if (cd > 0.25) camMoved = true
+    if (snap.gameOver) break
+    await new Promise((r) => setTimeout(r, 350))
   }
   const end = await page.evaluate(() => ({
     seq: window.__game.scene.archiveSequenceState,
+    gameOverOpen: Boolean(document.querySelector('.game-over-screen')),
     hasReplayBtn: Boolean(document.querySelector('[data-action="replay-game"]')),
     hasMenuBtn: Boolean(document.querySelector('[data-action="main-menu"]')),
   }))
-  record('finale', 'Anubis finale phases & collapse animation', phasesSeen.size >= 3 ? 'PASS' : 'FAIL', JSON.stringify({ phasesSeen: [...phasesSeen], camMoved }))
+  record('finale', 'Deposit 3rd object (land-seal-fragment) starts Anubis finale', phasesSeen.size > 1 || end.seq.deposited?.includes('land-seal-fragment') ? 'PASS' : 'FAIL', JSON.stringify({ deposited: end.seq.deposited, phasesSeen: [...phasesSeen] }))
+  record('finale', 'Anubis manifestation, speech subtitles & Archive collapse animation', phasesSeen.size >= 4 && collapseSeen ? 'PASS' : 'FAIL', JSON.stringify({ phasesSeen: [...phasesSeen], anubisVisible, collapseSeen, subtitlesSeen, camMoved, maxCamDist: +maxCamDist.toFixed(2) }))
   record('finale', 'First-person arms suppressed during Anubis finale', armsHiddenDuringFinale ? 'PASS' : 'FAIL', `armsHidden=${armsHiddenDuringFinale}`)
-  record('finale', 'Finale completes to Game Over screen', end.seq.finaleCompleted && end.hasReplayBtn ? 'PASS' : 'FAIL', JSON.stringify(end), await captureShot(page, 'qa_finale_gameover.png'))
+  record('finale', 'Finale completes to Game Over screen', end.seq.finaleCompleted && end.gameOverOpen && end.hasReplayBtn && end.hasMenuBtn ? 'PASS' : 'FAIL', JSON.stringify(end), await captureShot(page, 'qa_finale_gameover.png'))
+
+  // Test requested Game Over action button click
+  if (buttonMode === 'menu' && end.hasMenuBtn) {
+    await page.locator('[data-action="main-menu"]').first().click()
+    await waitFrames(page, 6)
+    await page.waitForFunction(() => !document.querySelector('.game-over-screen'), { timeout: 10000 }).catch(() => {})
+    const afterMenu = await page.evaluate(() => {
+      const intro = document.querySelector('.archive-intro')
+      const btn = document.querySelector('.enter-button[data-action="enter"]')
+      return {
+        gameOverOpen: Boolean(document.querySelector('.game-over-screen')),
+        introVisible: Boolean(intro && !intro.classList.contains('is-hidden')),
+        enterBtnVisible: Boolean(btn && btn.getBoundingClientRect().height > 0),
+        world: window.__game.worlds.activeWorld,
+        deposited: window.__game.scene.archiveSequenceState.deposited,
+        finalePhase: window.__game.scene.finalePhase,
+      }
+    })
+    record('finale', 'Game Over Main Menu button resets cleanly to intro screen', !afterMenu.gameOverOpen && afterMenu.introVisible && afterMenu.world === 'archive' ? 'PASS' : 'FAIL', JSON.stringify(afterMenu), await captureShot(page, 'qa_finale_main_menu.png'))
+  } else if (buttonMode === 'replay' && end.hasReplayBtn) {
+    await page.locator('[data-action="replay-game"]').first().click()
+    await waitFrames(page, 6)
+    await page.waitForFunction(() => !document.querySelector('.game-over-screen'), { timeout: 10000 }).catch(() => {})
+    await waitFrames(page, 6)
+    const afterReplay = await page.evaluate(() => {
+      const intro = document.querySelector('.archive-intro')
+      return {
+        gameOverOpen: Boolean(document.querySelector('.game-over-screen')),
+        introHidden: Boolean(!intro || intro.classList.contains('is-hidden')),
+        world: window.__game.worlds.activeWorld,
+        deposited: window.__game.scene.archiveSequenceState.deposited,
+        collected: [...(window.__game.scene.collectedIds || [])],
+        finalePhase: window.__game.scene.finalePhase,
+        fpVisible: Boolean(window.__game.scene.controller.firstPersonView?.visible),
+      }
+    })
+    const replayOk = !afterReplay.gameOverOpen && afterReplay.world === 'archive' && (afterReplay.deposited?.length || 0) === 0 && afterReplay.finalePhase === 'idle'
+    record('finale', 'Game Over Replay button resets state cleanly into fresh Archive run', replayOk ? 'PASS' : 'FAIL', JSON.stringify(afterReplay), await captureShot(page, 'qa_finale_replay.png'))
+  }
   return Boolean(end.seq.finaleCompleted)
 }
 
@@ -1201,6 +1265,10 @@ try {
     await runKingdomStage(page, ctx, '1')
   } else if (STAGE === 'kingdom-2') {
     await runKingdomStage(page, ctx, '2')
+  } else if (STAGE === 'kingdom-2a') {
+    await runKingdomStage(page, ctx, '2a')
+  } else if (STAGE === 'kingdom-2b') {
+    await runKingdomStage(page, ctx, '2b')
   } else if (STAGE === 'land') {
     await runLandStage(page, ctx, 'all')
   } else if (STAGE === 'land-1') {
@@ -1208,7 +1276,9 @@ try {
   } else if (STAGE === 'land-2') {
     await runLandStage(page, ctx, '2')
   } else if (STAGE === 'finale') {
-    await runFinaleStage(page, ctx)
+    await runFinaleStage(page, ctx, 'menu')
+  } else if (STAGE === 'finale-replay') {
+    await runFinaleStage(page, ctx, 'replay')
   } else {
     throw new Error(`Unknown --stage=${STAGE}`)
   }

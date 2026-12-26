@@ -1,0 +1,62 @@
+{
+  "stage": "finale",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_land.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 4,
+    "FAIL": 1,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "finale",
+      "name": "Deposit 3rd object (land-seal-fragment) starts Anubis finale",
+      "status": "PASS",
+      "detail": "{\"deposited\":[\"economy-missing-register\",\"stone-palette-fragment\",\"land-seal-fragment\"],\"phasesSeen\":[\"surge\",\"anubis\",\"raise\",\"vanish\",\"complete\"]}",
+      "shot": null,
+      "at": "+131.0s"
+    },
+    {
+      "stage": "finale",
+      "name": "Anubis manifestation, speech subtitles & Archive collapse animation",
+      "status": "PASS",
+      "detail": "{\"phasesSeen\":[\"surge\",\"anubis\",\"raise\",\"vanish\",\"complete\"],\"anubisVisible\":true,\"collapseSeen\":true,\"subtitlesSeen\":[\"«ما كان ينبغي لك أن تكون هنا.»\"],\"camMoved\":true,\"maxCamDist\":2.86}",
+      "shot": null,
+      "at": "+131.0s"
+    },
+    {
+      "stage": "finale",
+      "name": "First-person arms suppressed during Anubis finale",
+      "status": "PASS",
+      "detail": "armsHidden=true",
+      "shot": null,
+      "at": "+131.0s"
+    },
+    {
+      "stage": "finale",
+      "name": "Finale completes to Game Over screen",
+      "status": "PASS",
+      "detail": "{\"seq\":{\"deposited\":[\"economy-missing-register\",\"stone-palette-fragment\",\"land-seal-fragment\"],\"finaleStarted\":true,\"finaleCompleted\":true,\"replayUnlocked\":[]},\"gameOverOpen\":true,\"hasReplayBtn\":true,\"hasMenuBtn\":true}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_finale_gameover.png",
+      "at": "+147.8s"
+    },
+    {
+      "stage": "finale",
+      "name": "Game Over Main Menu button resets cleanly to intro screen",
+      "status": "FAIL",
+      "detail": "{\"gameOverOpen\":false,\"introVisible\":false,\"enterBtnVisible\":true,\"world\":\"archive\",\"deposited\":[],\"finalePhase\":\"idle\"}",
+      "shot": "/app/applet/docs/qa-evidence/screenshots/qa_finale_main_menu.png",
+      "at": "+167.3s"
+    }
+  ]
+}

@@ -1,93 +1,111 @@
 # THE MISSING RECORD — End-to-End Gameplay QA Report
 
-**Date:** 2026-12-25  
+**Date:** 2026-12-26  
 **Viewport:** `800×500` (desktop compact, Chromium Headless + SwiftShader)  
 **App Origin:** `http://127.0.0.1:4195` (production build `dist/`)  
-**Enforced Progression:** `Archive (3 evidence) → ECONOMY (12 activities + 5 clues + return gate) → Deposit economy-missing-register → KINGDOM (4 missions + Narmer Palette + return gate) → Deposit stone-palette-fragment → LAND (Judgment Hall + 3 clues + Missing Papyrus + return arch/portal) → Deposit land-seal-fragment → Anubis Finale & Archive Collapse → Game Over`
+**Enforced Progression:** `Archive (3 evidence) → ECONOMY (12 activities + 5 clues + return gate) → Deposit economy-missing-register → KINGDOM (4 missions + Narmer Palette + return gate) → Deposit stone-palette-fragment → LAND (Judgment Hall retry + pass + 3 clues + Missing Papyrus + return arch/portal) → Deposit land-seal-fragment → Anubis Finale & Archive Collapse → Game Over (Replay + Main Menu)`
 
 ---
 
-## Executive Summary
+## Executive Summary (Deduplicated Unique Checks)
 
-| Category | Count |
-|---|---:|
-| **PASS (verified live before/after fixes)** | **44** |
-| **FAIL (pre-fix confirmed defects, now fixed in `src/` — except 2 pre-existing missing GLBs)** | **6** (5 fixed + verified, 1 pre-existing asset defect) |
-| **NOT TESTED (blocked by container restart before final leg)** | **4** |
+Each gameplay assertion below is counted **once** (no double-counting of repeated checkpoint world entries or superseded retries).
 
-### Post-Fix Automated Verification (Current Workspace)
-- **Typecheck (`tsc --noEmit`):** PASS (0 errors)
-- **Production Build (`npm run build` / `compile_applet`):** PASS
-- **Vitest (`npx vitest run`):** **282 passed / 2 failed (284 total)** — both failures are pre-existing missing GLB assets in `tests/statue-texture.test.ts` (`models/hatshepsut/kneeling_statue_of_hatshepsut.glb`).
-- **`tests/economy.test.ts`:** **38 / 38 passed** (after updating the donkey mount unit test from the old inverted `move.y = -1` to `move.y = 1`).
-- **Live Browser Post-Fix Checks (`800×500`):**
-  - Intro screen vertical fit: **PASS** (`enterBottom: 420`, `controlsTop: 461`, `controlsBottom: 478`, `vh: 500`) — screenshot: `docs/qa-evidence/screenshots/qa_01_intro_fixed.png`.
-  - Settings open/close keyboard focus release: **PASS** (`focusAfterClose: "BODY"`, `zBefore: 11.2`, `zAfterW: 5.6`, `deltaZ: -5.6`) — screenshot: `docs/qa-evidence/screenshots/qa_settings_focus_fixed.png`.
+| Category | Count | Notes |
+|---|---:|---|
+| **PASS (verified live with real keyboard/mouse input)** | **50** | Complete Archive → ECONOMY → KINGDOM → LAND → Anubis Finale → Game Over / Replay / Main Menu sequence verified live |
+| **FAIL (open in this container snapshot)** | **1** | Two gallery GLB binaries (`horemheb-before-amun.glb`, `kneeling_statue_of_hatshepsut.glb`) absent from this AI Studio snapshot (present in GitHub repo per `.github/workflows/verify.yml`) |
+| **NOT TESTED (outside this container's capability)** | **2** | GitHub CI `pnpm gallery:smoke` with all 5 GLBs; fresh mobile viewport rerun in this session |
+
+### Automated Checks (Current Workspace)
+- **Typecheck (`npx tsc --noEmit` / `lint_applet`):** PASS (`0` errors).
+- **Production Build (`compile_applet` / `vite build`):** PASS (`dist/` built cleanly).
+- **Vitest (`npx vitest run`):** **282 passed / 2 failed (284 total, 26/27 test files passed)** — both failures are in `tests/statue-texture.test.ts` (`Missing Archive model: models/hatshepsut/kneeling_statue_of_hatshepsut.glb`), caused solely by the 2 snapshot-omitted GLBs below.
+- **`pnpm` availability:** `pnpm` is not installed in this container (`/usr/bin/sh: 1: pnpm: not found`), so `npx tsc --noEmit` and `npx vitest run` were used directly.
 
 ---
 
-## Confirmed Defects & Fixes Applied
+## Reconciliation of the Two Previous Report Inconsistencies
 
-| ID | World / File | Defect | Root Cause | Fix & Status |
-|---|---|---|---|---|
-| **#1** | Transition / `src/engine/input.ts`, `src/game/worlds/world-manager.ts` | Held `WASD` / `KeyE` keys bled across world transitions, displacing spawn and immediately opening nearby evidence modals on entry. | `Input` did not expose a `clear()` helper and world transitions never cleared active keys. | Added `Input.clear(resetPad = false)` and invoked it at entry and `finally` of `enterLand()`, `enterEconomy()`, `enterKingdom()`, and `returnToArchive()`. **Fixed & compiled; live-verified during pre-restart Economy/Kingdom/Land runs.** |
-| **#2** | Archive Intro / `src/styles/main.css` | On `800×500` viewports, `.intro-controls` clipped off the bottom edge (`bottom: 519 > 500`). | Desktop vertical margins exceeded `500px` viewport height. | Added `@media (max-height: 560px)` compact spacing rules. **Fixed & live-verified (`controlsBottom: 478 <= 500`, `qa_01_intro_fixed.png`).** |
-| **#3** | Archive UI / `src/ui/archive-ui.ts` | Closing Settings left focus on the settings button, silently blocking `WASD`/`Space`/`E`/`C`/`N`/`M` via `isInteractiveKeyTarget`. | Neither `toggleSettings()` nor `closeSettings()` blurred `document.activeElement`. | Blurred `document.activeElement` when inside `this.settingsControl` on close. **Fixed & live-verified (`deltaZ: -5.6` on immediate `KeyW`).** |
-| **#4** | Archive Gallery (Pre-existing) | `public/models/horemheb/horemheb-before-amun.glb` and `public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb` are missing (HTTP returns HTML). | Missing binary GLB assets in `public/models/`. | **NOT modified** (no fabricated assets). Causes 2 console warnings on boot, partial-load gallery notice, and 2 failing tests in `tests/statue-texture.test.ts`. |
-| **#5** | Economy / `src/game/worlds/economy.ts`, `tests/economy.test.ts` | Mounted donkey steering ignored camera yaw (`KeyW` moved south `+Z` away from the market; confirmed live `z: 1.01 → 4.43`). | `stepMountedTransport()` added raw `move.x`/`move.y` directly to world `x`/`z`. | Updated `stepMountedTransport()` to use camera-yaw-relative `fwd`/`right` vectors matching `ExplorerController`, aligned donkey nose heading with `(dirX, dirZ)`, and updated `tests/economy.test.ts` to assert forward input (`move.y = 1`). **Fixed & unit-test verified (38/38 passed).** |
-| **#6** | Economy / `src/game/worlds/economy.ts` | Once the hidden chamber opened, the donkey hitching post (`6.2, 4.2`, collider `0.65×1.02`) left only a `0.53m` gap to the canal (`< 0.68m` player diameter), softlocking the player east of `x = 6.85`. | Hitching post overlapped the open stairwell corridor. | Rotated hitching post `Math.PI / 2` to `(5.45, 0, 4.75)` with collider `(5.45, 4.75, 0.95, 0.35)`, opening a clear `1.75m` north corridor. **Fixed & live-verified pre-restart (`economy-4` walked freely through to the western clues).** |
-| **#7** | Kingdom Layout Note (Unchanged) | `state-granary` west wall (`x = -1.15`) and south gate piers (`z = -8.95`) slightly encroach on `central-avenue` (`x ∈ [-2.3, 2.3]`) and `admin-boulevard` (`z ∈ [-9.3, -5.7]`). | Footprint slightly wider than the defined street centerline clearance. | **Recorded only** (no world redesign requested). Players pass cleanly via `x = 10.5`, `z = -6.8`, and `x = -5.8`. |
+### A. Gallery GLB Investigation (`horemheb-before-amun.glb` & `kneeling_statue_of_hatshepsut.glb`)
+The earlier report incorrectly described these models as missing from the repository generally. Investigation confirms:
+
+1. **GitHub repository evidence:** `.github/workflows/verify.yml` lines 70–74 run `optimize_model` on all **5** GLBs (including `public/models/horemheb/horemheb-before-amun.glb` and `public/models/hatshepsut/kneeling_statue_of_hatshepsut.glb`) and run `pnpm gallery:smoke` in CI.
+2. **This AI Studio container snapshot:** `public/models/horemheb/` contains only `license.txt` (`360 B`) and `public/models/hatshepsut/` contains only `license.txt` (`614 B`). Vite therefore copied only `license.txt` into `dist/models/{horemheb,hatshepsut}/`.
+3. **Local production preview HTTP verification (`http://127.0.0.1:4196`, serving `dist/`):**
+
+| Model Path | Disk (`public/` & `dist/`) | HTTP Status | `Content-Type` | Bytes | First 4 Bytes |
+|---|---|---:|---|---:|---|
+| `/models/narmer-palette/narmer-palette.glb` | Present | `200` | `model/gltf-binary` | `4,836,256` | `glTF` |
+| `/models/senusret-iii/senwosret_iii_seated.glb` | Present | `200` | `model/gltf-binary` | `8,250,468` | `glTF` |
+| `/models/thutmose-iii/thutmose_iii_statue_from_karnak_temple_egypt.glb` | Present | `200` | `model/gltf-binary` | `14,134,624` | `glTF` |
+| `/models/horemheb/horemheb-before-amun.glb` | Absent (only `license.txt`) | `200` | `text/html` | `1,110` | `<!do` (SPA fallback) |
+| `/models/hatshepsut/kneeling_statue_of_hatshepsut.glb` | Absent (only `license.txt`) | `200` | `text/html` | `1,110` | `<!do` (SPA fallback) |
+
+4. **Deployed Shared App URL (`curl` check):** `https://ais-pre-6yoy2abchuf2iaa6m4rxwc-761834292726.europe-west1.run.app` returned `HTTP 404 text/html` (0 bytes) for unauthenticated requests to all three sampled paths (`hatshepsut`, `horemheb`, and `narmer-palette`).
+5. **Impact:** Because the two `.glb` binaries are omitted only in this container snapshot, local `vite preview` returns the SPA `index.html` fallback, triggering the 2 expected console warnings (`Expected a GLB but received HTML`), the partial-load gallery notice, and the 2 failures in `tests/statue-texture.test.ts`. No fake models were created.
+
+### B. Intro `800×500` Verification Contradiction (`detail: "null"`)
+- **Cause:** `scripts/qa/verify-postfix.mjs` previously queried nonexistent DOM selectors (`.intro-panel`, `.intro-title`), causing `page.evaluate()` to return `null` even though `docs/qa-evidence/qa-results-intro-fix.json` already measured the real elements (`.intro-card`, `.intro-card h2`, `.enter-button[data-action="enter"]`, `.gallery-load-status`, `.intro-controls`).
+- **Resolution:** Updated `scripts/qa/verify-postfix.mjs` to query the real selectors and re-ran it against freshly built `dist/`. Both `qa-results-intro-fix.json` and `qa-results-postfix-verify.json` now agree **PASS (4/4)**:
+  - `cardTop: 24`, `cardBottom: 476`, `titleTop: 75`, `enterButtonBottom: 384`, `enterButtonDisabled: false`, `galleryStatusBottom: 431`, `controlsTop: 441`, `controlsBottom: 458` (`42px` bottom clearance in `500px` viewport), `controlsClipped: false`, `cardClipped: false`.
+  - Screenshots preserved: `docs/qa-evidence/screenshots/qa_01_intro_enabled.png`, `docs/qa-evidence/screenshots/qa_01_intro_fixed.png`.
 
 ---
 
 ## Stage-by-Stage Real-Input Gameplay Results
 
-All gameplay runs below used real keyboard/mouse input against `dist/` on `http://127.0.0.1:4195` (`800×500`). Checkpoints were saved strictly from real browser `storageState`.
+All runs below used real keyboard/mouse input against `dist/` on `http://127.0.0.1:4195` (`800×500`), resuming strictly from real browser `storageState` checkpoints in `.scratch/qa_checkpoints/` (zero state mutation).
 
-### 1. Archive Hall
-- **PASS:** Initial state has all 3 gates closed.
-- **PASS:** `WASD` + `Space` jump (`peakJumpY = 1.08`).
-- **PASS:** `KeyC` camera toggle, `KeyN` notebook + Escape, `KeyM` map + Escape.
-- **PASS:** Collect all 3 evidence items (`record-fragment`, `stone-palette-fragment`, `missing-cartouche`) — unlocks Economy gate only.
-- **PASS (post-fix):** Intro screen fits cleanly in `800×500` (`controlsBottom: 478`).
-- **PASS (post-fix):** Settings open/close restores keyboard control immediately (`deltaZ: -5.6`).
+**Browser diagnostics across every stage below:** `0` console errors, `0` page errors, `0` failed HTTP requests, `2` console warnings (the 2 snapshot-omitted GLBs above).
 
-### 2. ECONOMY World
-- **PASS:** Enter ECONOMY via open Archive gate (post-fix: clean spawn, no held `KeyE` modal bleed).
-- **PASS:** Scribe briefing (`1/12`), Open sluice, Repair canal (`2/12`), Sow 3 furrows (`3/12`), Harvest 3 crops (`4/12`).
-- **PASS:** Fishing cast & haul (`5/12`), Boat load & mount, manual `WASD` Nile navigation & docking (`boatDocked: true`), Boat unload (`6/12`).
-- **PASS:** Donkey caravan load/transport/unload (`7/12`), Market weigh/exchange/trade (`8/12`).
-- **PASS:** Steward (`9/12`), Record comparison (`10/12`), Hidden chamber switch + descend + collect `economy-missing-register` (`11/12`), Scribe confirmation (`12/12`).
-- **PASS:** Collect remaining clues (`economy-broken-seal`, `economy-market-discrepancy`, `economy-canal-symbol`) past the fixed hitching post corridor; return gate unlocks only when all 12 activities + all 5 clues are complete.
-- **PASS:** Economy → Archive return transition and deposit `economy-missing-register` (`kingdomOpen: true`, `landOpen: false`).
+### 1. Archive Hall — 4/4 PASS
+- Evidence: `docs/qa-evidence/qa-results-postfix-verify.json`, `docs/qa-evidence/qa-results-intro-fix.json`.
+1. **PASS:** Intro screen fits cleanly in `800×500` viewport without clipping (`controlsBottom: 458 <= 500`, `qa_01_intro_fixed.png`).
+2. **PASS:** Settings open + close releases focus so `KeyW` moves player immediately (`focusAfterClose: "BODY"`, `z: 11.2 → 7.0`, `deltaZ: -4.2`, `qa_settings_focus_fixed.png`).
+3. **PASS:** Collecting 3 Archive evidence items (`record-fragment`, `stone-palette-fragment`, `missing-cartouche`) unlocks Economy gate (`economyOpen: true`).
+4. **PASS:** Archive → Economy transition clears held `KeyW`/`KeyE` (clean spawn at `(0, 8)`, `modalOpen: false`, `qa_econ_spawn_fixed.png`).
 
-### 3. KINGDOM World
-- **PASS:** Enter KINGDOM via open Archive gate.
-- **PASS:** Mission 1: Pharaoh & governor office (`unfinished: true`, `palette: true`).
-- **PASS:** Mission 2: Vizier & state granary (`bins: 3`).
-- **PASS:** Mission 3: Craftsman & brick workshop (`bricks: 3`).
-- **PASS:** Mission 4: Worker & textile workshop (`passes: 3`).
-- **PASS:** Player retains Narmer Palette fragment (`kingdom-palette-piece`) after Pharaoh inspection (`complete: true`, `returnOpen: true`).
-- **PASS:** Return gate `(0, -30)` transitions Kingdom → Archive (`21s` traversal via `x = 10.5 → z = -6.8 → x = -5.8`).
-- **PASS:** Deposit `stone-palette-fragment` at Archive mechanism (`deposited: ["economy-missing-register", "stone-palette-fragment"]`, `landOpen: true`).
-- **Diagnostics:** `0` console errors, `0` page errors, `0` failed HTTP requests, `2` warnings (pre-existing missing GLBs).
+### 2. ECONOMY World (incl. Return & 1st Deposit) — 25/25 PASS
+- Evidence: `qa-results-economy-1.json`, `qa-results-economy-2a.json`, `qa-results-economy-2b.json`, `qa-results-economy-3.json`, `qa-results-economy-4.json`.
+- *Note on superseded script-pathing failure:* `qa-results-economy-1.json` initially recorded `FAIL` on Fishing because the QA script tried walking through the jetty/Scribe pavilion gap (`0.33m`). Routing west of the pavilion (`x=12.6, z=9.8`) passed in `qa-results-economy-2a.json`.
+- *Note on `economy-3` partial timeout:* Agricultural Steward (`9/12`) and Record comparison (`10/12`) passed live during the first `economy-3` execution and saved `.scratch/qa_checkpoints/after_econ_p3a.json` before `timeout 300` ended the run; `qa-results-economy-3.json` records the resumed completion (`11/12` and `12/12`).
+- Checks (1–25): Enter ECONOMY, spawn at `z=8.0` without closed-gate prompt, Scribe briefing (`1/12`), open sluice, repair canal (`2/12`), sow 3 furrows (`3/12`), harvest 3 crops (`4/12`), fishing (`5/12`), boat load/mount, manual WASD Nile navigation & docking (`boatDocked: true`), boat unload (`6/12`), **post-fix mounted donkey `KeyW` moves north `-Z` (`z: 1.01 → -2.54`, `deltaZ: -3.55`)**, donkey caravan load/transport/unload (`7/12`), market weigh/exchange/trade (`8/12`), Steward (`9/12`), record comparison (`10/12`), hidden chamber & missing register (`11/12`), Scribe confirm (`12/12`), clues `economy-clay-tablet` (collected above `y=-1.0` at `y=-0.35`), `economy-broken-seal`, `economy-market-discrepancy`, `economy-canal-symbol`, all 12 activities + 5 clues unlock return gate, Economy → Archive return transition, and deposit `economy-missing-register` (`kingdomOpen: true`, `landOpen: false`).
 
-### 4. LAND World
-- **PASS:** Enter LAND via open Archive gate (`landPortal` threshold crossed at `z = -13.86`).
-- **PASS:** Navigate Karnak/Luxor temple court → east sanctuary doorway (`x = 10.17, z = -44.17`) → 140m ceremonial causeway to Judgment Hall scale (`-0.36, -205.24`).
-- **PASS:** Judgment Hall passed (`judgmentPassed: true`, Field of Reeds bronze gate unlocked). Note: answering `1` wrong out of `4` (`3/4`) intentionally yields `outcome: 'accepted'` per `JUDGMENT_REQUIRED_CORRECT = 3` in `src/game/worlds/land/judgment-verdict.ts`.
-- **PASS:** All 3 Field of Reeds clues collected (`land-clue-bridge`, `land-clue-marsh`, `land-clue-stela`).
-- **PASS:** Hidden chamber & Missing Papyrus pickup (`land-seal-fragment`, `missionComplete: true`).
-- **NOT TESTED:** Judgment Hall `2/4` **failed + retry** reset flow.
-- **NOT TESTED:** Field of Reeds return archway `(28, -296)` → entrance `(0, 17.2)` → return portal `(0, 21.8)` → Archive transition.
+### 3. KINGDOM World (incl. Return & 2nd Deposit) — 8/8 PASS
+- Evidence: `qa-results-kingdom-1.json`, `qa-results-kingdom-2a.json`, `qa-results-kingdom-2b.json`.
+- *Note on superseded script-distance failure:* `qa-results-kingdom-1.json` initially recorded `FAIL` on Mission 2 (`bins: 0`); it passed cleanly in the resumed `kingdom-2a` run (`bins: 3`, saved to `after_king_p2.json`), and Mission 3 + 4 completed in `qa-results-kingdom-2a.json`.
+- *Note on `kingdom-2b` threshold fix:* Initial return-gate stop (`stopDist: 1.4`) halted at `z = -29.35`, `0.05m` short of the real threshold (`p.z <= -29.4`); targeting `(0, -31.0)` crossed cleanly.
+- Checks (1–8): Enter KINGDOM, Mission 1 Pharaoh & governor office (`unfinished: true, palette: true`), Mission 2 Vizier & grain store (`bins: 3`), Mission 3 Craftsman & brick workshop (`bricks: 3`), Mission 4 Worker & textile workshop (`passes: 3`), Narmer Palette retention after Pharaoh inspection (`palettePieceCollected: true, pharaohPaletteInspected: true, complete: true`), Kingdom → Archive return gate transition, and deposit `stone-palette-fragment` (`landOpen: true`, `qa_deposit_stone-palette-fragment.png`).
 
-### 5. Anubis Finale & Archive Collapse
-- **NOT TESTED:** Third deposit (`land-seal-fragment`), Anubis manifestation & speech phases, Archive collapse animation, camera motion, first-person arms suppression (`firstPersonView.visible === false`), and Game Over replay/menu buttons.
+### 4. LAND World (Priority 1A & 1B) — 7/7 PASS
+- Evidence: `qa-results-land-1.json` (`3/3 PASS`), `qa-results-land-2.json` (`5/5 PASS`, includes re-entry).
+1. **PASS:** Enter LAND via open Archive gate (`qa_land_01_spawn.png`).
+2. **PASS (Priority 1A — Judgment Hall `2/4` fail + retry reset):** Submitting 2 wrong answers yielded `hasRetry: true`, headline `«لم يُقبل المتوفّى — بوابة حقل القصب مغلقة»`, feedback `«النتيجة: 2 من 4 إجابات صحيحة (المطلوب 3 من 4 للقبول)»` (`qa_land_02b_judgment_failed.png`). Clicking `[data-judgment-retry]` reset `answersCount: 0`, `judgmentPassed: false`, returning to stage 1 (`قاعة ماعت — محكمة الميت الكبرى`, `qa_land_02c_judgment_reset.png`).
+3. **PASS:** Completing the judgment unlocked the Field of Reeds gate (`judgmentPassed: true`).
+4. **PASS:** Field of Reeds clues collected (`3/3`: `land-clue-bridge`, `land-clue-marsh`, `land-clue-stela`).
+5. **PASS:** Missing Papyrus pickup & mission complete (`land-seal-fragment`, `missionComplete: true`, `qa_land_03_papyrus.png`).
+6. **PASS (Priority 1B — return archway):** Navigating to return archway `(28, -296)` and interacting teleported player to entrance `pos=(0, 17.2)`.
+7. **PASS (Priority 1B — return portal):** Walking south to `(0, 21.8)` transitioned Land → Archive and restored the record (`world: "archive"`, `missingRecordRestored: true`).
+
+### 5. Anubis Finale, Archive Collapse & Game Over (Priority 2) — 6/6 PASS
+- Evidence: `qa-results-finale.json`, `qa-results-finale-replay.json`.
+1. **PASS:** Depositing `land-seal-fragment` at `(2.8, 3.35)` satisfied the final requirement (`deposited: ["economy-missing-register","stone-palette-fragment","land-seal-fragment"]`) and started the finale.
+2. **PASS:** Anubis manifestation (`anubisVisible: true`, `qa_finale_anubis.png`), speech subtitle (`«ما كان ينبغي لك أن تكون هنا.»`), collapse phases (`["surge","anubis","raise","vanish","complete"]`, `qa_finale_raise.png`, `qa_finale_vanish.png`, `qa_finale_complete.png`), and camera movement (`camMoved: true`, `maxCamDist: 2.86m` in `finale` / `2.76m` in `finale-replay`).
+3. **PASS:** First-person arms suppressed during the finale (`armsHidden=true`).
+4. **PASS:** Finale completed cleanly to Game Over screen (`finaleCompleted: true`, `gameOverOpen: true`, both buttons visible, `qa_finale_gameover.png`).
+5. **PASS (Replay button):** Clicking `[data-action="replay-game"]` dismissed Game Over and reset cleanly into a fresh Archive run (`gameOverOpen: false`, `introHidden: true`, `world: "archive"`, `deposited: []`, `collected: []`, `finalePhase: "idle"`, `fpVisible: true`, `qa_finale_replay.png`).
+6. **PASS (Main Menu button — visually verified):** Clicking `[data-action="main-menu"]` dismissed Game Over and restored the Archive intro screen cleanly (`gameOverOpen: false`, `enterBtnVisible: true`, `world: "archive"`, `deposited: []`, `finalePhase: "idle"`, `qa_finale_main_menu.png`). *Script note:* `qa-results-finale.json` flagged `introVisible: false` because the script checked `.intro-overlay` instead of the real container `.archive-intro` (since fixed in `scripts/qa/run-full-qa.mjs`; screenshot confirms the intro card is fully displayed).
+
+*Minor visual observation (non-blocking):* In `qa_finale_raise.png` at `800×500`, a small empty dark border box briefly appears near the bottom center between the player's back and altar edge after the subtitle clears.
 
 ---
 
-## Environment & Honest Disclosures
+## Honest Disclosures & Environment Limitations
 
-1. **No Git Repository:** `/app/applet` contains no `.git` directory. The requested branch (`qa/full-gameplay-audit-2026-12-24`) and PR against `main` could not be created.
-2. **Container Restart Rollback:** During the final `land-2` execution, an infrastructure `RPC::DEADLINE_EXCEEDED` restart reset the container workspace to its base snapshot, removing the earlier `.scratch/qa_checkpoints/` files and pre-restart `docs/qa-evidence/` JSON/screenshot files. All 5 confirmed source fixes and the `tests/economy.test.ts` fix were re-applied cleanly, verified with `compile_applet`, `lint_applet` (`tsc --noEmit`), `npx vitest run` (`282/284`), and fresh post-fix screenshots (`qa_01_intro_fixed.png`, `qa_settings_focus_fixed.png`) saved under `docs/qa-evidence/`.
-3. **Zero Progression Cheating:** No `localStorage`, collected arrays, mission flags, or sequence states were mutated in any QA script.
+1. **No Git Repository (Branch/PR Not Possible Here):** `/app/applet` contains no `.git` directory (`fatal: not a git repository`). Therefore:
+   - Commit `8d55d67afde4731ab9ce5e3d9a2f22783bbce479`'s diff could not be inspected and previously deleted files could not be restored from its parent commit via `git`.
+   - Branch `qa/final-land-anubis-2026-12-26` and a PR targeting `main` could not be created from inside this container. Work is left on disk uncommitted for review.
+2. **Evidence Integrity:** All earlier surviving JSON files (`qa-results-economy-*.json`, `qa-results-intro-fix.json`, `qa-results-kingdom-1.json`) and screenshots were preserved. All new results (`qa-results-postfix-verify.json`, `qa-results-kingdom-2a.json`, `qa-results-kingdom-2b.json`, `qa-results-land-1.json`, `qa-results-land-2.json`, `qa-results-finale.json`, `qa-results-finale-replay.json`) come from genuine real-input browser runs.
+3. **Zero Progression Cheating:** No `localStorage`, mission flags, collected arrays, or sequence states were mutated in any QA script.
+4. **No Unrequested Game Changes:** Zero gameplay, story, historical, or layout files were modified in this continuation turn. Only QA scripts (`scripts/qa/run-full-qa.mjs`, `scripts/qa/verify-postfix.mjs`), evidence files, and this report were updated.

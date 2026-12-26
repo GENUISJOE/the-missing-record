@@ -1,0 +1,62 @@
+{
+  "stage": "land-2",
+  "fromCheckpoint": "/app/applet/.scratch/qa_checkpoints/after_land_p1.json",
+  "viewport": "800x500",
+  "baseUrl": "http://127.0.0.1:4195",
+  "counts": {
+    "PASS": 5,
+    "FAIL": 0,
+    "NOT TESTED": 0
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "consoleWarnings": [
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/horemheb/horemheb-before-amun.glb",
+      "[Archive gallery] Expected a GLB but received HTML: http://127.0.0.1:4195/models/hatshepsut/kneeling_statue_of_hatshepsut.glb"
+    ],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "results": [
+    {
+      "stage": "land",
+      "name": "Enter LAND via open Archive gate",
+      "status": "PASS",
+      "detail": "activeWorld=land",
+      "shot": null,
+      "at": "+35.4s"
+    },
+    {
+      "stage": "land",
+      "name": "LAND Field of Reeds clues collected (3/3)",
+      "status": "PASS",
+      "detail": "{\"clues\":[\"land-clue-bridge\",\"land-clue-marsh\",\"land-clue-stela\"]}",
+      "shot": null,
+      "at": "+143.4s"
+    },
+    {
+      "stage": "land",
+      "name": "LAND Missing Papyrus pickup & mission complete",
+      "status": "PASS",
+      "detail": "{\"missionComplete\":true,\"collected\":[\"land-seal-fragment\"]}",
+      "shot": null,
+      "at": "+172.2s"
+    },
+    {
+      "stage": "land",
+      "name": "Field of Reeds return archway teleports to entrance",
+      "status": "PASS",
+      "detail": "pos=(0,17.2)",
+      "shot": null,
+      "at": "+189.9s"
+    },
+    {
+      "stage": "land",
+      "name": "Return gateway transitions Land -> Archive & restores record",
+      "status": "PASS",
+      "detail": "{\"world\":\"archive\",\"missingRecordRestored\":true}",
+      "shot": null,
+      "at": "+191.4s"
+    }
+  ]
+}
