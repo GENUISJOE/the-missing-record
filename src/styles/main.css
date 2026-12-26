@@ -2876,6 +2876,11 @@ body.clean-capture .confirm-modal {
     display: none !important;
   }
 
+  /* Keep the header/menu above the mobile map overlay so it remains usable while the map is open. */
+  body.has-touch .archive-header {
+    z-index: 12;
+  }
+
   body.has-touch .settings-button {
     min-width: 40px;
     min-height: 40px;
