@@ -1,41 +1,67 @@
-# The Missing Record — delivery outcomes
+# THE MISSING RECORD — Active TODO
 
-## Authoritative project and collaboration
+**Last updated:** 2026-12-26
+**Scope:** Current, outstanding work only. The implemented game and historical QA findings are documented separately; this file is no longer the original Archive-only implementation checklist.
 
-- Continue the existing Manus project at `/home/ubuntu/missingrecord`; do not replace the separate Babylon.js project.
-- The authoritative runtime is Three.js + TypeScript + Vite. Babylon.js 9.38 and React 19 are not used by this project, and the deliverable does not claim compatibility with them.
-- The supplied GitHub repository `https://github.com/GENUISJOE/the-missing-record.git` was inspected before integration. It is currently empty with no branch or commit, and no authenticated GitHub connector is available in this sandbox. No external contribution was merged or silently overwritten; Manus remains the authoritative source until a safe authenticated handoff is available.
+## Current implemented baseline
 
-## First playable level
+THE MISSING RECORD is a browser-based 3D educational history adventure built with Three.js, TypeScript, and Vite. The playable progression currently covers:
 
-- Replace the old Camera Studies and Catalogue showcase as the primary experience with a playable Archive Hub investigation level.
-- Preserve and substantially improve the monumental Egyptian direction: sandstone architecture, layered columns and lotus capitals, relief walls, statues, artefacts, entrance, evidence pedestal, atmospheric sunlight, shadows, restrained torch lighting, and coherent scale.
-- Provide a central Archive Hall, statue court, hieroglyph relief gallery, main entrance, distinct sections, and three sealed future gateways labelled THE LAND, THE ECONOMY, and THE KINGDOM. Future levels are not implemented.
-- Start with a clear fictional framing and objective: enter the archive, recover an incomplete record, investigate three clues, and reconstruct the first archive entry.
-- Provide interactive evidence, close-up inspection, collection, a compact HUD, evidence progress, an investigation notebook, a minimap/player marker, and localStorage progress persistence.
+1. **Archive Hub** — collect the initial three pieces of evidence and unlock the connected worlds.
+2. **ECONOMY** — complete 12 activities and collect five clues, return to the Archive, and deposit the missing register.
+3. **KINGDOM** — complete four representative-led missions, retain the Narmer Palette fragment, return to the Archive, and deposit it.
+4. **LAND** — complete the Judgment Hall challenge (including retry behavior), investigate the Field of Reeds, collect three clues and the Missing Papyrus, then return to the Archive.
+5. **Anubis Finale** — deposit the three required objects to trigger the finale, Archive collapse, Game Over, Replay, and Main Menu sequence.
 
-## Controls and input
+The detailed gameplay evidence and known test limitations are in [docs/QA_GAMEPLAY_REPORT.md](docs/QA_GAMEPLAY_REPORT.md). The latest recorded GitHub Actions verification for the current mainline changes is run [51988728759](https://github.com/GENUISJOE/the-missing-record/actions/runs/51988728759); its test/build and deployment jobs passed, including desktop/mobile and four-world smoke checks and the five-model gallery smoke test.
 
-- WASD / arrow keys move; mouse controls the camera through pointer lock; C toggles first-/third-person; Shift sprints; Space jumps; E or the touch inspect button interacts; Escape closes inspection/notebook or releases pointer lock; N opens the notebook.
-- Keep the logical player root independent from the camera and retain bounded movement plus pedestal collision handling.
-- Include touch controls for coarse-pointer/mobile surfaces where practical.
+## Outstanding work
 
-## Asset and provenance status
+### 1. Resolve third-party model licence questions before competition submission
 
-- Architecture, evidence pedestal, statues, reliefs, artifacts, materials, lighting, and fallback explorer are project-authored procedural Three.js assets with no external runtime asset licence to document.
-- Three planned quality-mode GLB jobs (evidence pedestal, royal seated statue, hieroglyph relief) were not submitted because each required 286 credits while 196 were available. No credits were charged.
-- The requested rigged humanoid explorer GLB was not submitted because it required 312 credits while 21 were available. No credits were charged; 291 additional credits would have been needed. The current third-person visual is an explicitly labelled procedural fallback, not a delivered rigged humanoid GLB, skeleton, or animation set.
-- `ASSET_CATALOG.md` is the authoritative asset and licence register; no provenance is fabricated.
+Do not describe the following models as fully cleared for the competition until the outstanding questions are resolved:
 
-## Validation checklist
+- **Kneeling statue of Hatshepsut** — the downloaded asset records a CC BY 4.0 label and an additional “non-commercial, study purposes only” statement.
+- **The Narmer Palette** — CC BY-NC-SA 4.0; the source description also says non-commercial, study purposes only.
+- **Statue of Osiris** — CC BY-NC-SA 4.0; the source description says non-commercial, study purposes only.
+- **Hathor – Louvre** — recorded in the project as CC BY-NC 4.0.
 
-- TypeScript typecheck and production build must pass after the playable-level integration.
-- Preview must serve on the configured port 3000, with HTTP checks for the root route and favicon.
-- Focused smoke test must cover boot/start, fictional framing, objective HUD, WASD movement, pointer lock/Escape, C camera toggle, approaching evidence, E inspection, collection, notebook/evidence count, minimap marker, localStorage persistence, mobile-sized controls, and console/page/network error absence.
-- Do not claim a Chromebook FPS target or other performance result without measuring the running game. Current performance is an optimization target, not a measured guarantee.
-- A 3-second headless Chromium sample on the local production preview measured approximately 1.9 FPS-equivalent at 1280×720 while Chromium reported SwiftShader software rendering. This is a diagnostic limitation of the validation environment, not a Chromebook benchmark; no smooth-FPS claim is made.
-- Before checkpointing: fetch `origin/main`, integrate only compatible changes, run the active Three.js asset sync only if a coherent managed asset batch exists, save with the managed Three.js helper, push the exact returned SHA to `origin/main`, and read back the exact release record. Do not publish without an explicit request.
+Peter Der Manuelian replied on 2026-12-26 that he is not in a position to grant use of his models for this project or prize submission. Do not describe that reply as a revocation of the licences already displayed on the source listings; equally, do not treat it as additional project-specific permission. The competition organiser's clarification and the Hathor creator/3DVF contact response were still outstanding at the time of this update.
 
-## Superseded showcase scope
+**Important project constraint:** Keep the original Narmer Palette model in place unless a replacement or removal is explicitly agreed. Do not silently substitute it.
 
-- The former Camera Studies rail, Catalogue drawer, and environment-showcase-only acceptance criteria are superseded as the main experience. Asset/provenance information remains documented in `ASSET_CATALOG.md` and the playable level retains the monumental environment direction.
+Reference: [CREDITS.md](CREDITS.md) and the individual model `license.txt` files.
+
+### 2. Complete the visual-quality backlog
+
+**General**
+- Improve the visual fidelity and consistency of the playable explorer, human NPCs, and animals.
+- Add visible first-person hands and forearms that match the explorer character and camera behavior.
+
+**ECONOMY**
+- Reduce the unwanted yellow/desert-like colour cast while preserving the intended Egyptian environment.
+- Review and correct the unclear object previously identified in the agricultural area.
+- Correct the NPC presentation previously identified as facing/staring toward the player in the supplied reference.
+- Reposition or remove the two middle pillars that obstruct the agricultural map among the four pillars.
+- Improve the ECONOMY return gate so it is clear, readable, and visually consistent with the other world transitions.
+
+Use the user's supplied screenshots and the existing world layout as references; do not guess which object or NPC was meant when the reference is unavailable.
+
+### 3. Perform a separate manual mobile playthrough
+
+The automated mobile smoke check passes, but the QA report records a separate manual interactive mobile-viewport playthrough as **NOT TESTED**. Complete a real touch-based playthrough covering movement, camera look, interaction, panels, world transitions, save persistence, and the complete progression as far as practical. Record device, browser, viewport, and any limitations.
+
+### 4. Measure performance on a real target device
+
+- Measure load time, frame pacing, memory behavior, and interaction responsiveness on a representative Chromebook/ChromeOS device.
+- Record the device, browser version, display resolution, and test conditions.
+- Do not turn the earlier SwiftShader headless diagnostic into a Chromebook performance claim. No unmeasured FPS target should be presented as achieved.
+
+## Working and release rules
+
+- Keep changes scoped to the specific outstanding item being addressed.
+- Preserve the current Three.js + TypeScript + Vite implementation; do not reintroduce the superseded Babylon.js/React project.
+- Run the relevant tests, typecheck, production build, and applicable browser smoke checks before merging.
+- Preserve historical QA evidence. Clearly distinguish a fixed product defect from a test-script issue and from a limitation of a local AI Studio/container snapshot.
+- Keep asset creators, source links, licence terms, and project-authored versus third-party contributions accurately documented.
+- Do not claim a rigged explorer GLB or animation set exists: the current explorer is a project-authored procedural fallback, and the planned rigged GLB was deferred.
