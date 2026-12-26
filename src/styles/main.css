@@ -2828,3 +2828,240 @@ body.clean-capture .confirm-modal {
 
 @keyframes game-over-fade { to { opacity: 1; } }
 @keyframes game-over-copy { to { opacity: 1; } }
+
+
+/* Minimal touch HUD: keep the 3D scene visible and group secondary actions. */
+.mobile-menu-icon,
+.mobile-menu-title,
+.mobile-menu-actions {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  body.has-touch .archive-header {
+    top: calc(10px + var(--safe-t));
+    left: calc(12px + var(--safe-l));
+    right: calc(12px + var(--safe-r));
+    align-items: center;
+    min-height: 40px;
+  }
+
+  body.has-touch .brand-lockup {
+    gap: 8px;
+  }
+
+  body.has-touch .brand-mark {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+
+  body.has-touch .brand-lockup strong {
+    font-size: 12px;
+  }
+
+  body.has-touch .brand-lockup small {
+    display: none;
+  }
+
+  body.has-touch .header-actions {
+    flex-wrap: nowrap;
+    max-width: none;
+    gap: 0;
+  }
+
+  body.has-touch .header-actions > .return-archive-button,
+  body.has-touch .header-actions > [data-action='notebook'],
+  body.has-touch .header-actions > .camera-chip {
+    display: none !important;
+  }
+
+  body.has-touch .settings-button {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 7px;
+    border-color: rgba(241, 202, 122, 0.55);
+    background: rgba(23, 18, 15, 0.82);
+  }
+
+  body.has-touch .settings-gear {
+    display: none;
+  }
+
+  body.has-touch .mobile-menu-icon {
+    display: inline;
+    font-size: 19px;
+    line-height: 1;
+  }
+
+  body.has-touch .settings-panel {
+    position: fixed;
+    top: calc(58px + var(--safe-t));
+    right: calc(12px + var(--safe-r));
+    left: calc(12px + var(--safe-l));
+    width: auto;
+    max-width: 420px;
+    margin-inline-start: auto;
+    padding: 12px;
+    z-index: 15;
+    background: rgba(18, 13, 10, 0.97);
+    border-color: rgba(241, 202, 122, 0.5);
+  }
+
+  body.has-touch .settings-head {
+    font-size: 12px;
+    padding-bottom: 8px;
+  }
+
+  body.has-touch .desktop-settings-title {
+    display: none;
+  }
+
+  body.has-touch .mobile-menu-title {
+    display: inline;
+  }
+
+  body.has-touch .mobile-menu-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  body.has-touch .mobile-menu-action {
+    min-height: 42px;
+    justify-content: center;
+    padding: 8px 9px;
+    font-size: 11px;
+    white-space: normal;
+    text-align: center;
+  }
+
+  body.has-touch .mobile-return-action {
+    display: none;
+  }
+
+  #ui[data-world='land'].has-touch .mobile-return-action,
+  #ui[data-world='economy'].has-touch .mobile-return-action,
+  #ui[data-world='kingdom'].has-touch .mobile-return-action {
+    display: inline-flex;
+  }
+
+  body.has-touch .objective-card,
+  #ui.has-touch .objective-card {
+    top: calc(60px + var(--safe-t));
+    right: calc(12px + var(--safe-r));
+    left: calc(12px + var(--safe-l));
+    width: auto;
+    max-width: none;
+    padding: 7px 10px;
+    background: rgba(23, 18, 15, 0.76);
+    border-inline-start-width: 2px;
+  }
+
+  body.has-touch .objective-card .eyebrow,
+  body.has-touch .objective-card .kingdom-missions-bar,
+  body.has-touch .objective-card .land-stages-bar,
+  body.has-touch .objective-card .evidence-progress {
+    display: none !important;
+  }
+
+  body.has-touch .objective-card .world-identity {
+    margin-bottom: 2px;
+    font-size: 9px;
+  }
+
+  body.has-touch .objective-card p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  body.has-touch .archive-status {
+    display: none !important;
+  }
+
+  body.has-touch .archive-map {
+    display: none;
+    position: fixed;
+    top: calc(112px + var(--safe-t));
+    right: calc(12px + var(--safe-r));
+    left: calc(12px + var(--safe-l));
+    bottom: auto;
+    width: auto;
+    max-width: 420px;
+    margin-inline-start: auto;
+    padding: 10px;
+    background: rgba(18, 13, 10, 0.96);
+    border-color: rgba(241, 202, 122, 0.52);
+    z-index: 9;
+    pointer-events: auto;
+  }
+
+  body.has-touch .archive-map.mobile-map-open {
+    display: block;
+  }
+
+  body.has-touch .archive-map.mobile-map-open .map-viewport {
+    height: min(190px, 27vh);
+  }
+
+  body.has-touch .archive-map.is-expanded {
+    display: block;
+    top: 50%;
+    right: auto;
+    left: 50%;
+    width: min(560px, calc(100vw - 24px));
+    margin: 0;
+  }
+
+  body.has-touch .interaction-prompt {
+    bottom: calc(146px + var(--safe-b));
+    left: 50%;
+    max-width: min(66vw, 320px);
+    min-height: 32px;
+    padding: 6px 9px;
+    gap: 7px;
+    white-space: normal;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1.35;
+    z-index: 6;
+  }
+
+  body.has-touch .touch-stick {
+    top: auto;
+    left: calc(68px + var(--safe-l));
+    bottom: calc(72px + var(--safe-b));
+    width: 100px;
+    height: 100px;
+    transform: translate(-50%, 0);
+    opacity: 0.58;
+  }
+
+  body.has-touch .touch-stick i {
+    width: 38px;
+    height: 38px;
+  }
+
+  body.has-touch .touch button {
+    bottom: calc(74px + var(--safe-b));
+    width: 58px;
+    height: 58px;
+    font-size: 11px;
+    background: rgba(23, 18, 15, 0.76);
+  }
+
+  body.has-touch .touch button[data-touch='jump'] {
+    right: calc(82px + var(--safe-r));
+  }
+
+  body.has-touch .touch button[data-touch='interact'],
+  body.has-touch .touch button[data-touch='dash'] {
+    right: calc(14px + var(--safe-r));
+    bottom: calc(74px + var(--safe-b));
+  }
+}
