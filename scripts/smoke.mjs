@@ -248,18 +248,47 @@ try {
     const touchButtons = [...document.querySelectorAll('.touch button[data-touch]')]
     const objective = document.querySelector('.objective-card')?.getBoundingClientRect()
     const actions = document.querySelector('.header-actions')?.getBoundingClientRect()
+    const map = document.querySelector('.archive-map')
+    const status = document.querySelector('.archive-status')
+    const menuButton = document.querySelector('.settings-button')
+    const directActions = [
+      document.querySelector('.header-actions > [data-action="notebook"]'),
+      document.querySelector('.header-actions > .camera-chip'),
+      document.querySelector('.header-actions > .return-archive-button'),
+    ]
     return {
       touchDisplay: touch ? getComputedStyle(touch).display : 'missing',
       hasTouchClass: document.body.classList.contains('has-touch'),
       touchButtons: touchButtons.length,
       touchButtonsInteractive: touchButtons.every(button => getComputedStyle(button).pointerEvents === 'auto'),
       objectiveInsideViewport: Boolean(objective && objective.left >= 0 && objective.right <= innerWidth + 1),
+      objectiveCompact: Boolean(objective && objective.height <= 88),
       actionsInsideViewport: Boolean(actions && actions.left >= 0 && actions.right <= innerWidth + 1),
+      mapHiddenByDefault: Boolean(map && getComputedStyle(map).display === 'none'),
+      statusHidden: Boolean(status && getComputedStyle(status).display === 'none'),
+      menuButtonVisible: Boolean(menuButton && getComputedStyle(menuButton).display !== 'none'),
+      secondaryActionsHidden: directActions.every(el => !el || getComputedStyle(el).display === 'none'),
     }
   })
   if (mobileLayout.touchDisplay === 'none' || !mobileLayout.hasTouchClass) throw new Error('mobile touch controls did not activate on a coarse-pointer device')
   if (mobileLayout.touchButtons < 2 || !mobileLayout.touchButtonsInteractive) throw new Error('mobile jump/dash buttons are missing or not interactive')
   if (!mobileLayout.objectiveInsideViewport || !mobileLayout.actionsInsideViewport) throw new Error('mobile HUD extends beyond the viewport')
+  if (!mobileLayout.objectiveCompact || !mobileLayout.mapHiddenByDefault || !mobileLayout.statusHidden) throw new Error('mobile HUD is not in its compact default state')
+  if (!mobileLayout.menuButtonVisible || !mobileLayout.secondaryActionsHidden) throw new Error('mobile secondary actions are not consolidated into the menu')
+
+  await mobilePage.locator('.settings-button').click()
+  await mobilePage.waitForFunction(() => document.querySelector('.settings-panel')?.getAttribute('aria-hidden') === 'false')
+  const mobileMenuWorks = await mobilePage.locator('.mobile-menu-actions').evaluate(el => getComputedStyle(el).display !== 'none')
+  if (!mobileMenuWorks) throw new Error('mobile secondary-action menu did not open')
+
+  await mobilePage.locator('[data-action="mobile-map"]').click()
+  const mobileMapOpens = await mobilePage.locator('.archive-map').evaluate(el => getComputedStyle(el).display !== 'none')
+  if (!mobileMapOpens) throw new Error('mobile map did not open from the menu')
+  await mobilePage.locator('.settings-button').click()
+  await mobilePage.locator('[data-action="mobile-map"]').click()
+  const mobileMapCloses = await mobilePage.locator('.archive-map').evaluate(el => getComputedStyle(el).display === 'none')
+  if (!mobileMapCloses) throw new Error('mobile map did not close from the menu')
+
   await mobilePage.screenshot({ path: `${out}/06-mobile-hud.png` })
 
   console.log('smoke: mobile — checking joystick')
