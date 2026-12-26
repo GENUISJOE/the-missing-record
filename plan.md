@@ -1,7 +1,7 @@
 # THE MISSING RECORD — Current Project Plan
 
-**Status snapshot:** 2026-12-26  
-**Project:** Browser-based 3D educational history adventure inspired by ancient Egypt.  
+**Status snapshot:** 2026-12-26
+**Project:** Browser-based 3D educational history adventure inspired by ancient Egypt.
 **Primary runtime:** Three.js + TypeScript + Vite.
 
 This document describes the game as it currently exists and the direction for its remaining work. It replaces the superseded initial plan that described only an Archive Hub prototype with three future gateways.
