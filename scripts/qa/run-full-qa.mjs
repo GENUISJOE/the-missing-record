@@ -213,7 +213,7 @@ async function bootGame(page, baseUrl, clearStorage) {
   await page.click('[data-action="enter"]')
   await page.waitForFunction(() => {
     const ov = document.querySelector('.archive-intro')
-    return !ov || ov.classList.contains('is-hidden')
+    return !ov || !ov.classList.contains('is-active')
   }, { timeout: 15000 }).catch(() => {})
   await waitFrames(page, 5)
   const frameMs = await page.evaluate(() => new Promise((res) => {
@@ -1173,23 +1173,68 @@ async function runFinaleStage(page, ctx, buttonMode = 'menu') {
   record('finale', 'Finale completes to Game Over screen', end.seq.finaleCompleted && end.gameOverOpen && end.hasReplayBtn && end.hasMenuBtn ? 'PASS' : 'FAIL', JSON.stringify(end), await captureShot(page, 'qa_finale_gameover.png'))
 
   // Test requested Game Over action button click
-  if (buttonMode === 'menu' && end.hasMenuBtn) {
+  if ((buttonMode === 'menu' || buttonMode === 'menu-verify') && end.hasMenuBtn) {
     await page.locator('[data-action="main-menu"]').first().click()
-    await waitFrames(page, 6)
     await page.waitForFunction(() => !document.querySelector('.game-over-screen'), { timeout: 10000 }).catch(() => {})
+    await page.waitForFunction(() => {
+      const intro = document.querySelector('.archive-intro')
+      if (!intro || !intro.classList.contains('is-active')) return false
+      return Number.parseFloat(getComputedStyle(intro).opacity) >= 0.99
+    }, { timeout: 5000 }).catch(() => {})
+    await waitFrames(page, 4)
     const afterMenu = await page.evaluate(() => {
       const intro = document.querySelector('.archive-intro')
+      const shell = document.querySelector('.archive-shell')
       const btn = document.querySelector('.enter-button[data-action="enter"]')
+      const introStyle = intro ? getComputedStyle(intro) : null
+      const introRect = intro ? intro.getBoundingClientRect() : null
+      const btnStyle = btn ? getComputedStyle(btn) : null
+      const btnRect = btn ? btn.getBoundingClientRect() : null
+      const seq = window.__game.scene.archiveSequenceState
       return {
         gameOverOpen: Boolean(document.querySelector('.game-over-screen')),
-        introVisible: Boolean(intro && !intro.classList.contains('is-hidden')),
-        enterBtnVisible: Boolean(btn && btn.getBoundingClientRect().height > 0),
+        introSelector: '.archive-intro',
+        introClassName: intro ? intro.className : null,
+        introHasIsActive: Boolean(intro && intro.classList.contains('is-active')),
+        introComputedVisibility: introStyle ? introStyle.visibility : null,
+        introComputedDisplay: introStyle ? introStyle.display : null,
+        introComputedOpacity: introStyle ? Number.parseFloat(introStyle.opacity) : null,
+        introRect: introRect ? { top: Math.round(introRect.top), bottom: Math.round(introRect.bottom), left: Math.round(introRect.left), right: Math.round(introRect.right), width: Math.round(introRect.width), height: Math.round(introRect.height) } : null,
+        shellHasIsLive: Boolean(shell && shell.classList.contains('is-live')),
+        shellAriaHidden: shell ? shell.getAttribute('aria-hidden') : null,
+        enterBtnVisible: Boolean(btn && btnStyle && btnStyle.visibility === 'visible' && btnStyle.display !== 'none' && btnRect && btnRect.width > 0 && btnRect.height > 0),
+        enterBtnDisabled: btn ? Boolean(btn.disabled) : null,
+        enterBtnComputedVisibility: btnStyle ? btnStyle.visibility : null,
+        enterBtnComputedDisplay: btnStyle ? btnStyle.display : null,
+        enterBtnRect: btnRect ? { top: Math.round(btnRect.top), bottom: Math.round(btnRect.bottom), left: Math.round(btnRect.left), right: Math.round(btnRect.right), width: Math.round(btnRect.width), height: Math.round(btnRect.height) } : null,
         world: window.__game.worlds.activeWorld,
-        deposited: window.__game.scene.archiveSequenceState.deposited,
+        deposited: seq.deposited,
+        finaleStarted: seq.finaleStarted,
+        finaleCompleted: seq.finaleCompleted,
         finalePhase: window.__game.scene.finalePhase,
       }
     })
-    record('finale', 'Game Over Main Menu button resets cleanly to intro screen', !afterMenu.gameOverOpen && afterMenu.introVisible && afterMenu.world === 'archive' ? 'PASS' : 'FAIL', JSON.stringify(afterMenu), await captureShot(page, 'qa_finale_main_menu.png'))
+    const introActuallyVisible = Boolean(
+      afterMenu.introHasIsActive
+      && afterMenu.introComputedVisibility === 'visible'
+      && afterMenu.introComputedDisplay !== 'none'
+      && (afterMenu.introComputedOpacity ?? 0) >= 0.99
+      && (afterMenu.introRect?.width ?? 0) > 0
+      && (afterMenu.introRect?.height ?? 0) > 0,
+    )
+    const menuOk = Boolean(
+      !afterMenu.gameOverOpen
+      && introActuallyVisible
+      && !afterMenu.shellHasIsLive
+      && afterMenu.enterBtnVisible
+      && afterMenu.world === 'archive'
+      && (afterMenu.deposited?.length ?? 0) === 0
+      && !afterMenu.finaleStarted
+      && !afterMenu.finaleCompleted
+      && afterMenu.finalePhase === 'idle',
+    )
+    const shotName = buttonMode === 'menu-verify' ? 'qa_finale_main_menu_verified.png' : 'qa_finale_main_menu.png'
+    record('finale', 'Game Over Main Menu button resets cleanly to intro screen', menuOk ? 'PASS' : 'FAIL', JSON.stringify(afterMenu), await captureShot(page, shotName))
   } else if (buttonMode === 'replay' && end.hasReplayBtn) {
     await page.locator('[data-action="replay-game"]').first().click()
     await waitFrames(page, 6)
@@ -1199,7 +1244,7 @@ async function runFinaleStage(page, ctx, buttonMode = 'menu') {
       const intro = document.querySelector('.archive-intro')
       return {
         gameOverOpen: Boolean(document.querySelector('.game-over-screen')),
-        introHidden: Boolean(!intro || intro.classList.contains('is-hidden')),
+        introHidden: Boolean(!intro || !intro.classList.contains('is-active')),
         world: window.__game.worlds.activeWorld,
         deposited: window.__game.scene.archiveSequenceState.deposited,
         collected: [...(window.__game.scene.collectedIds || [])],
@@ -1277,6 +1322,8 @@ try {
     await runLandStage(page, ctx, '2')
   } else if (STAGE === 'finale') {
     await runFinaleStage(page, ctx, 'menu')
+  } else if (STAGE === 'finale-menu-verify') {
+    await runFinaleStage(page, ctx, 'menu-verify')
   } else if (STAGE === 'finale-replay') {
     await runFinaleStage(page, ctx, 'replay')
   } else {
