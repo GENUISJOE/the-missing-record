@@ -13,7 +13,12 @@ import {
   LandWorld,
 } from '../src/game/worlds/land'
 import { GOD_STATUE_PLACEMENTS } from '../src/game/worlds/land/god-statues'
-import { JUDGMENT_CHALLENGE } from '../src/game/worlds/land/types'
+import {
+  ASSESSORS_OF_MAAT,
+  ASSESSORS_OF_MAAT_SOURCE,
+  JUDGMENT_CHALLENGE,
+  type AssessorIconography,
+} from '../src/game/worlds/land/types'
 
 function answerAllJudgmentStages(land: LandWorld): boolean {
   for (const stage of JUDGMENT_CHALLENGE.stages.filter(item => (item.options?.length ?? 0) > 0)) {
@@ -272,6 +277,38 @@ describe('LAND World architecture, educational fidelity & progression', () => {
       if (obj.name.startsWith('Assessor_')) assessorsFound.add(obj.name)
     })
     expect(assessorsFound.size).toBe(42)
+
+    // Verify historical witness metadata, schema, sequence, IDs, iconography, and associatedPlace
+    const validIconography = new Set<AssessorIconography>(['human', 'jackal', 'hawk', 'ibis', 'ram', 'uraeus'])
+    expect(ASSESSORS_OF_MAAT).toHaveLength(42)
+    expect(ASSESSORS_OF_MAAT_SOURCE.manuscript).toBe('Papyrus of Maiherperi')
+    expect(ASSESSORS_OF_MAAT_SOURCE.text).toBe('Book of the Dead, Chapter 125B')
+    expect(ASSESSORS_OF_MAAT_SOURCE.url).toBe('https://www.ucl.ac.uk/museums-static/digitalegypt/literature/religious/bd125b.html')
+
+    const seenIds = new Set<string>()
+    ASSESSORS_OF_MAAT.forEach((assessor, i) => {
+      expect(assessor.index).toBe(i + 1)
+      expect(seenIds.has(assessor.id)).toBe(false)
+      seenIds.add(assessor.id)
+      expect(assessor.id).toBe(`Assessor_${String(i + 1).padStart(2, '0')}`)
+      expect(validIconography.has(assessor.iconography)).toBe(true)
+      expect(assessor.associatedPlace.trim().length).toBeGreaterThan(0)
+      expect('nome' in assessor).toBe(false)
+      expect(assessor.name.trim().length).toBeGreaterThan(0)
+      expect(assessor.sourceTransliteration.trim().length).toBeGreaterThan(0)
+      expect(assessor.englishGloss.trim().length).toBeGreaterThan(0)
+      expect(assessor.manuscript).toBe('Papyrus of Maiherperi')
+    })
+    expect(seenIds.size).toBe(42)
+
+    // Verify specifically corrected entries (#10, #17, #19, #20, #21, #37) match the Maiherperi witness
+    expect(ASSESSORS_OF_MAAT[9].sourceTransliteration).toBe('i.wd-nsr pr m Hwt-kA-ptH')
+    expect(ASSESSORS_OF_MAAT[16].name).toBe('الشاحب')
+    expect(ASSESSORS_OF_MAAT[16].sourceTransliteration).toBe('i.aAdy pr m iwnw')
+    expect(ASSESSORS_OF_MAAT[18].sourceTransliteration).toBe('i.wAmmty pr m xbt')
+    expect(ASSESSORS_OF_MAAT[19].sourceTransliteration).toBe('i.mAA-int.f pr m pr-mnw')
+    expect(ASSESSORS_OF_MAAT[20].sourceTransliteration).toBe('i.Hry wrw pr m iAmt')
+    expect(ASSESSORS_OF_MAAT[36].sourceTransliteration).toBe('i.ihy pr m nw')
 
     const doorCollider = land.getCollisionContext().colliders.find(c => c.x === 0 && c.z === -225.5)!
     expect(doorCollider.active).toBe(true)

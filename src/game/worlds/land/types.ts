@@ -185,57 +185,87 @@ export const LAND_EVIDENCE_RECORD: WorldEvidenceRecord = {
 
 export type AssessorIconography = 'human' | 'jackal' | 'hawk' | 'ibis' | 'ram' | 'uraeus'
 
+/**
+ * Source attribution for the 42 Assessors of Ma'at data below.
+ *
+ * Manuscript: Papyrus of Maiherperi (mid-Eighteenth Dynasty).
+ * Text: Book of the Dead, Chapter 125B (Declarations of Innocence / "Negative Confession").
+ * Source: UCL Digital Egypt for Universities (bd125b.html).
+ *
+ * IMPORTANT: Other Book of the Dead manuscripts (e.g., Papyrus of Nu, Papyrus of Ani)
+ * can differ in sequence, wording, associated places, and number of declarations.
+ * This list follows the Papyrus of Maiherperi witness specifically and must not be
+ * treated as the only valid ancient Egyptian manuscript tradition.
+ *
+ * Note on `associatedPlace`: replaces the earlier `nome` property because many entries
+ * refer to sanctuaries, mythical/cosmic locations, shrines, or towns rather than
+ * administrative Egyptian nomes.
+ */
+export const ASSESSORS_OF_MAAT_SOURCE = {
+  manuscript: 'Papyrus of Maiherperi',
+  date: 'mid-Eighteenth Dynasty',
+  text: 'Book of the Dead, Chapter 125B',
+  source: 'UCL Digital Egypt for Universities',
+  url: 'https://www.ucl.ac.uk/museums-static/digitalegypt/literature/religious/bd125b.html',
+  variationNote: 'Other Book of the Dead manuscripts can differ in sequence, wording, associated places, and number of declarations.',
+} as const
+
 export type AssessorRecord = {
   index: number
   id: string
   name: string
-  nome: string
+  associatedPlace: string
+  sourceTransliteration: string
+  englishGloss: string
+  manuscript: typeof ASSESSORS_OF_MAAT_SOURCE.manuscript
   iconography: AssessorIconography
 }
 
+// تتبع هذه القائمة شاهد بردية مايحربري (منتصف الأسرة الثامنة عشرة)، الفصل 125ب من كتاب الموتى،
+// وفق تفريغ UCL Digital Egypt. وتختلف مخطوطات كتاب الموتى الأخرى في الترتيب والصياغة والأماكن المرتبطة وعدد الإقرارات.
 export const ASSESSORS_OF_MAAT: ReadonlyArray<AssessorRecord> = [
-  { index: 1, id: 'Assessor_01', name: 'بعيد الخطى', nome: 'أون (هليوبوليس)', iconography: 'human' },
-  { index: 2, id: 'Assessor_02', name: 'محتضن اللهب', nome: 'خري عشا', iconography: 'uraeus' },
-  { index: 3, id: 'Assessor_03', name: 'طويل الأنف', nome: 'خمنو (الأشمونين)', iconography: 'ibis' },
-  { index: 4, id: 'Assessor_04', name: 'آكل الظلال', nome: 'غير محدد', iconography: 'jackal' },
-  { index: 5, id: 'Assessor_05', name: 'مريع المظهر', nome: 'رستاو', iconography: 'ram' },
-  { index: 6, id: 'Assessor_06', name: 'ذو الأسدين', nome: 'السماء المقدسة', iconography: 'hawk' },
-  { index: 7, id: 'Assessor_07', name: 'ذي العينين الناريتين', nome: 'لوتوبوليس', iconography: 'uraeus' },
-  { index: 8, id: 'Assessor_08', name: 'الملتهب', nome: 'ختخت', iconography: 'human' },
-  { index: 9, id: 'Assessor_09', name: 'كاسر العظام', nome: 'إهناسيا', iconography: 'jackal' },
-  { index: 10, id: 'Assessor_10', name: 'الموقد للهب', nome: 'منف (ممفيس)', iconography: 'human' },
-  { index: 11, id: 'Assessor_11', name: 'صاحب الكهف', nome: 'أمنتت (الغرب)', iconography: 'ram' },
-  { index: 12, id: 'Assessor_12', name: 'أبيض الأسنان', nome: 'تا-شي (الفيوم)', iconography: 'jackal' },
-  { index: 13, id: 'Assessor_13', name: 'المنتقم بالدم', nome: 'بيت القربان', iconography: 'hawk' },
-  { index: 14, id: 'Assessor_14', name: 'آكل الأحشاء', nome: 'ثلاثية مابيت', iconography: 'uraeus' },
-  { index: 15, id: 'Assessor_15', name: 'رب الحق (ماعت)', nome: 'قاعة ماعت', iconography: 'human' },
-  { index: 16, id: 'Assessor_16', name: 'العابر', nome: 'بوباستيس (تل بسطة)', iconography: 'ibis' },
-  { index: 17, id: 'Assessor_17', name: 'الشاحب', nome: 'أون', iconography: 'human' },
-  { index: 18, id: 'Assessor_18', name: 'المنحرف', nome: 'أنجت', iconography: 'uraeus' },
-  { index: 19, id: 'Assessor_19', name: 'البصير ليلاً', nome: 'تجهنت', iconography: 'hawk' },
-  { index: 20, id: 'Assessor_20', name: 'المتصفح بعمق', nome: 'وونو', iconography: 'ibis' },
-  { index: 21, id: 'Assessor_21', name: 'آمر الكائنات', nome: 'ختيت', iconography: 'ram' },
-  { index: 22, id: 'Assessor_22', name: 'المتراجع', nome: 'بوه', iconography: 'human' },
-  { index: 23, id: 'Assessor_23', name: 'ناشر الغضب', nome: 'وري', iconography: 'jackal' },
-  { index: 24, id: 'Assessor_24', name: 'الطفل المقدس', nome: 'أون-ت', iconography: 'human' },
-  { index: 25, id: 'Assessor_25', name: 'الناطق بالحق', nome: 'ونسي', iconography: 'ibis' },
-  { index: 26, id: 'Assessor_26', name: 'مبعثر الكلمات', nome: 'بسيت', iconography: 'hawk' },
-  { index: 27, id: 'Assessor_27', name: 'المبيد للمعتدين', nome: 'بر-ور', iconography: 'ram' },
-  { index: 28, id: 'Assessor_28', name: 'صاحب الوجهين', nome: 'كهف أون', iconography: 'uraeus' },
-  { index: 29, id: 'Assessor_29', name: 'منادي الأقاليم', nome: 'حكا-إيبت', iconography: 'human' },
-  { index: 30, id: 'Assessor_30', name: 'المتأمل في النور', nome: 'سايس (صا الحجر)', iconography: 'hawk' },
-  { index: 31, id: 'Assessor_31', name: 'سيد القرون', nome: 'أسبت', iconography: 'ram' },
-  { index: 32, id: 'Assessor_32', name: 'رب البصيرة', nome: 'وتجست', iconography: 'ibis' },
-  { index: 33, id: 'Assessor_33', name: 'مراقب القرابين', nome: 'تبتي', iconography: 'human' },
-  { index: 34, id: 'Assessor_34', name: 'مرفوع الرأس', nome: 'جيفا-إيبي', iconography: 'uraeus' },
-  { index: 35, id: 'Assessor_35', name: 'السائر إلى الخلف', nome: 'نتجت', iconography: 'jackal' },
-  { index: 36, id: 'Assessor_36', name: 'رب الصلاح', nome: 'تي-بحت', iconography: 'human' },
-  { index: 37, id: 'Assessor_37', name: 'متتبع الخطى', nome: 'حير-إب', iconography: 'hawk' },
-  { index: 38, id: 'Assessor_38', name: 'قاضي الأرواح', nome: 'حتب-ني', iconography: 'ibis' },
-  { index: 39, id: 'Assessor_39', name: 'الرب القوي', nome: 'أخيم', iconography: 'ram' },
-  { index: 40, id: 'Assessor_40', name: 'أمين الكنوز', nome: 'أختي', iconography: 'human' },
-  { index: 41, id: 'Assessor_41', name: 'رئيس العرش', nome: 'تا-ميمو', iconography: 'uraeus' },
-  { index: 42, id: 'Assessor_42', name: 'قاهر الباطل', nome: 'الجبل الصامت', iconography: 'jackal' },
+  { index: 1, id: 'Assessor_01', name: 'واسع الخطوة', associatedPlace: 'أون (إيونو / هليوبوليس)', sourceTransliteration: 'i.wsx nmt m iwnw', englishGloss: 'Broad of step / far-strider; Iunu (Heliopolis)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 2, id: 'Assessor_02', name: 'محتضن اللهب', associatedPlace: 'خري-عحا', sourceTransliteration: 'i.Hpt sDt prt m Xr-aHA', englishGloss: 'Flame-embracer; Kheraha', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 3, id: 'Assessor_03', name: 'ذو الأنف (المنقار)', associatedPlace: 'خمنو (الأشمونين)', sourceTransliteration: 'i.fndy pr m xmnw', englishGloss: 'Beaked / nosey one; Khemenu (Hermopolis)', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 4, id: 'Assessor_04', name: 'مبتلع الظلال', associatedPlace: 'الكهف (قرت)', sourceTransliteration: 'i.am-Swt pr m qrt', englishGloss: 'Swallower of shades; the cavern (Qeret)', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
+  { index: 5, id: 'Assessor_05', name: 'مريع الوجه', associatedPlace: 'را-ستاو', sourceTransliteration: 'i.nHA-Hr pr m r-sTAw', englishGloss: 'Terrible / flaming-faced one; Rosetjau', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 6, id: 'Assessor_06', name: 'روتي (الأسدان)', associatedPlace: 'السماء', sourceTransliteration: 'i.rwty pr m pt', englishGloss: 'Double Lion (Ruty); the sky', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 7, id: 'Assessor_07', name: 'ذي العينين كالسكاكين (الناريتين)', associatedPlace: 'خم (أوسيم / ليتوبوليس)', sourceTransliteration: 'i.irty.fy-m-ds pr m xm', englishGloss: 'Fiery-eyed / eyes-of-knives; Khem (Letopolis)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 8, id: 'Assessor_08', name: 'الملتهب', associatedPlace: 'ختخت', sourceTransliteration: 'i.nbi pr m xtxt', englishGloss: 'Flaming one; Khetkhet', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 9, id: 'Assessor_09', name: 'كاسر العظام', associatedPlace: 'حنن-نسوت (إهناسيا)', sourceTransliteration: 'i.sd-qsw pr m Hnn-nswt', englishGloss: 'Breaker of bones; Henennesut (Heracleopolis)', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
+  { index: 10, id: 'Assessor_10', name: 'قاذف اللهب', associatedPlace: 'حت-كا-بتاح (منف)', sourceTransliteration: 'i.wd-nsr pr m Hwt-kA-ptH', englishGloss: 'Fire-caster / flame-thrower; Hutkaptah (Memphis)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 11, id: 'Assessor_11', name: 'ساكن الكهف', associatedPlace: 'الغرب (إمنتت)', sourceTransliteration: 'i.qrrty pr m imnt', englishGloss: 'Cavern-dweller; the West (Imentet)', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 12, id: 'Assessor_12', name: 'أبيض الأسنان', associatedPlace: 'تا-شي (الفيوم)', sourceTransliteration: 'i.HD-ibHw pr m tA-S', englishGloss: 'White-of-teeth; Ta-She (Faiyum)', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
+  { index: 13, id: 'Assessor_13', name: 'آكل الدم', associatedPlace: 'المذبح (نمت)', sourceTransliteration: 'i.wnm-snf pr m nmt', englishGloss: 'Blood-eater; the slaughterhouse (nmt)', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 14, id: 'Assessor_14', name: 'آكل الأحشاء', associatedPlace: 'مجلس الثلاثين (معبايت)', sourceTransliteration: 'i.wnm-bskw pr m mabAyt', englishGloss: 'Entrails-eater; the court of thirty (mabAyt)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 15, id: 'Assessor_15', name: 'رب الحق (ماعت)', associatedPlace: 'معاتي (الحقّين)', sourceTransliteration: 'i.nb-mAat pr m mAaty', englishGloss: 'Lord of truth; the Two Truths (Maaty)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 16, id: 'Assessor_16', name: 'الجوّال (تنيمي)', associatedPlace: 'باست (تل بسطة / بوباستيس)', sourceTransliteration: 'i.tnmy pr m bAst', englishGloss: 'Wanderer; Bast (Bubastis)', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 17, id: 'Assessor_17', name: 'الشاحب', associatedPlace: 'أون (إيونو)', sourceTransliteration: 'i.aAdy pr m iwnw', englishGloss: 'Pale one (aAdy); Iunu (Heliopolis)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 18, id: 'Assessor_18', name: 'دودو', associatedPlace: 'عنجتي (بوزيريس)', sourceTransliteration: 'i.dwdw pr m andty', englishGloss: 'Dwdw (epithet translated variously); Andjety (Busiris)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 19, id: 'Assessor_19', name: 'وأممتي', associatedPlace: 'خبت', sourceTransliteration: 'i.wAmmty pr m xbt', englishGloss: 'Wamemty (uncertain epithet); Khebet (tribunal / place of execution)', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 20, id: 'Assessor_20', name: 'رائي ما يجلبه', associatedPlace: 'بر-مين (أخميم)', sourceTransliteration: 'i.mAA-int.f pr m pr-mnw', englishGloss: 'He who sees what he brings; Per-Min (Akhmim)', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 21, id: 'Assessor_21', name: 'رئيس العظماء', associatedPlace: 'إيمت (إيمو)', sourceTransliteration: 'i.Hry wrw pr m iAmt', englishGloss: 'Chief of the great ones; Iamet (Imu)', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 22, id: 'Assessor_22', name: 'القالِب (خيمي)', associatedPlace: 'المكان العظيم (ست-ورت)', sourceTransliteration: 'i.xmy pr m st-wrt', englishGloss: 'Overturner (xmy); the Great Place (st-wrt)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 23, id: 'Assessor_23', name: 'مثير الضجيج (سد-خرو)', associatedPlace: 'وريت', sourceTransliteration: 'i.sd-xrw pr m wryt', englishGloss: 'Raiser of discord / controller of speech; Weryt', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
+  { index: 24, id: 'Assessor_24', name: 'الطفل', associatedPlace: 'حقا-عنج', sourceTransliteration: 'i.nxn pr m hqa-and', englishGloss: 'Child; Heqa-andj', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 25, id: 'Assessor_25', name: 'مبشّر الصوت (سر-خرو)', associatedPlace: 'ونسي', sourceTransliteration: 'i.sr-xrw pr m wnsy', englishGloss: 'Foreteller / orderer of speech; Wensy', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 26, id: 'Assessor_26', name: 'باستي', associatedPlace: 'شتايت (المقدس الخفي)', sourceTransliteration: 'i.bAsty pr m StAyt', englishGloss: 'Basty (one of Bast); the sanctuary / secret place (StAyt)', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 27, id: 'Assessor_27', name: 'وجهه خلفه', associatedPlace: 'تبحِت (الكهف)', sourceTransliteration: 'i.Hr.f-HA.f pr m tpHt', englishGloss: 'Face-behind-him; the cavern (tpHt)', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 28, id: 'Assessor_28', name: 'حارق القدمين (تا-ردوي)', associatedPlace: 'إخّو (الغسق / الظلام)', sourceTransliteration: 'i.tA-rdwy pr m ixxw', englishGloss: 'Scorch-legged / hot-footed one; the twilight (ixxw)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 29, id: 'Assessor_29', name: 'كنمتي', associatedPlace: 'كنمت', sourceTransliteration: 'i.knmty pr m knmt', englishGloss: 'Kenmety; Kenmet', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 30, id: 'Assessor_30', name: 'جالب قربانه (إن-حتبف)', associatedPlace: 'ساو (صا الحجر / سايس)', sourceTransliteration: 'i.in-Htp.f pr m sAw', englishGloss: 'Bringer of his offering; Sais (sAw)', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 31, id: 'Assessor_31', name: 'رب الوجوه', associatedPlace: 'دنفت (نجفت)', sourceTransliteration: 'i.nb-Hrw pr m dnft', englishGloss: 'Lord of faces; Nedjfet / Dnefet', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 32, id: 'Assessor_32', name: 'سخري', associatedPlace: 'تونت', sourceTransliteration: 'i.sxry pr m Twnt', englishGloss: 'sxry (uncertain epithet; cf. accuser); Tjunet', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 33, id: 'Assessor_33', name: 'ذو القرنين (عبوي)', associatedPlace: 'ساوتي (أسيوط)', sourceTransliteration: 'i.abwy pr m sAwty', englishGloss: 'Two-horned one (abwy); Sauty (Asyut)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 34, id: 'Assessor_34', name: 'نفرتم', associatedPlace: 'حت-كا-بتاح (منف)', sourceTransliteration: 'i.nfr-tm pr m Hwt-kA-ptH', englishGloss: 'Nefertem; Hutkaptah (Memphis)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 35, id: 'Assessor_35', name: 'تم-سب', associatedPlace: 'جدو (بوزيريس)', sourceTransliteration: 'i.tm-sp pr m ddw', englishGloss: 'Tem-sep; Djedu (Busiris)', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
+  { index: 36, id: 'Assessor_36', name: 'العامل بما في قلبه', associatedPlace: 'تبو', sourceTransliteration: 'i.ir-m-ib.f pr m Tbw', englishGloss: 'He who acts by his heart / will; Tjebu', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 37, id: 'Assessor_37', name: 'إيحي (المائي)', associatedPlace: 'نو (نون)', sourceTransliteration: 'i.ihy pr m nw', englishGloss: 'Ihy / watery one; Nu (Nun)', manuscript: 'Papyrus of Maiherperi', iconography: 'hawk' },
+  { index: 38, id: 'Assessor_38', name: 'نور الرعية (الناس)', associatedPlace: 'ونّف (كيانه)', sourceTransliteration: 'i.HD-rxyt pr m wnn.f', englishGloss: 'Light of the people; his being (wnn.f)', manuscript: 'Papyrus of Maiherperi', iconography: 'ibis' },
+  { index: 39, id: 'Assessor_39', name: 'مقرِن الخير (نحبت-نفرت)', associatedPlace: 'جم', sourceTransliteration: 'i.nHbt-nfrt pr m gm', englishGloss: 'Yoker of good / good-necked one; Gem', manuscript: 'Papyrus of Maiherperi', iconography: 'ram' },
+  { index: 40, id: 'Assessor_40', name: 'نحب-كاو', associatedPlace: 'المدينة (نيوت)', sourceTransliteration: 'i.nHb-kAw pr m niwt', englishGloss: 'Nehebkau; the town (niwt)', manuscript: 'Papyrus of Maiherperi', iconography: 'human' },
+  { index: 41, id: 'Assessor_41', name: 'مقدّس الرأس', associatedPlace: 'المدينة (نيوت)', sourceTransliteration: 'i.Dsr-tp pr m niwt', englishGloss: 'Sacred / distinct of head; the town (niwt)', manuscript: 'Papyrus of Maiherperi', iconography: 'uraeus' },
+  { index: 42, id: 'Assessor_42', name: 'جالب ملء ذراعه', associatedPlace: 'المدينة (نيوت)', sourceTransliteration: 'i.inn-a.f pr m niwt', englishGloss: 'Bringer of his armful; the town (niwt)', manuscript: 'Papyrus of Maiherperi', iconography: 'jackal' },
 ]
 
 export type JudgmentFocus = 'overview' | 'assessors' | 'scale' | 'thoth' | 'door'
