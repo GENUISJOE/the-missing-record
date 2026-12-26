@@ -1,6 +1,6 @@
 # THE MISSING RECORD — Active TODO
 
-**Last updated:** 2026-12-26  
+**Last updated:** 2026-12-26
 **Scope:** Current, outstanding work only. The implemented game and historical QA findings are documented separately; this file is no longer the original Archive-only implementation checklist.
 
 ## Current implemented baseline
