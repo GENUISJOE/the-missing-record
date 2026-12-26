@@ -139,6 +139,7 @@ export async function initGameDatabase(
   let timer: ReturnType<typeof setTimeout> | null = null
   let writeChain: Promise<boolean> = Promise.resolve(true)
   let closed = false
+  let closePromise: Promise<void> | null = null
 
   const scheduleFlush = () => {
     if (closed || !persistence) return
@@ -256,15 +257,29 @@ export async function initGameDatabase(
       lastError,
       summary: db.isClosed ? null : db.getSummary(),
     }),
-    close: async () => {
-      if (closed) return
-      if (dirty) await flush()
-      closed = true
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
-      db.close()
+    close: () => {
+      if (closePromise) return closePromise
+      closePromise = (async () => {
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+        }
+        try {
+          if (dirty) {
+            await flush()
+          } else {
+            await writeChain
+          }
+        } finally {
+          closed = true
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+          db.close()
+        }
+      })()
+      return closePromise
     },
   }
 }

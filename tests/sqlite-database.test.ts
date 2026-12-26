@@ -641,4 +641,80 @@ describe('Embedded SQLite database (sql.js + IndexedDB)', () => {
       await handle.close()
     }
   })
+
+  it('13. close() waits for an already in-flight save even after dirty becomes false', async () => {
+    const createDeferred = <T = void>() => {
+      let resolve!: (value: T | PromiseLike<T>) => void
+      const promise = new Promise<T>(r => { resolve = r })
+      return { promise, resolve }
+    }
+
+    const persistence = createFakePersistence()
+    let saveGate: {
+      started: ReturnType<typeof createDeferred<void>>
+      release: ReturnType<typeof createDeferred<void>>
+    } | null = null
+    let saveCalls = 0
+    const baseSave = persistence.save.bind(persistence)
+    persistence.save = async (snapshot: DatabaseSnapshot) => {
+      saveCalls += 1
+      if (saveGate) {
+        const activeGate = saveGate
+        saveGate = null
+        activeGate.started.resolve()
+        await activeGate.release.promise
+      }
+      await baseSave(snapshot)
+    }
+
+    const handle = await initGameDatabase({
+      persistence,
+      legacyStorage: createMemoryStorage(),
+      persistDebounceMs: 5000,
+    })
+    const savesAfterInit = saveCalls
+
+    // Arm explicit gate for the next save, change a setting, and start flush()
+    const started = createDeferred<void>()
+    const release = createDeferred<void>()
+    saveGate = { started, release }
+
+    handle.storage.setItem(MUTE_SETTING_KEY, '1')
+    const flushPromise = handle.flush()
+
+    // Wait until the fake IndexedDB adapter confirms save() has started (dirty is now false)
+    await started.promise
+
+    // Call close() while the save is still pending
+    let closeResolved = false
+    const closePromise = handle.close().then(() => {
+      closeResolved = true
+    })
+
+    // Yield microtasks and verify close() has NOT resolved and db is still open
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(closeResolved).toBe(false)
+    expect(handle.db!.isClosed).toBe(false)
+
+    // Release the pending save and verify both flush() and close() finish cleanly
+    release.resolve()
+    const [flushOk] = await Promise.all([flushPromise, closePromise])
+    expect(flushOk).toBe(true)
+    expect(closeResolved).toBe(true)
+    expect(handle.db!.isClosed).toBe(true)
+    expect(persistence.inFlightMax).toBe(1)
+    // No duplicate save triggered by close()
+    expect(saveCalls).toBe(savesAfterInit + 1)
+
+    // Reopen and confirm the changed setting survived in persisted SQLite bytes
+    const reopened = await initGameDatabase({ persistence, legacyStorage: createMemoryStorage() })
+    try {
+      expect(reopened.db!.getSetting('muted')).toBe('1')
+      expect(reopened.storage.getItem(MUTE_SETTING_KEY)).toBe('1')
+    } finally {
+      await reopened.close()
+    }
+  })
 })
