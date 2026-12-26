@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "@types/sql.js": "^1.16.1",
+    "sql.js": "^1.17.0",
     "three": "^0.186.1"
   },
   "devDependencies": {

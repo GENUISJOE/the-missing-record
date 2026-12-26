@@ -3,7 +3,8 @@ import { Audio, computeAudioEnvelope } from './engine/audio'
 import { Input, isInteractiveKeyTarget } from './engine/input'
 import { GameLoop } from './engine/loop'
 import { Renderer, loadInitialQuality, saveQuality } from './engine/renderer'
-import { createResilientStorage, type StorageAdapter, type Quality } from './engine/save'
+import { type StorageAdapter, type Quality } from './engine/save'
+import { initGameDatabase } from './engine/database'
 import { ArchiveScene, type EvidenceId, type EvidenceRecord, type StatueInfo } from './game/archive'
 import { loadLandState, saveLandState, type LandPersistentState } from './game/worlds/land-progress'
 import { LAND_EVIDENCE_ID } from './game/worlds/land'
@@ -84,7 +85,9 @@ function saveMuted(storage: StorageAdapter, muted: boolean): void {
 }
 
 async function boot(): Promise<void> {
-  const storage = createResilientStorage()
+  const dbHandle = await initGameDatabase()
+  dbHandle.attachLifecycleFlush()
+  const storage = dbHandle.storage
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!
   const input = new Input(canvas)
   let audio: Audio | undefined
@@ -128,7 +131,7 @@ async function boot(): Promise<void> {
     if (worlds) worlds.refreshQualitySettings()
     else scene.refreshQualitySettings()
     ui.setQuality(next)
-    if (persist) saveQuality(next)
+    if (persist) saveQuality(next, storage)
   }
 
   const toggleQuality = () => {
@@ -341,6 +344,7 @@ async function boot(): Promise<void> {
     ui.setEconomyNotebookEntries([])
     ui.clearPrompt('archive')
     ui.syncWorld(worlds.getHudState())
+    void dbHandle.flush()
     return true
   }
 
@@ -412,7 +416,7 @@ async function boot(): Promise<void> {
   ui.setBootProgress(0.12)
   await document.fonts.ready
   ui.setBootProgress(0.34)
-  const initialQuality = loadInitialQuality()
+  const initialQuality = loadInitialQuality(storage)
   renderer = new Renderer(canvas, initialQuality)
   ui.setQuality(initialQuality)
   ui.setBootProgress(0.56)
@@ -730,7 +734,7 @@ async function boot(): Promise<void> {
     if (live && !ui?.isBlockingInput && !scene?.isFinaleActive && !ui?.isGameOverOpen) input.lockPointer()
   })
 
-  ;(window as unknown as { __game: unknown }).__game = { scene, worlds, ui, input, renderer }
+  ;(window as unknown as { __game: unknown }).__game = { scene, worlds, ui, input, renderer, db: dbHandle }
 }
 
 boot().catch(error => {

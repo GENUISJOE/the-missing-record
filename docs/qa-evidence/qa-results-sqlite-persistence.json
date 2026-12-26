@@ -1,0 +1,198 @@
+{
+  "testedAt": "2026-12-26T12:07:19.176Z",
+  "baseUrl": "http://127.0.0.1:26331/",
+  "checks": [
+    {
+      "name": "legacy-localstorage-migration",
+      "status": "PASS",
+      "details": {
+        "diag": {
+          "backend": "sqlite-indexeddb",
+          "schemaVersion": 1,
+          "persistedToIndexedDb": true,
+          "lastPersistedAt": "2026-12-26T12:07:20.353Z",
+          "recoveredFromCorruption": false,
+          "migration": {
+            "status": "migrated",
+            "migratedKeys": [
+              "missing-record.archive-hub.progress.v1",
+              "missing-record.land.state.v2",
+              "missing-record.muted.v1",
+              "missing-record.quality.v1"
+            ],
+            "skippedKeys": [],
+            "backupRetained": true
+          },
+          "lastError": null,
+          "summary": {
+            "schemaVersion": 1,
+            "integrityOk": true,
+            "counts": {
+              "appState": 1,
+              "playerProfile": 1,
+              "worldProgress": 4,
+              "collectedEvidence": 3,
+              "completedActivities": 0,
+              "gameSettings": 2,
+              "schemaMigrations": 1
+            },
+            "migrationStatus": {
+              "version": 1,
+              "status": "completed",
+              "migratedAt": "2026-12-26T12:07:20.347Z",
+              "migratedKeys": [
+                "missing-record.archive-hub.progress.v1",
+                "missing-record.land.state.v2",
+                "missing-record.muted.v1",
+                "missing-record.quality.v1"
+              ],
+              "skippedKeys": [],
+              "backupRetained": true
+            }
+          }
+        },
+        "archiveCollected": [
+          "record-fragment"
+        ],
+        "localBackupIntact": true
+      }
+    },
+    {
+      "name": "indexeddb-sqlite-snapshot-written",
+      "status": "PASS",
+      "details": {
+        "byteLength": 65536,
+        "schemaVersion": 1,
+        "updatedAt": "2026-12-26T12:07:20.353Z",
+        "magic": "SQLite format 3"
+      }
+    },
+    {
+      "name": "collect-evidence-flush-and-clear-localstorage",
+      "status": "PASS",
+      "details": {
+        "flushed": true,
+        "collected": [
+          "record-fragment",
+          "missing-cartouche"
+        ],
+        "localStorageLength": 0
+      }
+    },
+    {
+      "name": "reload-recovery-from-indexeddb-without-localstorage",
+      "status": "PASS",
+      "details": {
+        "diag": {
+          "backend": "sqlite-indexeddb",
+          "schemaVersion": 1,
+          "persistedToIndexedDb": true,
+          "lastPersistedAt": null,
+          "recoveredFromCorruption": false,
+          "migration": {
+            "status": "no-legacy-data",
+            "migratedKeys": [],
+            "skippedKeys": [],
+            "backupRetained": false
+          },
+          "lastError": null,
+          "summary": {
+            "schemaVersion": 1,
+            "integrityOk": true,
+            "counts": {
+              "appState": 1,
+              "playerProfile": 1,
+              "worldProgress": 4,
+              "collectedEvidence": 4,
+              "completedActivities": 0,
+              "gameSettings": 2,
+              "schemaMigrations": 1
+            },
+            "migrationStatus": {
+              "version": 1,
+              "status": "completed",
+              "migratedAt": "2026-12-26T12:07:20.347Z",
+              "migratedKeys": [
+                "missing-record.archive-hub.progress.v1",
+                "missing-record.land.state.v2",
+                "missing-record.muted.v1",
+                "missing-record.quality.v1"
+              ],
+              "skippedKeys": [],
+              "backupRetained": true
+            }
+          }
+        },
+        "collected": [
+          "missing-cartouche",
+          "record-fragment"
+        ],
+        "muted": "1",
+        "quality": "low",
+        "landState": {
+          "collected": [
+            "land-seal-fragment"
+          ],
+          "clues": [
+            "land-clue-bridge"
+          ],
+          "judgmentPassed": true,
+          "judgmentAnswers": {},
+          "archiveRestored": false,
+          "missionComplete": true,
+          "economyUnlocked": true,
+          "savedAt": "2026-11-15T11:00:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "corrupted-indexeddb-recovery-from-backup",
+      "status": "PASS",
+      "details": {
+        "diag": {
+          "backend": "sqlite-indexeddb",
+          "schemaVersion": 1,
+          "persistedToIndexedDb": true,
+          "lastPersistedAt": "2026-12-26T12:08:34.858Z",
+          "recoveredFromCorruption": true,
+          "migration": {
+            "status": "migrated",
+            "migratedKeys": [
+              "missing-record.archive-hub.progress.v1"
+            ],
+            "skippedKeys": [],
+            "backupRetained": true
+          },
+          "lastError": null,
+          "summary": {
+            "schemaVersion": 1,
+            "integrityOk": true,
+            "counts": {
+              "appState": 1,
+              "playerProfile": 1,
+              "worldProgress": 4,
+              "collectedEvidence": 1,
+              "completedActivities": 0,
+              "gameSettings": 0,
+              "schemaMigrations": 1
+            },
+            "migrationStatus": {
+              "version": 1,
+              "status": "completed",
+              "migratedAt": "2026-12-26T12:08:34.856Z",
+              "migratedKeys": [
+                "missing-record.archive-hub.progress.v1"
+              ],
+              "skippedKeys": [],
+              "backupRetained": true
+            }
+          }
+        },
+        "collected": [
+          "stone-palette-fragment"
+        ]
+      }
+    }
+  ],
+  "consoleErrors": []
+}

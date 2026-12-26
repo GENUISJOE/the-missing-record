@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
-import type { Quality } from './save'
+import type { Quality, StorageAdapter } from './save'
 
 const QUALITY_STORAGE_KEY = 'missing-record.quality.v1'
 
@@ -80,9 +80,10 @@ export function suggestQuality(): Quality {
   return 'high'
 }
 
-export function loadInitialQuality(): Quality {
+export function loadInitialQuality(storage?: StorageAdapter): Quality {
   try {
-    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(QUALITY_STORAGE_KEY) : null
+    const source = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined)
+    const stored = source ? source.getItem(QUALITY_STORAGE_KEY) : null
     if (stored === 'low' || stored === 'medium' || stored === 'high') return stored
   } catch {
     // Ignore blocked storage contexts.
@@ -90,9 +91,10 @@ export function loadInitialQuality(): Quality {
   return suggestQuality()
 }
 
-export function saveQuality(quality: Quality): void {
+export function saveQuality(quality: Quality, storage?: StorageAdapter): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(QUALITY_STORAGE_KEY, quality)
+    const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined)
+    if (target) target.setItem(QUALITY_STORAGE_KEY, quality)
   } catch {
     // Ignore blocked storage contexts.
   }

@@ -35,10 +35,10 @@ The game displays contextual prompts for available interactions.
 - Three.js for 3D rendering.
 - TypeScript and Vite for the application and production build.
 - Rapier for physics support.
-- Vitest for automated tests.
-- Browser `localStorage` for local player progress.
+- Embedded SQLite (`sql.js` WebAssembly) persisted locally to IndexedDB, with transactional legacy `localStorage` migration and safe fallback.
+- Vitest and Playwright for automated unit and browser tests.
 
-Progress is stored in the current browser on the current device. It does not automatically synchronize between devices or browsers. Clearing the browser's site data can remove locally saved progress.
+Progress is stored locally in the current browser on the current device (no remote server or account required). It does not automatically synchronize between devices or browsers, and clearing site data removes locally saved progress. See [`docs/DATABASE_ARCHITECTURE.md`](docs/DATABASE_ARCHITECTURE.md) for the schema, migration rules, recovery behavior, and license attribution.
 
 ## Run locally
 
