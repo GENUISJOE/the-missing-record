@@ -2940,9 +2940,9 @@ body.clean-capture .confirm-modal {
     display: none;
   }
 
-  #ui[data-world='land'].has-touch .mobile-return-action,
-  #ui[data-world='economy'].has-touch .mobile-return-action,
-  #ui[data-world='kingdom'].has-touch .mobile-return-action {
+  body.has-touch #ui[data-world='land'] .mobile-return-action,
+  body.has-touch #ui[data-world='economy'] .mobile-return-action,
+  body.has-touch #ui[data-world='kingdom'] .mobile-return-action {
     display: inline-flex;
   }
 
