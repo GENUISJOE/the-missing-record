@@ -79,7 +79,7 @@ One-time repository setup is required:
 
 The expected project-site address is:
 
-`https://geniusjoe.github.io/the-missing-record/`
+`https://genuisjoe.github.io/the-missing-record/`
 
 This address becomes live only after GitHub Pages is enabled and a deployment succeeds. Check **Settings → Pages** for the confirmed URL and deployment status.
 
