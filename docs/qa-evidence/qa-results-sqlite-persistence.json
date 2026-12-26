@@ -1,6 +1,6 @@
 {
-  "testedAt": "2026-12-26T12:07:19.176Z",
-  "baseUrl": "http://127.0.0.1:26331/",
+  "testedAt": "2026-12-26T12:15:25.193Z",
+  "baseUrl": "http://127.0.0.1:21673/",
   "checks": [
     {
       "name": "legacy-localstorage-migration",
@@ -10,7 +10,7 @@
           "backend": "sqlite-indexeddb",
           "schemaVersion": 1,
           "persistedToIndexedDb": true,
-          "lastPersistedAt": "2026-12-26T12:07:20.353Z",
+          "lastPersistedAt": "2026-12-26T12:15:26.317Z",
           "recoveredFromCorruption": false,
           "migration": {
             "status": "migrated",
@@ -39,7 +39,7 @@
             "migrationStatus": {
               "version": 1,
               "status": "completed",
-              "migratedAt": "2026-12-26T12:07:20.347Z",
+              "migratedAt": "2026-12-26T12:15:26.311Z",
               "migratedKeys": [
                 "missing-record.archive-hub.progress.v1",
                 "missing-record.land.state.v2",
@@ -63,7 +63,7 @@
       "details": {
         "byteLength": 65536,
         "schemaVersion": 1,
-        "updatedAt": "2026-12-26T12:07:20.353Z",
+        "updatedAt": "2026-12-26T12:15:26.317Z",
         "magic": "SQLite format 3"
       }
     },
@@ -111,7 +111,7 @@
             "migrationStatus": {
               "version": 1,
               "status": "completed",
-              "migratedAt": "2026-12-26T12:07:20.347Z",
+              "migratedAt": "2026-12-26T12:15:26.311Z",
               "migratedKeys": [
                 "missing-record.archive-hub.progress.v1",
                 "missing-record.land.state.v2",
@@ -153,7 +153,7 @@
           "backend": "sqlite-indexeddb",
           "schemaVersion": 1,
           "persistedToIndexedDb": true,
-          "lastPersistedAt": "2026-12-26T12:08:34.858Z",
+          "lastPersistedAt": "2026-12-26T12:16:42.159Z",
           "recoveredFromCorruption": true,
           "migration": {
             "status": "migrated",
@@ -179,7 +179,7 @@
             "migrationStatus": {
               "version": 1,
               "status": "completed",
-              "migratedAt": "2026-12-26T12:08:34.856Z",
+              "migratedAt": "2026-12-26T12:16:42.157Z",
               "migratedKeys": [
                 "missing-record.archive-hub.progress.v1"
               ],
