@@ -28,7 +28,6 @@ These assets are recorded with restrictions in their source listings or download
 ## Fonts
 
 - **Noto Sans Arabic** (Arabic and Latin variable WOFF2 files) — Copyright 2022 The Noto Project Authors. Licence: [SIL Open Font Licence 1.1](https://openfontlicense.org/). The bundled licence file is `public/fonts/NotoSansArabic-LICENSE.txt`; the source project is [notofonts/arabic](https://github.com/notofonts/arabic). Font files: `public/fonts/NotoSansArabic-Variable-Arabic.woff2` and `public/fonts/NotoSansArabic-Variable-Latin.woff2`.
-- **ManusCC0** (Regular, Medium, Bold TTF files) — the repository includes a [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) licence copy at `public/fonts/ManusCC0-LICENSE.txt`. The original font creator/source is not identified in the repository, so no creator attribution is inferred. Font files: `public/fonts/ManusCC0-Regular.ttf`, `public/fonts/ManusCC0-Medium.ttf`, and `public/fonts/ManusCC0-Bold.ttf`.
 
 ## Important licence note for the competition
 
