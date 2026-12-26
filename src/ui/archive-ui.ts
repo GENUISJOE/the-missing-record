@@ -145,6 +145,7 @@ export class ArchiveUi {
   private settingsOpen = false
   private confirmOpen = false
   private mapExpanded = false
+  private mobileMapOpen = false
   private pendingClearCategory: DiscoveryCategory | null = null
 
   private lastObjective = ''
@@ -291,6 +292,7 @@ export class ArchiveUi {
     this.closeSettings()
     this.closeConfirmModal()
     this.closeExpandedMap()
+    this.closeMobileMap()
     this.boot.classList.add('is-hidden')
     this.shell.classList.remove('is-live')
     this.shell.setAttribute('aria-hidden', 'true')
@@ -305,6 +307,7 @@ export class ArchiveUi {
       this.closeSettings()
       this.closeConfirmModal()
       this.closeExpandedMap()
+      this.closeMobileMap()
     } else {
       this.setFinaleSubtitle(null)
       this.setFinaleFade(0)
@@ -1123,6 +1126,7 @@ export class ArchiveUi {
     if (this.settingsOpen) this.closeSettings()
     if (this.confirmOpen) this.closeConfirmModal()
     if (this.mapExpanded) this.closeExpandedMap()
+    this.closeMobileMap()
     this.notebookOpen = !this.notebookOpen
     this.setInert(this.notebook, !this.notebookOpen)
     this.notebook.classList.toggle('is-open', this.notebookOpen)
@@ -1158,6 +1162,24 @@ export class ArchiveUi {
     this.mapContainer.classList.remove('is-expanded')
     this.mapExpandButton.setAttribute('aria-expanded', 'false')
     this.mapExpandButton.textContent = 'تكبير'
+  }
+
+  toggleMobileMap(): boolean {
+    this.mobileMapOpen = !this.mobileMapOpen
+    this.mapContainer.classList.toggle('mobile-map-open', this.mobileMapOpen)
+    const toggle = this.root.querySelector<HTMLButtonElement>('[data-action="mobile-map"]')
+    toggle?.setAttribute('aria-expanded', String(this.mobileMapOpen))
+    if (toggle) toggle.textContent = this.mobileMapOpen ? 'إخفاء الخريطة' : 'الخريطة'
+    return this.mobileMapOpen
+  }
+
+  closeMobileMap(): void {
+    if (!this.mobileMapOpen) return
+    this.mobileMapOpen = false
+    this.mapContainer.classList.remove('mobile-map-open')
+    const toggle = this.root.querySelector<HTMLButtonElement>('[data-action="mobile-map"]')
+    toggle?.setAttribute('aria-expanded', 'false')
+    if (toggle) toggle.textContent = 'الخريطة'
   }
 
   private syncKingdomMissions(completed: readonly KingdomMissionId[]): void {
@@ -1271,13 +1293,23 @@ export class ArchiveUi {
     if (action === 'accept-economy-briefing') { this.economyBriefingAccept?.(); this.economyBriefingAccept = undefined; return }
     if (action === 'accept-economy-steward-map') { const cb = this.economyStewardAccept; this.economyStewardAccept = undefined; cb?.(); return }
     if (action === 'enter') this.actions.enter()
-    if (action === 'camera') this.actions.toggleCamera()
+    if (action === 'camera') {
+      this.closeSettings()
+      this.actions.toggleCamera()
+    }
     if (action === 'notebook') this.actions.toggleNotebook()
     if (action === 'settings') this.toggleSettings()
     if (action === 'quality') this.actions.toggleQuality?.()
     if (action === 'mute') this.actions.toggleMute?.()
     if (action === 'toggle-map') this.toggleExpandedMap()
-    if (action === 'return-archive') this.actions.returnToArchive?.()
+    if (action === 'mobile-map') {
+      this.closeSettings()
+      this.toggleMobileMap()
+    }
+    if (action === 'return-archive') {
+      this.closeSettings()
+      this.actions.returnToArchive?.()
+    }
     if (action === 'close-notebook') {
       if (this.actions.closeNotebook) this.actions.closeNotebook()
       else this.actions.closeInspection()
@@ -1526,9 +1558,15 @@ export class ArchiveUi {
             <button class="hud-button" data-action="notebook">دفتر التحقيق <span dir="ltr">N</span></button>
             <button class="hud-button camera-chip" data-action="camera"><span class="mode-label">منظور الشخص الأول</span><span dir="ltr">C</span></button>
             <div class="settings-control">
-              <button type="button" class="hud-button settings-button" data-action="settings" aria-label="الإعدادات" aria-expanded="false" aria-haspopup="true"><span class="settings-gear" aria-hidden="true">⚙</span></button>
+              <button type="button" class="hud-button settings-button" data-action="settings" aria-label="القائمة والإعدادات" aria-expanded="false" aria-haspopup="true"><span class="settings-gear" aria-hidden="true">⚙</span><span class="mobile-menu-icon" aria-hidden="true">☰</span></button>
               <div class="settings-panel" aria-hidden="true">
-                <div class="settings-head">الإعدادات</div>
+                <div class="settings-head"><span class="desktop-settings-title">الإعدادات</span><span class="mobile-menu-title">القائمة</span></div>
+                <div class="mobile-menu-actions">
+                  <button type="button" class="hud-button mobile-menu-action" data-action="notebook">دفتر التحقيق</button>
+                  <button type="button" class="hud-button mobile-menu-action" data-action="camera">تبديل منظور الكاميرا</button>
+                  <button type="button" class="hud-button mobile-menu-action" data-action="mobile-map" aria-expanded="false">الخريطة</button>
+                  <button type="button" class="hud-button mobile-menu-action mobile-return-action" data-action="return-archive">العودة إلى الأرشيف</button>
+                </div>
                 <button type="button" class="hud-button quality-chip" data-action="quality"><span class="quality-label">الدقة: متوسطة</span></button>
                 <button type="button" class="hud-button mute-chip" data-action="mute"><span class="mute-label">الصوت: مفعل</span></button>
               </div>
